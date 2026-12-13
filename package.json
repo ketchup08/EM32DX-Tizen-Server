@@ -1,0 +1,39 @@
+{
+  "name": "em32dx-tizen-server",
+  "version": "0.0.1",
+  "description": "",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lolamtisch/EM32DX-Tizen-Server.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/lolamtisch/EM32DX-Tizen-Server/issues"
+  },
+  "homepage": "https://github.com/lolamtisch/EM32DX-Tizen-Server#readme",
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@hono/zod-openapi": "^1.6.4",
+    "@scalar/hono-api-reference": "^0.12.31",
+    "hono": "^5.0.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}
