@@ -12,5 +12,3 @@ app.doc31('/openapi.json', {
 })
 
 app.get('/docs', Scalar({ url: '/openapi.json', showDeveloperTools: 'never' }))
-
-app.get('/', (c) => c.redirect('/docs'))

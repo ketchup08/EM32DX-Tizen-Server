@@ -3,10 +3,10 @@
   "version": "0.0.1",
   "description": "",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "build": "tsc",
+    "dev": "vite",
+    "build": "vite build",
     "start": "node dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc && vue-tsc -p web"
   },
   "repository": {
     "type": "git",
@@ -25,12 +25,17 @@
     "@hono/zod-openapi": "^1.6.4",
     "@scalar/hono-api-reference": "^0.12.31",
     "hono": "^5.0.1",
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@hono/vite-dev-server": "^0.26.1",
     "@types/node": "^26.6.12",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "@vitejs/plugin-vue": "^6.1.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.2",
+    "vue-tsc": "^3.4.1"
   },
   "private": true,
   "engines": {

@@ -1,5 +1,11 @@
+import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
+import { serveStatic } from '@hono/node-server/serve-static'
 import { app } from './app.js'
+
+const publicDir = fileURLToPath(new URL('./public', import.meta.url))
+app.get('/', serveStatic({ root: publicDir, path: 'index.html' }))
+app.use('/assets/*', serveStatic({ root: publicDir }))
 
 const port = Number(process.env.PORT ?? 37291)
 
