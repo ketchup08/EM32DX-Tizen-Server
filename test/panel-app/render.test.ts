@@ -1,6 +1,6 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { matWindow, PIXEL_PITCH_MM, renderPicture } from '../../src/lib/panel-app/render/index.js'
+import { liftForLux, matWindow, PIXEL_PITCH_MM, renderPicture } from '../../src/lib/panel-app/render/index.js'
 import { parsePresentationKey, presentationKey, presentationOf } from '../../src/lib/panel-app/presentation.js'
 
 const LANDSCAPE = { width: 2560, height: 1440 }
@@ -119,6 +119,33 @@ describe('the panel’s copy', () => {
     expect(at(x - 3, y)[0]!).toBeGreaterThan(200) // the bevel itself: white
     // Graded to paper white, the picture still shows the board's shadow along its top edge.
     expect(at(1280, win.y + 1)[0]!).toBeLessThan(at(1280, win.y + 40)[0]! - 10)
+  })
+})
+
+describe('the room’s lift', () => {
+  const fill = { presentationType: 'fill', presentationConfig: {} } as const
+  const plain = (colour: string) => sharp({ create: { width: 400, height: 400, channels: 3, background: colour } }).png().toBuffer()
+  const centre = async (jpeg: Buffer) => (await pixels(jpeg)).at(320, 180)[0]!
+
+  it('follows the lifts chosen on the panel: more the dimmer, none from 500 lux or when not said', () => {
+    expect(liftForLux(5)).toBeCloseTo(1.96, 2)
+    expect(liftForLux(28)).toBeCloseTo(1.05, 2)
+    expect(liftForLux(77)).toBeCloseTo(0.727, 2)
+    expect(liftForLux(200)).toBeCloseTo(0.252, 2) // fading out above the brightest measured
+    expect(liftForLux(0)).toBe(2.5) // never more than the strongest tried
+    expect(liftForLux(500)).toBe(0)
+    expect(liftForLux(null)).toBe(0)
+  })
+
+  it('opens a dark picture on the panel, and leaves a light one and the view as they are', async () => {
+    // A small screen: the panel's tasks run on every pixel.
+    const render = (source: Buffer, options: { target?: 'panel'; lift?: number }) => renderPicture(source, fill, 640, 360, options)
+    const dark = await plain('#303030')
+    const light = await plain('#d0d0d0')
+    const lift = liftForLux(28)
+    expect(await centre(await render(dark, { target: 'panel', lift }))).toBeGreaterThan((await centre(await render(dark, { target: 'panel' }))) + 25)
+    expect(Math.abs((await centre(await render(light, { target: 'panel', lift }))) - (await centre(await render(light, { target: 'panel' }))))).toBeLessThanOrEqual(2)
+    expect(await render(dark, { lift })).toEqual(await render(dark, {}))
   })
 })
 

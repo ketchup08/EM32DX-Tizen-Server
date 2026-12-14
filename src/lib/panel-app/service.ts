@@ -28,7 +28,7 @@ import {
   type SchedulerEntry,
 } from './scheduler.js'
 import { FILL, parsePresentationKey, type Presentation, presentationKey, presentationOf, type PresentationType } from './presentation.js'
-import { renderPicture, type Target } from './render/index.js'
+import { LIFT_MOST, liftForLux, renderPicture, type Target } from './render/index.js'
 import { nextVersion, signPackage } from './signing.js'
 
 /*
@@ -100,8 +100,8 @@ const DEFAULTS = {
 
 /** The screen's two sizes: the app's page is 2560x1440, turned to portrait 1440x2560. */
 const SCREEN = { landscape: { width: 2560, height: 1440 }, portrait: { width: 1440, height: 2560 } }
-/** A rendered picture's name: picture, presentation and screen size (see renderName). */
-const RENDER_NAME = /^([0-9a-f]{16})-(fill|mat-[a-z]+-\d+(?:\.\d)?)-(\d+)x(\d+)$/
+/** A rendered picture's name: picture, presentation, screen size and the room's lift (see renderName). */
+const RENDER_NAME = /^([0-9a-f]{16})-(fill|mat-[a-z]+-\d+(?:\.\d)?)-(\d+)x(\d+)(?:-lift(\d+(?:\.\d+)?))?$/
 /** The widest preview the web UI asks for. */
 const MAX_PREVIEW_WIDTH = 1280
 
@@ -927,7 +927,7 @@ export class PanelApps {
       image,
       ...presentationOf(p),
       from,
-      file: renderName(image.fileId, p, size),
+      file: renderName(image.fileId, p, size, liftForLux(panel.roomLux)),
     })
     const current = nowEntry(scheduler)
     const nowImage = current?.image && !this.nowOver(scheduler, now, early) && this.schedulerImage(panel.id, current.image)
@@ -981,13 +981,14 @@ export class PanelApps {
   private pruneSchedulerImages(panelId: string): void {
     const used = new Set<string>()
     const rendered = new Set<string>()
+    const lift = liftForLux(this.db.select({ roomLux: panels.roomLux }).from(panels).where(eq(panels.id, panelId)).get()?.roomLux)
     for (const s of [this.scheduler(panelId), this.state(panelId).scheduler]) {
       for (const entry of s?.entries ?? []) {
         if (!entry.image) continue
         used.add(entry.image)
         for (const size of Object.values(SCREEN)) {
-          const name = renderName(entry.image, presentationOf(entry), size)
-          for (const target of ['panel', 'view'] as const) rendered.add(renderFile(name, target))
+          rendered.add(renderFile(renderName(entry.image, presentationOf(entry), size, lift), 'panel'))
+          rendered.add(renderFile(renderName(entry.image, presentationOf(entry), size), 'view'))
         }
       }
     }
@@ -1036,12 +1037,13 @@ export class PanelApps {
     const m = RENDER_NAME.exec(name)
     const presentation = m && parsePresentationKey(m[2]!)
     const size = m && Object.values(SCREEN).find((s) => s.width === Number(m[3]) && s.height === Number(m[4]))
-    const source = m && presentation && size && this.pictureSource(panelId, m[1]!)
+    const lift = Number(m?.[5] ?? 0)
+    const source = m && presentation && size && lift <= LIFT_MOST && this.pictureSource(panelId, m[1]!)
     if (!source) return null
     const dir = join(this.panelDir(panelId), 'rendered')
     const path = join(dir, renderFile(name, target))
     if (existsSync(path)) return readFileSync(path)
-    const jpeg = await renderPicture(source, presentation, size.width, size.height, { target })
+    const jpeg = await renderPicture(source, presentation, size.width, size.height, { target, lift })
     mkdirSync(dir, { recursive: true })
     writeFileSync(`${path}.tmp`, jpeg)
     renameSync(`${path}.tmp`, path)
@@ -1286,9 +1288,13 @@ export interface SchedulerChange {
   entries: EntryChange[]
 }
 
-/** A rendered picture's name: picture, presentation, screen size. The panel takes it as the picture's file id, so any change is drawn. */
-export function renderName(fileId: string, presentation: Presentation, size: { width: number; height: number }): string {
-  return `${fileId}-${presentationKey(presentation)}-${size.width}x${size.height}`
+/**
+ * A rendered picture's name: picture, presentation, screen size, and the
+ * room's lift for the panel when there is one. The panel takes it as the
+ * picture's file id, so any change is drawn.
+ */
+export function renderName(fileId: string, presentation: Presentation, size: { width: number; height: number }, lift = 0): string {
+  return `${fileId}-${presentationKey(presentation)}-${size.width}x${size.height}${lift > 0 ? `-lift${lift}` : ''}`
 }
 
 /** A rendered picture's file in the cache: the panel's copy apart from the web UI's view. */

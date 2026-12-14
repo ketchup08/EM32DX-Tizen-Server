@@ -5,6 +5,7 @@ import { fill } from './tasks/fill.js'
 import { grade } from './tasks/grade.js'
 import { grain } from './tasks/grain.js'
 import { ink } from './tasks/ink.js'
+import { lift } from './tasks/lift.js'
 import { PANEL_JPEG, VIEW_JPEG, jpeg } from './tasks/jpeg.js'
 import { mat } from './tasks/mat.js'
 import { shadow } from './tasks/shadow.js'
@@ -18,16 +19,24 @@ import { sharpen } from './tasks/sharpen.js'
 
 export type { Target } from './pipeline.js'
 export { matWindow, PIXEL_PITCH_MM } from './tasks/mat.js'
+export { LIFT_MOST, liftForLux } from './tasks/lift.js'
 
-const PIPELINES: Record<Target, readonly Task[]> = {
+export interface RenderOptions {
+  target?: Target
+  /** The room's shadow lift for the panel (liftForLux); 0: none. */
+  lift?: number
+}
+
+const PIPELINES: Record<Target, (options: RenderOptions) => readonly Task[]> = {
   /** The web UI's view: the picture's own colours, the boards' nominal ones. */
-  view: [shadow(), jpeg(VIEW_JPEG)],
+  view: () => [shadow(), jpeg(VIEW_JPEG)],
   /**
-   * What the panel gets: the picture sharpened and graded for its inks (it
-   * dithers the picture itself), the mat's shadow on it, and the mat in pure
-   * inks with paper grain and the crease, which the panel keeps 1:1.
+   * What the panel gets: the picture lifted for a dim room, sharpened and
+   * graded for its inks (it dithers the picture itself), the mat's shadow on
+   * it, and the mat in pure inks with paper grain and the crease, which the
+   * panel keeps 1:1.
    */
-  panel: [sharpen(), grade(), shadow(), grain(), ink(), crease(), jpeg(PANEL_JPEG)],
+  panel: (o) => [lift(o.lift ?? 0), sharpen(), grade(), shadow(), grain(), ink(), crease(), jpeg(PANEL_JPEG)],
 }
 
 function layout(presentation: Presentation): Task {
@@ -44,9 +53,10 @@ export async function renderPicture(
   presentation: Presentation,
   width: number,
   height: number,
-  { target = 'view' }: { target?: Target } = {},
+  options: RenderOptions = {},
 ): Promise<Buffer> {
-  const render = await runPipeline([layout(presentation), ...PIPELINES[target]], newRender(source, target, width, height))
+  const target = options.target ?? 'view'
+  const render = await runPipeline([layout(presentation), ...PIPELINES[target](options)], newRender(source, target, width, height))
   if (!render.jpeg) throw new Error('the pipeline made no file')
   return render.jpeg
 }

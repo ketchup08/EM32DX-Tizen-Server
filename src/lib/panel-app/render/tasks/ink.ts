@@ -41,7 +41,8 @@ function outsideWindow({ width, height, window: win }: Render): Uint8Array {
  */
 export function ditherToInks(img: Float32Array, width: number, height: number, only: Uint8Array): Uint8Array {
   const inks = EM32DX.map((i) => linearOf(i.perceived))
-  const match = inks.map((c) => oklab(...c))
+  // As Frame's: its palette in OKLab is kept in 32-bit floats.
+  const match = inks.map((c) => oklab(...c).map(Math.fround) as Rgb)
   const buf = Float32Array.from(img)
   const out = new Uint8Array(width * height).fill(NONE)
   const lab: Rgb = [0, 0, 0]
@@ -56,7 +57,7 @@ export function ditherToInks(img: Float32Array, width: number, height: number, o
       const r = Math.min(Math.max(buf[p * 3]!, lo), hi)
       const g = Math.min(Math.max(buf[p * 3 + 1]!, lo), hi)
       const b = Math.min(Math.max(buf[p * 3 + 2]!, lo), hi)
-      oklab(r, g, b, lab)
+      oklabPow(r, g, b, lab)
       let best = 0
       let bestD = Infinity
       for (let k = 0; k < match.length; k++) {
@@ -84,5 +85,23 @@ export function ditherToInks(img: Float32Array, width: number, height: number, o
       }
     }
   }
+  return out
+}
+
+/**
+ * OKLab as Frame's dither has it (dither._oklab): the cube root as a power of
+ * 1/3, which differs from Math.cbrt in the last bit now and then, enough to
+ * tip a near tie between two inks and send the dither another way.
+ */
+function oklabPow(r: number, g: number, b: number, out: Rgb): Rgb {
+  r = Math.max(r, 0)
+  g = Math.max(g, 0)
+  b = Math.max(b, 0)
+  const l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
+  const m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
+  const s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
+  out[0] = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s
+  out[1] = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s
+  out[2] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
   return out
 }

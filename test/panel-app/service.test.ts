@@ -602,7 +602,22 @@ describe('pictures', () => {
     ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'now', image: fileId, presentationType: 'fill' }] })
     const rendered = readdirSync(join(ctx.apps.panelDir(panel.id), 'rendered'))
     expect(rendered).not.toContain(`${file}.jpg`)
-  })
+  }, 30_000) // the panel's render of the whole screen
+
+  it('are lifted for a dim room: the light at the panel names a new file, so the panel draws it again', async () => {
+    ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'now', upload: 0, presentationType: 'fill' }] }, [{ data: await picture(300, 200) }])
+    const plain = ctx.apps.answer(panel, BATTERY).file_id
+    panel = ctx.panels.update(panel.id, { name: panel.name, host: panel.host, roomLux: 28 })
+    expect(ctx.panels.update(panel.id, { name: panel.name, host: panel.host }).roomLux).toBe(28) // left out: kept
+    const lifted = ctx.apps.answer(panel, BATTERY).file_id
+    expect(lifted).toBe(`${plain}-lift1.05`)
+    const jpeg = (await ctx.apps.rendered(panel.id, lifted))!
+    expect(await sharp(jpeg).metadata()).toMatchObject({ width: 2560, height: 1440 })
+    expect(jpeg).not.toEqual(await ctx.apps.rendered(panel.id, plain))
+    expect(await ctx.apps.rendered(panel.id, `${plain}-lift9`)).toBeNull() // more than any room gets
+    panel = ctx.panels.update(panel.id, { name: panel.name, host: panel.host, roomLux: null })
+    expect(ctx.apps.answer(panel, BATTERY).file_id).toBe(plain)
+  }, 30_000) // two of the panel's renders of the whole screen
 })
 
 describe('install', () => {

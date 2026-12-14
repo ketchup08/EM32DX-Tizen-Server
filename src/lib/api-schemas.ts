@@ -181,6 +181,16 @@ export const PanelInputSchema = z
     name: z.string().min(1).openapi({ example: 'Living room' }),
     host: z.string().min(1).openapi({ example: '192.168.1.50' }),
     pin: z.string().nullable().optional().openapi({ description: 'MDC PIN. Left out keeps it, "" or null removes it.' }),
+    roomLux: z
+      .number()
+      .min(0)
+      .max(100_000)
+      .nullable()
+      .optional()
+      .openapi({
+        description: "Light on the panel where it hangs, in lux: a dim room gets its pictures' dark tones lifted. Left out keeps it, null removes it.",
+        example: 30,
+      }),
   })
   .openapi('PanelInput')
 

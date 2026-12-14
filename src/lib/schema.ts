@@ -21,6 +21,12 @@ export const panels = sqliteTable('panels', {
    * 270 portrait), as last read or set over MDC; null until then.
    */
   rotation: integer('rotation').$type<Rotation>(),
+  /**
+   * How much light falls on the panel where it hangs, in lux, as measured by
+   * its owner; null: not said. A dim room gets its pictures' dark tones lifted
+   * (render/tasks/lift.ts, Frame's room_lux).
+   */
+  roomLux: real('room_lux'),
   createdAt: text('created_at').notNull(),
 })
 

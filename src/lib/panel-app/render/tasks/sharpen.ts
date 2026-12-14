@@ -12,8 +12,28 @@ const SIGMA = 1.2
  */
 export const sharpen =
   (amount = PHOTO_SHARPEN): Task =>
-  (render) =>
-    unsharp(render.picture, amount)
+  (render) => {
+    const { picture, mat, window: win } = render
+    if (!mat) return unsharp(picture, amount)
+    // In a mat, the picture's edge is sharpened against the board's plain
+    // colour round it, as Frame sharpens the whole screen; at the screen's
+    // edge the picture's own edge pixels go on, as there.
+    const reach = blurRadius(SIGMA)
+    const left = Math.min(reach, win.x)
+    const top = Math.min(reach, win.y)
+    const right = Math.min(reach, render.width - win.x - win.w)
+    const bottom = Math.min(reach, render.height - win.y - win.h)
+    const width = picture.width + left + right
+    const height = picture.height + top + bottom
+    const data = new Float32Array(width * height * 3)
+    for (let p = 0; p < width * height; p++) data.set(mat.behind, p * 3)
+    for (let y = 0; y < picture.height; y++) data.set(picture.data.subarray(y * picture.width * 3, (y + 1) * picture.width * 3), ((y + top) * width + left) * 3)
+    unsharp({ width, height, data }, amount)
+    for (let y = 0; y < picture.height; y++) picture.data.set(data.subarray(((y + top) * width + left) * 3, ((y + top) * width + left + picture.width) * 3), y * picture.width * 3)
+  }
+
+/** How far the blur reaches, in pixels. */
+const blurRadius = (sigma: number) => Math.max(1, Math.floor(3 * sigma + 0.5))
 
 export function unsharp({ width, height, data }: Image, amount: number, sigma = SIGMA): void {
   if (amount <= 0) return
@@ -40,7 +60,7 @@ export function unsharp({ width, height, data }: Image, amount: number, sigma = 
 
 /** Separable Gaussian blur with edge padding (Frame's gaussian_blur). */
 export function gaussianBlur(channel: Float32Array, width: number, height: number, sigma: number): Float32Array {
-  const radius = Math.max(1, Math.floor(3 * sigma + 0.5))
+  const radius = blurRadius(sigma)
   const kernel = Array.from({ length: 2 * radius + 1 }, (_, i) => Math.exp(-((i - radius) ** 2) / (2 * sigma ** 2)))
   const sum = kernel.reduce((s, k) => s + k, 0)
   const k = kernel.map((v) => v / sum)

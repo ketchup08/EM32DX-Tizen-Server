@@ -48,13 +48,14 @@ export function view(panel: Panel): PanelView {
   return { ...rest, pinSet: Boolean(pin) }
 }
 
-function clean(input: PanelInput, old: Panel | null): Pick<Panel, 'name' | 'host' | 'pin'> {
+function clean(input: PanelInput, old: Panel | null): Pick<Panel, 'name' | 'host' | 'pin' | 'roomLux'> {
   const name = input.name.trim()
   if (!name) throw new PanelError('the panel needs a name')
   return {
     name,
     host: cleanHost(input.host),
     pin: input.pin === undefined ? (old?.pin ?? null) : cleanPin(input.pin),
+    roomLux: input.roomLux === undefined ? (old?.roomLux ?? null) : cleanLux(input.roomLux),
   }
 }
 
@@ -70,6 +71,13 @@ export function cleanPin(value: string | null): string | null {
   const pin = (value ?? '').trim()
   if (/\s/.test(pin) || pin.length > 32) throw new PanelError('invalid PIN')
   return pin || null
+}
+
+/** Lux at the panel: null for not said. */
+export function cleanLux(value: number | null): number | null {
+  if (value === null) return null
+  if (!Number.isFinite(value) || value < 0 || value > 100_000) throw new PanelError('the light at the panel is 0 to 100000 lux')
+  return value
 }
 
 /** Short, URL-safe and lower case: it is part of the URL the panel's launcher is given. */

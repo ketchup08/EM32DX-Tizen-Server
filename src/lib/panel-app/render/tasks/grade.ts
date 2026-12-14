@@ -51,21 +51,31 @@ export function toneCurve(lightness: number, s: Tone): number {
   return s.contrast !== 1 ? sCurve(x, s.contrast) : x
 }
 
+/** The tone curve of a room's lift k (Frame's lift_curve): shadows 0.6 k (at most 1), gamma 1 + 0.3 k. */
+function liftTone(k: number): Tone {
+  return { ...NEUTRAL, shadows: Math.min(1, 0.6 * k), gamma: 1 + 0.3 * k }
+}
+const NEUTRAL: Tone = { gamma: 1, shadows: 0, highlights: 0, contrast: 1, saturation: 1, whitePoint: 1, highlightChroma: 1, tint: 0, temperature: 0 }
+
 /**
  * Grades the picture for the panel (Frame's grade_for_panel): adjusts it,
- * and leaves range, gamut and dithering to the panel.
+ * and leaves range, gamut and dithering to the panel. The room's lift (the
+ * lift task) goes first, each pixel taking its share.
  */
 export const grade =
   (tone: Tone = PHOTO): Task =>
   (render) =>
-    gradeForPanel(render.picture.data, tone)
+    gradeForPanel(render.picture.data, tone, render.lift)
 
-export function gradeForPanel(data: Float32Array, s: Tone): void {
+export function gradeForPanel(data: Float32Array, s: Tone, lift: { amount: number; weight: Float32Array } | null = null): void {
   const lab: Rgb = [0, 0, 0]
   const rgb: Rgb = [0, 0, 0]
+  const lifted = lift && lift.amount > 0 ? liftTone(lift.amount) : null
   for (let i = 0; i < data.length; i += 3) {
     oklab(data[i]!, data[i + 1]!, data[i + 2]!, lab)
-    const light = toneCurve(clamp01(lab[0] / s.whitePoint), s)
+    let lightness = clamp01(lab[0])
+    if (lifted) lightness += (toneCurve(lightness, lifted) - lightness) * lift!.weight[i / 3]!
+    const light = toneCurve(clamp01(lightness / s.whitePoint), s)
     let a = lab[1] * s.saturation
     let b = lab[2] * s.saturation
     if (s.highlightChroma !== 1) {

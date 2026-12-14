@@ -31,6 +31,8 @@ export interface Mat {
   board: Rgb
   /** The window's bevel, in pixels. */
   bevel: number
+  /** What the sharpening sees round the picture: the board's plain colour, linear (Frame's _NOMINAL_MATS). */
+  behind: Rgb
 }
 
 export interface Render {
@@ -46,6 +48,8 @@ export interface Render {
   /** The whole screen round the window (the mat); null when the picture covers it all. */
   surround: Image | null
   mat: Mat | null
+  /** The room's shadow lift (set by the lift task, applied by grade): its amount, and each picture pixel's share of it. */
+  lift: { amount: number; weight: Float32Array } | null
   /** The finished file (set by the last task). */
   jpeg: Buffer | null
 }
@@ -62,6 +66,7 @@ export function newRender(source: Uint8Array, target: Target, width: number, hei
     window: { x: 0, y: 0, w: 0, h: 0 },
     surround: null,
     mat: null,
+    lift: null,
     jpeg: null,
   }
 }

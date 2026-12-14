@@ -6,9 +6,16 @@
 
 export type Rgb = [number, number, number]
 
+/**
+ * sRGB bytes in linear light, as Frame's table has them (color._U8_LINEAR):
+ * worked out by numpy in 32-bit floats, rounded at every step. Exact to the
+ * bit, as the mat's dither follows them (a board a bit off sends it another way).
+ */
 const LINEAR_U8 = Float32Array.from({ length: 256 }, (_, i) => {
-  const c = i / 255
-  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  const f = Math.fround
+  const x = f(i / 255)
+  if (x <= f(0.04045)) return f(x / f(12.92))
+  return f(f(f(x + f(0.055)) / f(1.055)) ** f(2.4))
 })
 
 export function u8ToLinear(data: Uint8Array): Float32Array {
@@ -52,9 +59,14 @@ export function oklabToLinear(L: number, a: number, b: number, out: Rgb = [0, 0,
 
 /** Part of the way from `colour` to `target`, evenly to the eye (cube-root lightness). */
 export function toward(colour: Rgb, target: Rgb, amount: number): Rgb {
+  // In 32-bit floats, step by step, as Frame's numpy (mat._toward): the mat's dither follows to the bit.
+  const f = Math.fround
+  const t = f(amount)
   return colour.map((c, i) => {
-    const a = Math.cbrt(c)
-    return (a + (Math.cbrt(target[i]!) - a) * amount) ** 3
+    const a = f(Math.cbrt(c))
+    const b = f(Math.cbrt(target[i]!))
+    const x = f(a + f(f(b - a) * t))
+    return f(f(x * x) * x)
   }) as Rgb
 }
 

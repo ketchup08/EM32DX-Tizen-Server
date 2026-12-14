@@ -1,9 +1,8 @@
-import sharp from 'sharp'
 import type { MatColour, MatConfig } from '../../presentation.js'
 import { linearOf, type Rgb, toward } from '../colour.js'
 import { perceivedLinear } from '../inks.js'
 import type { Task, Window } from '../pipeline.js'
-import { scaled } from './fill.js'
+import { decode, scaled } from '../resample.js'
 
 /** The EM32DX's pixel pitch: the passe-partout is set in millimetres. */
 export const PIXEL_PITCH_MM = 0.272
@@ -25,6 +24,13 @@ export const BOARDS: Record<MatColour, Rgb> = {
 }
 /** The black board's core, lit and shaded (how far toward white): its own black would hide the cut. */
 const BLACK_CORE = { lit: 0.34, shaded: 0.22 }
+/** The boards' plain colours, which Frame composes the picture on before it sharpens (pipeline.py _NOMINAL_MATS). */
+const BEHIND: Record<MatColour, Rgb> = {
+  white: linearOf([255, 255, 255]),
+  cream: linearOf([255, 248, 218]),
+  grey: linearOf([150, 150, 150]),
+  black: linearOf([0, 0, 0]),
+}
 /** The cream board on the panel: white with this share of yellow ink and no other (0.2-0.25 drew streaks of yellow). */
 const CREAM_YELLOW = 0.3
 
@@ -35,11 +41,13 @@ function palette(target: 'panel' | 'view', colour: MatColour): { white: Rgb; bla
   const white = perceivedLinear('white')
   const black = perceivedLinear('black')
   const yellow = perceivedLinear('yellow')
+  const f = Math.fround
   const board: Record<MatColour, Rgb> = {
     white,
     black,
-    grey: black.map((b, i) => b + (white[i]! - b) * 0.42) as Rgb,
-    cream: white.map((w, i) => w * (1 - CREAM_YELLOW) + yellow[i]! * CREAM_YELLOW) as Rgb,
+    // In 32-bit floats, step by step, as Frame's numpy: the mat's dither follows to the bit.
+    grey: black.map((b, i) => f(b + f(f(white[i]! - b) * f(0.42)))) as Rgb,
+    cream: white.map((w, i) => f(f(w * f(1 - CREAM_YELLOW)) + f(yellow[i]! * f(CREAM_YELLOW)))) as Rgb,
   }
   return { white, black, board: board[colour] }
 }
@@ -78,10 +86,9 @@ export const mat =
   ({ colour, margin }: MatConfig): Task =>
   async (render) => {
     const { width, height } = render
-    const meta = await sharp(render.source).metadata()
-    const upright = meta.autoOrient ?? { width: meta.width, height: meta.height }
-    const win = matWindow(upright, render, margin)
-    render.picture = await scaled(render.source, win.w, win.h, 'fill')
+    const picture = await decode(render.source)
+    const win = matWindow(picture, render, margin)
+    render.picture = scaled(picture, win.w, win.h)
     render.window = win
 
     const { white, black, board } = palette(render.target, colour)
@@ -92,5 +99,5 @@ export const mat =
     const bevel = Math.max(3, Math.round(Math.min(width, height) * BEVEL))
     eachBevel(width, height, win, bevel, (p, side) => data.set(side < 2 ? shaded : lit, p * 3))
     render.surround = { width, height, data }
-    render.mat = { colour, board, bevel }
+    render.mat = { colour, board, bevel, behind: BEHIND[colour] }
   }
