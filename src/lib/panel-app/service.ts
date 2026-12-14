@@ -11,7 +11,7 @@ import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, Showing } f
 import type { CertificateStore } from '../certificates/store.js'
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { type Db, now as isoNow } from '../db.js'
-import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcError, wakeOnLan } from '../mdc/index.js'
+import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcError, wakePanel } from '../mdc/index.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
 import type { Panel } from '../panels/registry.js'
 import { panelLog, panelPackages, panels, panelSchedulers, panelState, schedulerEntries, schedulerImages } from '../schema.js'
@@ -149,14 +149,29 @@ export interface NextAnswer {
 
 export type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo } from '../api-schemas.js'
 
+/**
+ * A panel asleep in Wi-Fi standby on battery answered 60 s to 2.5 min into a
+ * burst of one magic packet a second (Frame, E13), and not to a single one
+ * (2026-12-14: woken 14 s into a burst after a lone packet did nothing): keep
+ * sending this often until its app asks, for this long at most.
+ */
+export const WAKE_EVERY_MS = 1_000
+export const WAKE_BURST_MS = 3 * 60_000
+
 export interface PanelAppsOptions {
   /** For tests: MDC timeouts and pacing. */
   mdc?: MdcClientOptions
+  /** For tests: how a magic packet goes out, and the burst's pacing. */
+  wake?: (mac: string, host: string) => Promise<void>
+  wakeBurst?: { everyMs: number; forMs: number }
   log?: (panelId: string, message: string) => void
 }
 
 export class PanelApps {
   private readonly log: (panelId: string, message: string) => void
+  private readonly wake: (mac: string, host: string) => Promise<void>
+  /** The Wake-on-LAN bursts going on, per panel. */
+  private readonly bursts = new Map<string, ReturnType<typeof setInterval>>()
 
   constructor(
     private readonly db: Db,
@@ -166,6 +181,7 @@ export class PanelApps {
     private readonly options: PanelAppsOptions = {},
   ) {
     this.log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`))
+    this.wake = options.wake ?? wakePanel
   }
 
   // -- URLs and files -------------------------------------------------------
@@ -332,11 +348,13 @@ export class PanelApps {
     state.asleep = false
 
     // From this question on the panel follows the configured scheduler: a copy goes into its state.
-    const scheduler = this.take(panel.id, state.scheduler, now)
+    // Just woken (or started): an entry due within the early window is this wake's (see showing).
+    const woke = hello.reason === 'start' || hello.reason === 'wake'
+    const scheduler = this.take(panel.id, state.scheduler, now, woke)
     state.scheduler = scheduler
     const deep = scheduler.standby === 'deep'
 
-    const showing = this.showing(panel, state, scheduler, now)
+    const showing = this.showing(panel, state, scheduler, now, woke)
     const answer: NextAnswer = {
       action: 'stay',
       title: showing.image.title,
@@ -569,7 +587,7 @@ export class PanelApps {
    * and is gone (here and in the configured scheduler) once an image entry
    * has come after that.
    */
-  private take(panelId: string, previous: Scheduler | null, at: Date): Scheduler {
+  private take(panelId: string, previous: Scheduler | null, at: Date, woke = false): Scheduler {
     const config = this.scheduler(panelId)
     const now = nowEntry(config)
     if (!now) return config
@@ -578,7 +596,7 @@ export class PanelApps {
     const same = before && before.image === now.image && before.setAt === now.setAt
     const takenAt = same && before.takenAt ? before.takenAt : iso(at)
     const copy: Scheduler = { ...config, entries: config.entries.map((e) => (e.id === now.id ? { ...e, takenAt } : e)) }
-    if (!this.nowOver(copy, at)) return copy
+    if (!this.nowOver(copy, at, woke ? this.early(copy) : 0)) return copy
     this.db
       .delete(schedulerEntries)
       .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, now.id), eq(schedulerEntries.setAt, now.setAt!)))
@@ -591,13 +609,17 @@ export class PanelApps {
     return taken
   }
 
-  /** Whether an image entry has come since the panel took the now entry (an entry due within the early window of that wake is that wake's). */
-  private nowOver(scheduler: Scheduler, at: Date): boolean {
+  /**
+   * Whether an image entry has come since the panel took the now entry, by
+   * `ahead` (the early window for a panel just woken, else nothing: see
+   * showing). An entry due within the early window of the wake that took it
+   * is that wake's, not one after it.
+   */
+  private nowOver(scheduler: Scheduler, at: Date, ahead: number): boolean {
     const takenAt = nowEntry(scheduler)?.takenAt
     if (!takenAt) return false
-    const early = this.early(scheduler)
-    const last = lastOccurrence(scheduler, new Date(at.getTime() + early), new Date(takenAt), ['image'])
-    return !!last && last.at.getTime() > Date.parse(takenAt) + early
+    const last = lastOccurrence(scheduler, new Date(at.getTime() + ahead), new Date(takenAt), ['image'])
+    return !!last && last.at.getTime() > Date.parse(takenAt) + this.early(scheduler)
   }
 
   /**
@@ -636,18 +658,23 @@ export class PanelApps {
 
   /**
    * The spare alarms the app on the charger keeps set, so that unplugged
-   * (it then sleeps at once, with the Wi-Fi off) it still wakes: in Wi-Fi
-   * sleep the next SPARE_ALARMS half hours at least SPARE_LEAD ahead; in deep
-   * sleep its next wake.
+   * (it then sleeps at once, with the Wi-Fi off) it still wakes: its next
+   * wake at least SPARE_LEAD ahead, and in Wi-Fi sleep also the next
+   * SPARE_ALARMS half hours. Charging is no reason for the panel to stay up
+   * either: woken by an alarm or Samsung's screen refresh, it goes back to
+   * sleep (Wi-Fi off) after its auto sleep time on the charger too, and
+   * without its next wake among the alarms an entry came at the next half
+   * hour (2026-12-14: 19:45 shown at 20:00).
    */
   private spare(scheduler: Scheduler, now: Date): Date[] {
-    if (scheduler.standby === 'deep') {
-      const wake = this.nextWake(scheduler, now)
-      return wake.getTime() - now.getTime() >= SPARE_LEAD_MS ? [wake] : []
-    }
+    const wake = this.nextWake(scheduler, now)
+    const next = wake.getTime() - now.getTime() >= SPARE_LEAD_MS ? [wake] : []
+    if (scheduler.standby === 'deep') return next
     const step = SPARE_EVERY_MS / 1000
     const first = Math.floor((now.getTime() + SPARE_LEAD_MS) / 1000 / step) * step + step
-    return Array.from({ length: SPARE_ALARMS }, (_, i) => new Date((first + i * step) * 1000))
+    const halves = Array.from({ length: SPARE_ALARMS }, (_, i) => new Date((first + i * step) * 1000))
+    const all = [...next, ...halves].map((d) => d.getTime())
+    return [...new Set(all)].sort((a, b) => a - b).map((ms) => new Date(ms))
   }
 
   /**
@@ -735,7 +762,20 @@ export class PanelApps {
    * come (an entry due within the early window counts, as it is this wake's),
    * else the default picture.
    */
-  showing(panel: Panel, state: AppState, scheduler: Scheduler, now: Date): Showing {
+  /**
+   * What the panel shows. An image entry comes at its time; only a panel just
+   * woken (or started) takes one due within the early window at once: its
+   * alarm rang a little early, and it would otherwise draw the old picture
+   * and wake again moments later (Frame's _change_early). Once on the screen,
+   * that picture stays at the panel's next questions.
+   */
+  showing(panel: Panel, state: AppState, scheduler: Scheduler, now: Date, woke = false): Showing {
+    const ahead = this.showingAt(panel, state, scheduler, now, this.early(scheduler))
+    if (woke || ahead.file === state.shown) return ahead
+    return this.showingAt(panel, state, scheduler, now, 0)
+  }
+
+  private showingAt(panel: Panel, state: AppState, scheduler: Scheduler, now: Date, early: number): Showing {
     const size = this.screen(panel, state)
     const show = (image: ImageInfo, p: Presentation, from: Showing['from']): Showing => ({
       image,
@@ -744,10 +784,10 @@ export class PanelApps {
       file: renderName(image.fileId, p, size),
     })
     const current = nowEntry(scheduler)
-    const nowImage = current?.image && !this.nowOver(scheduler, now) && this.schedulerImage(panel.id, current.image)
+    const nowImage = current?.image && !this.nowOver(scheduler, now, early) && this.schedulerImage(panel.id, current.image)
     if (nowImage) return show(nowImage, current, 'now')
     const withImage: Scheduler = { ...scheduler, entries: scheduler.entries.filter((e) => e.type === 'image' && e.image) }
-    const last = lastOccurrence(withImage, new Date(now.getTime() + this.early(scheduler)), new Date(now.getTime() - 366 * 86_400_000), ['image'])
+    const last = lastOccurrence(withImage, new Date(now.getTime() + early), new Date(now.getTime() - 366 * 86_400_000), ['image'])
     const image = last && this.schedulerImage(panel.id, last.entry.image!)
     if (image) return show(image, last.entry, 'entry')
     return show(DEFAULTS[size.width < size.height ? 'portrait' : 'landscape'].info, FILL, 'default')
@@ -880,19 +920,43 @@ export class PanelApps {
   /**
    * A new picture (or scheduler) reaches a panel in Wi-Fi sleep at once: it
    * is woken (Wake-on-LAN) and its app asks. In deep sleep it is out of
-   * reach and takes the change at its next alarm. Whether a magic packet was sent.
+   * reach and takes the change at its next alarm. The magic packets go on in
+   * the background (WAKE_EVERY_MS) until the app asks, WAKE_BURST_MS at most.
+   * Whether the first one was sent.
    */
   async wakeForChange(panel: Panel, what: string): Promise<boolean> {
     const state = this.state(panel.id)
     if (!panel.mac || !state.asleep || !state.standby) return false
+    const mac = panel.mac
     try {
-      await wakeOnLan(panel.mac)
-      this.log(panel.id, `woken for ${what}`)
-      return true
+      await this.wake(mac, panel.host)
     } catch (err) {
       this.log(panel.id, `Wake-on-LAN failed: ${(err as Error).message}`)
       return false
     }
+    this.log(panel.id, `woken for ${what}`)
+    const { everyMs, forMs } = this.options.wakeBurst ?? { everyMs: WAKE_EVERY_MS, forMs: WAKE_BURST_MS }
+    clearInterval(this.bursts.get(panel.id))
+    const since = Date.now()
+    const burst = setInterval(() => {
+      const seen = this.state(panel.id).seenAt
+      const asked = seen !== null && Date.parse(seen) >= since - 1_000
+      if (asked || Date.now() - since >= forMs) {
+        clearInterval(burst)
+        if (this.bursts.get(panel.id) === burst) this.bursts.delete(panel.id)
+        if (!asked) this.log(panel.id, `no answer to ${Math.round(forMs / 1000)} s of magic packets`)
+        return
+      }
+      this.wake(mac, panel.host).catch(() => {})
+    }, everyMs)
+    burst.unref?.()
+    this.bursts.set(panel.id, burst)
+    return true
+  }
+
+  /** Whether magic packets are going out to the panel now (wakeForChange). */
+  waking(panelId: string): boolean {
+    return this.bursts.has(panelId)
   }
 
   // -- getting the app onto the panel ---------------------------------------
@@ -964,7 +1028,7 @@ export class PanelApps {
   private async mdcSession<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>): Promise<T> {
     if (panel.mac) {
       try {
-        await wakeOnLan(panel.mac)
+        await this.wake(panel.mac, panel.host)
       } catch (err) {
         this.log(panel.id, `Wake-on-LAN failed: ${(err as Error).message}`)
       }

@@ -1,7 +1,7 @@
 import dgram from 'node:dgram'
 import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
-import { magicPacket, wakeOnLan } from '../../src/lib/mdc/index.js'
+import { magicPacket, wakeOnLan, wakeRoutes } from '../../src/lib/mdc/index.js'
 
 describe('magicPacket', () => {
   it('is 6 × FF followed by the MAC 16 times', () => {
@@ -42,5 +42,29 @@ describe('wakeOnLan', () => {
 
   it('rejects an invalid MAC before sending anything', async () => {
     await expect(wakeOnLan('nope')).rejects.toThrow('invalid MAC address')
+  })
+})
+
+describe('wakeRoutes', () => {
+  const nic = (address: string, netmask: string, internal = false) => ({ address, netmask, family: 'IPv4' as const, internal, mac: '', cidr: null })
+  const interfaces = {
+    lo: [nic('127.0.0.1', '255.0.0.0', true)],
+    lan: [nic('192.168.178.45', '255.255.255.0')],
+    vpn: [nic('100.64.1.2', '255.192.0.0')],
+    wsl: [nic('172.29.48.1', '255.255.240.0')],
+  }
+
+  it("goes out on the interface of the panel's subnet, to its broadcast address", () => {
+    expect(wakeRoutes('192.168.178.189', interfaces)).toEqual([{ from: '192.168.178.45', address: '192.168.178.255' }])
+  })
+
+  it('goes out on every interface when no subnet holds the panel (a host name, another network)', () => {
+    const everywhere = [
+      { from: '192.168.178.45', address: '192.168.178.255' },
+      { from: '100.64.1.2', address: '100.127.255.255' },
+      { from: '172.29.48.1', address: '172.29.63.255' },
+    ]
+    expect(wakeRoutes('frame.local', interfaces)).toEqual(everywhere)
+    expect(wakeRoutes('10.0.0.5', interfaces)).toEqual(everywhere)
   })
 })

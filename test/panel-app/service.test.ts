@@ -219,13 +219,26 @@ describe('the scheduler', () => {
     expect(ctx.apps.answer(panel, BATTERY, now).wake_at).toBe(new Date(now.getTime() + MAX_AHEAD_MS).toISOString().replace('.000', ''))
   })
 
-  it('keeps spare alarms on the charger: every half hour in Wi-Fi sleep, the next wake in deep sleep', () => {
+  it('keeps spare alarms on the charger: its next wake, and every half hour in Wi-Fi sleep', () => {
     wifi(image('0 7,19 * * *'))
     let answer = ctx.apps.answer(panel, { reason: 'poll', charging: true }, at('2026-10-29T10:12'))
-    expect(answer).toMatchObject({ action: 'stay', wake_ms: at('2026-10-29T10:30').getTime(), wakes_ms: [at('2026-10-29T11:00').getTime()] })
+    // The half hours, and the next entry (19:00).
+    expect(answer).toMatchObject({
+      action: 'stay',
+      wake_ms: at('2026-10-29T10:30').getTime(),
+      wakes_ms: [at('2026-10-29T11:00').getTime(), at('2026-10-29T19:00').getTime()],
+    })
     // Less than five minutes before one: the next two.
     answer = ctx.apps.answer(panel, { reason: 'poll', charging: true }, at('2026-10-29T10:26'))
     expect(answer.wake_ms).toBe(at('2026-10-29T11:00').getTime())
+    // An entry between the half hours is among them: the panel falls asleep on the charger too.
+    wifi(image('45 10 * * *'))
+    answer = ctx.apps.answer(panel, { reason: 'poll', charging: true }, at('2026-10-29T10:12'))
+    expect(answer).toMatchObject({ wake_ms: at('2026-10-29T10:30').getTime(), wakes_ms: [at('2026-10-29T10:45').getTime(), at('2026-10-29T11:00').getTime()] })
+    // On a half hour: once.
+    wifi(image('0 11 * * *'))
+    answer = ctx.apps.answer(panel, { reason: 'poll', charging: true }, at('2026-10-29T10:12'))
+    expect(answer).toMatchObject({ wake_ms: at('2026-10-29T10:30').getTime(), wakes_ms: [at('2026-10-29T11:00').getTime()] })
 
     deep(image('0 7,19 * * *'))
     answer = ctx.apps.answer(panel, { reason: 'poll', charging: true }, at('2026-10-29T10:26'))
@@ -260,8 +273,15 @@ describe('the scheduler', () => {
       file_id: `${evening.fileId}-fill-2560x1440`,
       image: `${URL_}/p/${panel.id}/panel/images/${evening.fileId}-fill-2560x1440.jpg`,
     })
-    // Woken a little before an entry: it is this wake's, its picture now.
-    expect(pictureIn(shown('2026-10-29T06:58'))).toBe(morning.fileId)
+    // Awake on the charger, asking every few seconds: an entry comes at its time, not before.
+    const polled = (local: string, shown_ = '') => ctx.apps.answer(panel, { reason: 'poll', charging: true, battery: 100, shown: shown_ }, at(local))
+    expect(pictureIn(polled('2026-10-29T06:58'))).toBe(evening.fileId)
+    expect(pictureIn(polled('2026-10-29T07:00'))).toBe(morning.fileId)
+    // Woken a little before an entry: it is this wake's, its picture now...
+    const early = shown('2026-10-30T06:58')
+    expect(pictureIn(early)).toBe(morning.fileId)
+    // ...and it stays at the next question, with the picture on the screen.
+    expect(pictureIn(polled('2026-10-30T06:58', early.file_id))).toBe(morning.fileId)
   })
 
   it('shows the now picture from the next wake until the next image entry after it, then drops it', () => {
@@ -298,6 +318,39 @@ describe('the scheduler', () => {
     expect(nowIn(ctx.apps.scheduler(panel.id))).toBeNull()
     expect(nowIn(ctx.apps.state(panel.id).scheduler)).toBeNull()
     expect(ctx.apps.schedulerImages(panel.id).map((i) => i.title)).not.toContain('now')
+  })
+
+  it('keeps the now picture on an awake panel until the next entry is due, and gives a woken one that entry early', () => {
+    // Pictures: 0 the entry's at 21:30, 1 the now picture.
+    ctx.apps.setScheduler(
+      panel.id,
+      { standby: 'deep', entries: [fresh('30 21 * * *', 0), { type: 'now', upload: 1 }] },
+      [{ data: PNG, title: 'entry' }, { data: Buffer.concat([PNG, Buffer.from([2])]), title: 'now' }],
+      at('2026-10-28T20:50'),
+    )
+    const ask = (local: string, reason: string, shown = '') => ctx.apps.answer(panel, { reason, charging: true, battery: 100, shown }, at(local))
+    const taken = ask('2026-10-28T20:59', 'wake')
+    expect(taken.title).toBe('now')
+    // Awake (on the charger): within the deep sleep's 15 minutes before the entry, still the now picture...
+    expect(ask('2026-10-28T21:20', 'poll', taken.file_id).title).toBe('now')
+    expect(nowEntry(ctx.apps.scheduler(panel.id))).not.toBeNull()
+    // ...the entry at its time, and the now entry gone.
+    expect(ask('2026-10-28T21:30', 'poll', taken.file_id).title).toBe('entry')
+    expect(nowEntry(ctx.apps.scheduler(panel.id))).toBeNull()
+  })
+
+  it('gives a panel woken within the early window the next entry at once, ending the now picture', () => {
+    ctx.apps.setScheduler(
+      panel.id,
+      { standby: 'deep', entries: [fresh('30 21 * * *', 0), { type: 'now', upload: 1 }] },
+      [{ data: PNG, title: 'entry' }, { data: Buffer.concat([PNG, Buffer.from([2])]), title: 'now' }],
+      at('2026-10-28T20:50'),
+    )
+    const ask = (local: string, reason: string) => ctx.apps.answer(panel, { reason, charging: false, battery: 80 }, at(local))
+    expect(ask('2026-10-28T20:59', 'wake').title).toBe('now')
+    // Its alarm for 21:30 rang early, and the cold boot took a while: 21:20.
+    expect(ask('2026-10-28T21:20', 'wake').title).toBe('entry')
+    expect(nowEntry(ctx.apps.scheduler(panel.id))).toBeNull()
   })
 
   it('adds, changes and removes single entries; a new now entry takes the place of the old one', () => {
@@ -410,6 +463,66 @@ describe('the scheduler', () => {
     ctx.apps.report(panel.id, 'clock', { ok: true, before_s: 200, after_s: 0 }, new Date(third.getTime() + 3_600_000))
     ctx.apps.report(panel.id, 'clock', { ok: true, before_s: 99999, after_s: 0 }, new Date(third.getTime() + 9 * 3_600_000))
     expect(ctx.apps.state(panel.id).clockGain).toBeCloseTo(0.0075)
+  })
+})
+
+describe('waking for a change', () => {
+  it('sends magic packets until the app asks, only to a panel asleep in Wi-Fi standby', async () => {
+    const sent: string[] = []
+    const apps = createContext({
+      dataDir: ctx.apps.panelDir('x').replace(/panels.x$/, ''),
+      dbPath: ':memory:',
+      env: { PUBLIC_URL: URL_ },
+      apps: { log: () => {}, wake: async (mac, host) => void sent.push(`${mac}@${host}`), wakeBurst: { everyMs: 5, forMs: 1000 } },
+    })
+    const added = apps.panels.add({ name: 'P', host: '10.0.0.9' })
+    apps.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run() // read over MDC at install
+    const p = apps.panels.get(added.id)!
+    // Awake: nothing to wake.
+    expect(await apps.apps.wakeForChange(p, 'a test')).toBe(false)
+    apps.apps.setScheduler(p.id, { standby: 'wifi', entries: [{ type: 'wake', cron: '0 7 * * *' }] })
+    apps.apps.answer(p, { reason: 'wake', charging: false, battery: 80 }, at('2026-10-28T12:00'))
+    expect(apps.apps.state(p.id)).toMatchObject({ asleep: true, standby: true })
+
+    expect(await apps.apps.wakeForChange(p, 'a test')).toBe(true)
+    await new Promise((r) => setTimeout(r, 40))
+    expect(apps.apps.waking(p.id)).toBe(true)
+    const before = sent.length
+    expect(before).toBeGreaterThan(2) // a burst, not one packet
+    expect(sent[0]).toBe('28:07:08:EF:18:C5@10.0.0.9')
+    // The app asks: the burst ends.
+    apps.apps.answer(p, { reason: 'resume', charging: false, battery: 80 })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(apps.apps.waking(p.id)).toBe(false)
+    const after = sent.length
+    await new Promise((r) => setTimeout(r, 30))
+    expect(sent.length).toBe(after)
+
+    // In deep sleep it is out of reach: nothing is sent.
+    apps.apps.setScheduler(p.id, { standby: 'deep', entries: [{ type: 'wake', cron: '0 7 * * *' }] })
+    apps.apps.answer(p, { reason: 'wake', charging: false, battery: 80 }, at('2026-10-28T12:00'))
+    expect(await apps.apps.wakeForChange(p, 'a test')).toBe(false)
+  })
+
+  it('gives up after the burst', async () => {
+    let sent = 0
+    const apps = createContext({
+      dataDir: ctx.apps.panelDir('x').replace(/panels.x$/, ''),
+      dbPath: ':memory:',
+      env: { PUBLIC_URL: URL_ },
+      apps: { log: () => {}, wake: async () => void sent++, wakeBurst: { everyMs: 5, forMs: 40 } },
+    })
+    const added = apps.panels.add({ name: 'P', host: '10.0.0.9' })
+    apps.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run() // read over MDC at install
+    const p = apps.panels.get(added.id)!
+    apps.apps.setScheduler(p.id, { standby: 'wifi', entries: [{ type: 'wake', cron: '0 7 * * *' }] })
+    apps.apps.answer(p, { reason: 'wake', charging: false, battery: 80 }, at('2026-10-28T12:00'))
+    await apps.apps.wakeForChange(p, 'a test')
+    await new Promise((r) => setTimeout(r, 120))
+    expect(apps.apps.waking(p.id)).toBe(false)
+    const total = sent
+    await new Promise((r) => setTimeout(r, 30))
+    expect(sent).toBe(total)
   })
 })
 
