@@ -46,6 +46,8 @@ export function panelRoutes(ctx: Context) {
     ctx.apps.ensurePackage(panel)
     const xml = ctx.apps.ssspConfig(panel.id)
     if (!xml) return c.text('no app package yet: generate the signing certificates first', 404)
+    // A cold-booted launcher asks this and waits: the moment to start the app (supervisor.ts).
+    void ctx.supervisor.launcherAsked(panel)
     return c.body(xml, 200, { 'Content-Type': 'application/xml' })
   })
 

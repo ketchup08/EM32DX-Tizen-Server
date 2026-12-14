@@ -74,12 +74,28 @@ export function wakeRoutes(host?: string, interfaces = networkInterfaces()): Wak
   return (same.length ? same : all).map(({ from, address }) => ({ from, address }))
 }
 
-/** Wakes a panel: a magic packet along every route to it (wakeRoutes). Fails only when every send failed. */
-export async function wakePanel(mac: string, host?: string, port = 9): Promise<void> {
+/**
+ * Where the magic packets for a panel go: its subnet's broadcast address along
+ * every route to it (wakeRoutes), and the panel's own IPv4 address. The
+ * unicast copy is the only one a router forwards from another subnet (a
+ * server in Docker or on a NAS), and an access point hands it to a dozing
+ * client without waiting for the next DTIM beacon (Frame, device/wol.py).
+ */
+export function wakeTargets(host?: string, interfaces = networkInterfaces()): WakeOptions[] {
+  const targets: WakeOptions[] = wakeRoutes(host, interfaces)
+  if (!targets.length) targets.push({ address: '255.255.255.255' })
+  if (host && /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) targets.push({ address: host })
+  return targets
+}
+
+/** The ports a magic packet goes to: 9 (discard) and 7 (echo), as panels listen on either. */
+export const WAKE_PORTS = [9, 7]
+
+/** Wakes a panel: a magic packet to every target (wakeTargets) and port. Fails only when every send failed. */
+export async function wakePanel(mac: string, host?: string, ports = WAKE_PORTS): Promise<void> {
   magicPacket(mac) // an invalid MAC fails before anything is sent
-  const routes = wakeRoutes(host)
-  if (!routes.length) return wakeOnLan(mac, { port })
-  const sent = await Promise.allSettled(routes.map((r) => wakeOnLan(mac, { ...r, port })))
+  const sends = wakeTargets(host).flatMap((target) => ports.map((port) => ({ ...target, port })))
+  const sent = await Promise.allSettled(sends.map((options) => wakeOnLan(mac, options)))
   const failed = sent.filter((r) => r.status === 'rejected')
   if (failed.length === sent.length) throw (failed[0] as PromiseRejectedResult).reason
 }

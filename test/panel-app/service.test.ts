@@ -114,6 +114,21 @@ describe('answer', () => {
     expect(ctx.apps.answer(panel, { reason: 'poll', charging: false }, now).action).toBe('sleep')
   })
 
+  it('goes by the last known charger state when the app could not read it', () => {
+    const now = at('2026-10-28T12:00')
+    ctx.apps.answer(panel, { reason: 'poll', charging: true }, now)
+    expect(ctx.apps.answer(panel, { reason: 'poll' }, now).action).toBe('stay')
+    ctx.apps.answer(panel, { reason: 'poll', charging: false }, now)
+    expect(ctx.apps.answer(panel, { reason: 'poll' }, now).action).toBe('sleep')
+  })
+
+  it('counts a reboot for a new package as an alarm, so the supervisor starts the app after it', () => {
+    withCerts()
+    const now = at('2026-10-28T12:00')
+    expect(ctx.apps.answer(panel, { reason: 'poll', build: '1.0.0', charging: true }, now).action).toBe('reboot')
+    expect(ctx.apps.state(panel.id)).toMatchObject({ asleep: true, wakes: [now.toISOString().replace('.000', '')] })
+  })
+
   it('has a freshly started page draw the picture again', () => {
     const shown = ctx.apps.answer(panel, { reason: 'poll' }).file_id
     expect(ctx.apps.answer(panel, { reason: 'start', shown }).redraw).toBe(true)

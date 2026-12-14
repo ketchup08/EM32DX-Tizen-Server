@@ -1,7 +1,7 @@
 import dgram from 'node:dgram'
 import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
-import { magicPacket, wakeOnLan, wakeRoutes } from '../../src/lib/mdc/index.js'
+import { magicPacket, wakeOnLan, wakeRoutes, wakeTargets } from '../../src/lib/mdc/index.js'
 
 describe('magicPacket', () => {
   it('is 6 × FF followed by the MAC 16 times', () => {
@@ -66,5 +66,13 @@ describe('wakeRoutes', () => {
     ]
     expect(wakeRoutes('frame.local', interfaces)).toEqual(everywhere)
     expect(wakeRoutes('10.0.0.5', interfaces)).toEqual(everywhere)
+  })
+
+  it("adds a copy to the panel's own address, which routers forward and access points deliver at once", () => {
+    expect(wakeTargets('192.168.178.189', interfaces)).toEqual([
+      { from: '192.168.178.45', address: '192.168.178.255' },
+      { address: '192.168.178.189' },
+    ])
+    expect(wakeTargets('frame.local', { lo: interfaces.lo })).toEqual([{ address: '255.255.255.255' }])
   })
 })

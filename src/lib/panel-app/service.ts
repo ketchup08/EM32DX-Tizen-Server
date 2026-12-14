@@ -11,7 +11,7 @@ import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, Showing } f
 import type { CertificateStore } from '../certificates/store.js'
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { type Db, now as isoNow } from '../db.js'
-import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcError, wakePanel } from '../mdc/index.js'
+import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcConnectionError, MdcError, wakePanel } from '../mdc/index.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
 import type { Panel } from '../panels/registry.js'
 import { panelLog, panelPackages, panels, panelSchedulers, panelState, schedulerEntries, schedulerImages } from '../schema.js'
@@ -157,6 +157,69 @@ export type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo } from '../a
  */
 export const WAKE_EVERY_MS = 1_000
 export const WAKE_BURST_MS = 3 * 60_000
+/**
+ * Told to sleep, the app's JS runs on up to ~130 s after goToSleep() (and it
+ * may first wait a minute for a refresh): magic packets or a start over MDC
+ * in that time race the sleep (Frame 2026-10-30/11-01: the app never asked
+ * again). Nothing is sent this long after a sleep answer, or after the app's
+ * sleep report.
+ */
+export const GOING_DOWN_MS = 3 * 60_000
+export const DOWN_AFTER_REPORT_MS = 150_000
+/** An MDC session with a panel that does not answer: connected again every few seconds this long, magic packets meanwhile (on battery it answers 1-3 min into them, Frame E13). */
+export const MDC_WAKE_WINDOW_MS = WAKE_BURST_MS + 10_000
+export const MDC_RETRY_MS = 5_000
+
+/**
+ * What the server knows of a panel's app between its questions, kept in
+ * memory (Frame's PanelApp fields): for the supervisor (supervisor.ts).
+ */
+export interface AppRuntime {
+  /** Questions answered: a start over MDC is not sent when the app asked meanwhile. */
+  contacts: number
+  /** The last question or report (ms) but the going-down ones: a long download reports, it does not ask. */
+  heardAt: number | null
+  /** The app's last "sleep" or "reboot" report (ms): what is heard after it comes from the next wake. */
+  wentDownAt: number | null
+  /** The app's "sleep" report (ms): the panel is down DOWN_AFTER_REPORT_MS later. */
+  sleepReportedAt: number | null
+  /** That sleep set Tizen's alarm that starts the app at its wake (Wi-Fi off). */
+  selfStart: boolean
+  /** The time (ms, by the panel's clock) Samsung's daily screen refresh was moved to, from the sleep report. */
+  refreshFor: number | null
+  /** Starts over MDC (and installs) without a question since. */
+  unanswered: number
+  /** Starts over MDC of an app silent while awake, since its last question. */
+  silentKicks: number
+  kickedAt: number | null
+  nudgedAt: number | null
+  lookedAt: number | null
+  reinstalledAt: number | null
+  /** Reinstalled and not heard from since. */
+  reinstallPending: boolean
+  /** The alarm (ISO) Wake-on-LAN went out for when the panel did not wake at it. */
+  wokenFor: string | null
+  /** The alarm (ISO) the app was last noted to have missed. */
+  missedWake: string | null
+}
+
+const newRuntime = (): AppRuntime => ({
+  contacts: 0,
+  heardAt: null,
+  wentDownAt: null,
+  sleepReportedAt: null,
+  selfStart: false,
+  refreshFor: null,
+  unanswered: 0,
+  silentKicks: 0,
+  kickedAt: null,
+  nudgedAt: null,
+  lookedAt: null,
+  reinstalledAt: null,
+  reinstallPending: false,
+  wokenFor: null,
+  missedWake: null,
+})
 
 export interface PanelAppsOptions {
   /** For tests: MDC timeouts and pacing. */
@@ -164,14 +227,20 @@ export interface PanelAppsOptions {
   /** For tests: how a magic packet goes out, and the burst's pacing. */
   wake?: (mac: string, host: string) => Promise<void>
   wakeBurst?: { everyMs: number; forMs: number }
+  /** For tests: how soon a session that failed is tried again, and how long with magic packets. */
+  mdcRetryMs?: number
+  mdcWakeWindowMs?: number
   log?: (panelId: string, message: string) => void
 }
 
 export class PanelApps {
   private readonly log: (panelId: string, message: string) => void
   private readonly wake: (mac: string, host: string) => Promise<void>
-  /** The Wake-on-LAN bursts going on, per panel. */
+  /** The Wake-on-LAN bursts going on (or waiting for the panel to be down), per panel. */
   private readonly bursts = new Map<string, ReturnType<typeof setInterval>>()
+  private readonly runtimes = new Map<string, AppRuntime>()
+  /** The MDC session going on, per panel: a panel takes one at a time, and holds a dead one up to a minute. */
+  private readonly sessions = new Map<string, Promise<unknown>>()
 
   constructor(
     private readonly db: Db,
@@ -254,6 +323,17 @@ export class PanelApps {
     return this.buildPackage(panel, source, current?.version ?? null)
   }
 
+  /**
+   * The package again with the next version: the launcher installs it afresh
+   * and starts it, the way out for an app it takes for running but that does
+   * not run (Frame's _reinstall). Null without certificates or public URL.
+   */
+  rebuildPackage(panel: Panel): PackageInfo | null {
+    const source = this.source(panel)
+    if (source === null) return null
+    return this.buildPackage(panel, source, this.packageInfo(panel.id)?.version ?? null)
+  }
+
   private buildPackage(panel: Panel, source: string, previous: string | null): PackageInfo {
     const version = nextVersion(previous)
     const data = signPackage(this.packageFiles(panel, version), this.certs.identity('author'), this.certs.identity('distributor'))
@@ -289,6 +369,42 @@ export class PanelApps {
     this.db.insert(panelState).values({ panelId }).onConflictDoNothing().run()
     const { panelId: _, ...state } = this.db.select().from(panelState).where(eq(panelState.panelId, panelId)).get()!
     return { ...state, scheduler: state.scheduler && normalizeScheduler(state.scheduler) }
+  }
+
+  /** The panel's app as the server knows it between questions (in memory). */
+  runtime(panelId: string): AppRuntime {
+    let runtime = this.runtimes.get(panelId)
+    if (!runtime) this.runtimes.set(panelId, (runtime = newRuntime()))
+    return runtime
+  }
+
+  /**
+   * Milliseconds until a panel told to sleep is down for sure (GOING_DOWN_MS
+   * after the sleep answer, DOWN_AFTER_REPORT_MS after the app's sleep
+   * report); 0 when it is not going down.
+   */
+  downIn(panelId: string, now = Date.now()): number {
+    const state = this.state(panelId)
+    const runtime = this.runtime(panelId)
+    const ends = [
+      state.asleep && state.sleptAt ? Date.parse(state.sleptAt) + GOING_DOWN_MS : 0,
+      runtime.sleepReportedAt !== null ? runtime.sleepReportedAt + DOWN_AFTER_REPORT_MS : 0,
+    ]
+    return Math.max(0, ...ends.map((end) => end - now))
+  }
+
+  /** Changes the panel's stored state (the supervisor's notes: asleep by itself, put down). */
+  updateState(panelId: string, change: (state: AppState) => void): AppState {
+    const state = this.state(panelId)
+    change(state)
+    this.save(panelId, state)
+    return state
+  }
+
+  /** The configured scheduler differs from the one the panel follows: it has a change waiting. */
+  pending(panelId: string): boolean {
+    const state = this.state(panelId)
+    return state.scheduler !== null && !sameScheduler(state.scheduler, this.scheduler(panelId))
   }
 
   private save(panelId: string, state: AppState): void {
@@ -344,6 +460,17 @@ export class PanelApps {
     if (hello.charging !== undefined) state.charging = hello.charging
     if (hello.shown !== undefined) state.shown = hello.shown || null
     state.asleep = false
+    // It asked: it runs, whatever was started or reinstalled for it.
+    const runtime = this.runtime(panel.id)
+    runtime.contacts++
+    runtime.heardAt = now.getTime()
+    runtime.unanswered = 0
+    runtime.silentKicks = 0
+    runtime.reinstallPending = false
+    // What the last sleep report said is of that sleep.
+    runtime.sleepReportedAt = null
+    runtime.selfStart = false
+    runtime.refreshFor = null
 
     // From this question on the panel follows the configured scheduler: a copy goes into its state.
     // Just woken (or started): an entry due within the early window is this wake's (see showing).
@@ -374,19 +501,25 @@ export class PanelApps {
       state.rebootFor = pkg.version
       state.rebootAt = iso(now)
       state.asleep = true
+      // Back in a minute; the launcher installs the package at the boot but does not start the
+      // app (Frame, E16): the supervisor does, as after an alarm.
       state.wakeAt = iso(now)
+      state.wakes = [iso(now)]
       state.shown = null // the boot and the install draw over it
       this.save(panel.id, state)
       this.log(panel.id, `app ${hello.build} reboots the panel to install ${pkg.version}`)
       return { ...answer, action: 'reboot' }
     }
 
-    if (hello.charging) {
+    // Not said this time (the app could not read it): as it was last.
+    if (state.charging === true) {
       const spare = this.spare(scheduler, now)
       if (spare.length) {
         answer.wake_ms = spare[0]!.getTime()
         answer.wakes_ms = spare.slice(1).map((a) => a.getTime())
       }
+      // The alarms set should the panel go to sleep by itself (unplugged, or its auto sleep).
+      state.wakes = spare.map(iso)
       this.save(panel.id, state)
       return answer
     }
@@ -721,6 +854,16 @@ export class PanelApps {
     this.addLog(panelId, event || 'unknown', text)
     if (event === 'error') this.log(panelId, `app error: ${text.slice(0, 600)}`)
     else if (event !== 'probe') this.log(panelId, `app ${event}: ${text.slice(0, 600)}`)
+    const runtime = this.runtime(panelId)
+    if (event === 'sleep' || event === 'reboot') runtime.wentDownAt = now.getTime()
+    else runtime.heardAt = now.getTime()
+    if (event === 'sleep') {
+      // Down within DOWN_AFTER_REPORT_MS; with the Wi-Fi off, Tizen's alarm starts the app at its wake.
+      runtime.sleepReportedAt = now.getTime()
+      const launch = data.launch as { ok?: unknown; set?: unknown } | undefined
+      runtime.selfStart = launch?.ok === true && Array.isArray(launch.set) && launch.set.length > 0
+      runtime.refreshFor = typeof data.refreshFor === 'number' ? data.refreshFor : null
+    }
     if (event === 'shown' && typeof data.file_id === 'string' && data.file_id) {
       const state = this.state(panelId)
       state.shown = data.file_id
@@ -925,11 +1068,28 @@ export class PanelApps {
    * is woken (Wake-on-LAN) and its app asks. In deep sleep it is out of
    * reach and takes the change at its next alarm. The magic packets go on in
    * the background (WAKE_EVERY_MS) until the app asks, WAKE_BURST_MS at most.
-   * Whether the first one was sent.
+   * A panel told to sleep moments ago is still going down: the packets wait
+   * until it is (downIn), as packets that came seconds after it went down
+   * woke it too soon for the app to notice, and it never asked again (Frame,
+   * 2026-11-01). Whether the packets went out or wait for it.
    */
   async wakeForChange(panel: Panel, what: string): Promise<boolean> {
     const state = this.state(panel.id)
     if (!panel.mac || !state.asleep || !state.standby) return false
+    const down = this.downIn(panel.id)
+    if (down > 0) {
+      clearInterval(this.bursts.get(panel.id))
+      const contacts = this.runtime(panel.id).contacts
+      const later = setTimeout(() => {
+        if (this.bursts.get(panel.id) === later) this.bursts.delete(panel.id)
+        // It asked meanwhile, and took the change then (or the change is undone).
+        if (this.runtime(panel.id).contacts === contacts && this.pending(panel.id)) void this.wakeForChange(panel, what)
+      }, down)
+      later.unref?.()
+      this.bursts.set(panel.id, later)
+      this.log(panel.id, `waking it for ${what} once it is down, in ${Math.ceil(down / 1000)} s`)
+      return true
+    }
     const mac = panel.mac
     try {
       await this.wake(mac, panel.host)
@@ -967,29 +1127,36 @@ export class PanelApps {
   /**
    * Initializes the panel: points its launcher at this panel's app and selects
    * the Custom source, so it downloads and installs the package (when the
-   * version differs) and starts the app at once. Wakes it first when its MAC
-   * is known, and reads the MAC for the next time.
+   * version differs) and starts the app at once. Wakes it when it does not
+   * answer and its MAC is known (`waking`), and reads the MAC for the next time.
    */
-  async install(panel: Panel): Promise<AppStatus> {
+  async install(panel: Panel, { waking = true } = {}): Promise<AppStatus> {
     this.settings.requirePublicUrl()
     if (!this.certs.present()) throw new PanelAppError('no signing certificates yet: upload them on the Certificates page first')
     if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
     if (!this.ensurePackage(panel)) throw new PanelAppError('the app package could not be built')
-    await this.mdcSession(panel, async (mdc) => {
-      try {
-        const mac = await mdc.macAddress()
-        if (mac !== panel.mac) this.db.update(panels).set({ mac }).where(eq(panels.id, panel.id)).run()
-      } catch (err) {
-        this.log(panel.id, `reading the MAC failed: ${(err as Error).message}`)
-      }
-      try {
-        this.storeRotation(panel.id, await mdc.rotation())
-      } catch (err) {
-        this.log(panel.id, `reading the screen rotation failed: ${(err as Error).message}`)
-      }
-      await mdc.setCustomAppUrl(this.appUrl(panel.id))
-      await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
-    })
+    await this.session(
+      panel,
+      async (mdc) => {
+        try {
+          const mac = await mdc.macAddress()
+          if (mac !== panel.mac) this.db.update(panels).set({ mac }).where(eq(panels.id, panel.id)).run()
+        } catch (err) {
+          this.log(panel.id, `reading the MAC failed: ${(err as Error).message}`)
+        }
+        try {
+          this.storeRotation(panel.id, await mdc.rotation())
+        } catch (err) {
+          this.log(panel.id, `reading the screen rotation failed: ${(err as Error).message}`)
+        }
+        await mdc.setCustomAppUrl(this.appUrl(panel.id))
+        await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
+      },
+      { waking },
+    )
+    const runtime = this.runtime(panel.id)
+    runtime.unanswered++
+    runtime.kickedAt = Date.now() // a start: the launcher's question right after it needs none
     const state = this.state(panel.id)
     state.asleep = false
     state.installedAt = isoNow()
@@ -1002,19 +1169,19 @@ export class PanelApps {
   /** Reads the screen's rotation over MDC and keeps it. */
   async readRotation(panel: Panel): Promise<Rotation> {
     if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
-    const rotation = await this.mdcSession(panel, (mdc) => mdc.rotation())
+    const rotation = await this.session(panel, (mdc) => mdc.rotation())
     this.storeRotation(panel.id, rotation)
     return rotation
   }
 
   /**
-   * Turns the screen's content over MDC. The app's page stays 2560x1440, so
-   * pictures are laid out for the new shape and turned into it (see turn());
-   * the panel draws its picture again when it next asks.
+   * Turns the screen's content over MDC. The app's page turns with it, and
+   * pictures are laid out for the new shape: the panel draws its picture
+   * again when it next asks.
    */
   async setRotation(panel: Panel, rotation: SettableRotation): Promise<Rotation> {
     if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
-    const read = await this.mdcSession(panel, async (mdc) => {
+    const read = await this.session(panel, async (mdc) => {
       await mdc.setRotation(rotation)
       return mdc.rotation()
     })
@@ -1027,21 +1194,62 @@ export class PanelApps {
     this.db.update(panels).set({ rotation }).where(eq(panels.id, panelId)).run()
   }
 
-  /** An MDC session with the panel, woken first when its MAC is known. */
-  private async mdcSession<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>): Promise<T> {
-    if (panel.mac) {
-      try {
-        await this.wake(panel.mac, panel.host)
-      } catch (err) {
-        this.log(panel.id, `Wake-on-LAN failed: ${(err as Error).message}`)
-      }
+  /**
+   * An MDC session with the panel, never at the same time as another one with
+   * it (the panel takes one at a time and holds a dead one up to a minute).
+   * `waking`: when it does not answer and its MAC is known, magic packets go
+   * out and the session is tried again every few seconds, MDC_WAKE_WINDOW_MS
+   * at most (Frame's waking_session); else one attempt.
+   */
+  async session<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, { waking = true } = {}): Promise<T> {
+    const before = this.sessions.get(panel.id) ?? Promise.resolve()
+    const run = before.then(() => this.openSession(panel, work, waking))
+    const done = run.catch(() => {})
+    this.sessions.set(panel.id, done)
+    try {
+      return await run
+    } finally {
+      if (this.sessions.get(panel.id) === done) this.sessions.delete(panel.id)
     }
-    const mdc = new MdcClient(panel.host, panel.pin!, this.options.mdc)
-    await mdc.connect({ attempts: panel.mac ? 4 : 1, retryDelayMs: 5_000 })
+  }
+
+  private async openSession<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, waking: boolean): Promise<T> {
+    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
+    const mdc = new MdcClient(panel.host, panel.pin, this.options.mdc)
+    const retryMs = this.options.mdcRetryMs ?? MDC_RETRY_MS
+    try {
+      await mdc.connect({ attempts: waking ? 2 : 1, retryDelayMs: retryMs })
+    } catch (err) {
+      if (!(err instanceof MdcConnectionError) || !waking || !panel.mac) throw err
+      await this.connectWaking(panel, panel.mac, mdc, retryMs)
+    }
     try {
       return await work(mdc)
     } finally {
       await mdc.close()
+    }
+  }
+
+  /** Magic packets (WAKE_EVERY_MS) while the session is tried again every `retryMs`, until it opens. */
+  private async connectWaking(panel: Panel, mac: string, mdc: MdcClient, retryMs: number): Promise<void> {
+    this.log(panel.id, 'the panel does not answer MDC: Wake-on-LAN until it does')
+    const send = () =>
+      this.wake(mac, panel.host).catch((err: Error) => this.log(panel.id, `Wake-on-LAN failed: ${err.message}`))
+    void send()
+    const burst = setInterval(send, this.options.wakeBurst?.everyMs ?? WAKE_EVERY_MS)
+    const deadline = Date.now() + (this.options.mdcWakeWindowMs ?? MDC_WAKE_WINDOW_MS)
+    try {
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, retryMs))
+        try {
+          await mdc.connect()
+          return
+        } catch (err) {
+          if (!(err instanceof MdcConnectionError) || Date.now() >= deadline) throw err
+        }
+      }
+    } finally {
+      clearInterval(burst)
     }
   }
 
