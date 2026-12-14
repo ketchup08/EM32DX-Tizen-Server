@@ -108,6 +108,19 @@
   // with the launcher's install screen.
   var screen = saved("screen");
   var shown = screen && screen.build === BUILD ? screen.file_id : null;
+  // The screen's orientation the picture on it was drawn for: turned since
+  // (over MDC), it is drawn again.
+  var shownFor = screen ? screen.orientation || "" : "";
+
+  // The screen's orientation as the panel's menu has it ("LANDSCAPE",
+  // "PORTRAIT"), set over MDC (0xC8 81): told to the server, which lays
+  // pictures out for it. The page follows it (config.xml: auto-rotation);
+  // turning the picture here as well put it on its side (2026-12-14).
+  function orientation() {
+    var sc = (typeof webapis !== "undefined" && webapis.systemcontrol) ? webapis.systemcontrol : null;
+    var r = sc ? call(function () { return sc.getOnScreenMenuOrientation(); }) : null;
+    return r && r.ok && r.value ? String(r.value) : "";
+  }
 
   function call(fn) {
     try {
@@ -358,6 +371,7 @@
     var q = "reason=" + reason + "&build=" + encodeURIComponent(BUILD) +
       "&code=" + encodeURIComponent(CODE) +
       "&screen=" + window.innerWidth + "x" + window.innerHeight + "@" + (window.devicePixelRatio || 1) +
+      "&orientation=" + encodeURIComponent(orientation()) +
       "&shown=" + encodeURIComponent(shown || "") +
       "&now=" + Date.now() +
       (reason === "resume" || reason === "wake" ? "&gap=" + Math.round(gap / 1000) : "") +
@@ -486,7 +500,8 @@
   }
 
   function draw(answer, done) {
-    if (!answer.image || answer.file_id === shown) return done(false);
+    var drawFor = orientation();
+    if (!answer.image || (answer.file_id === shown && drawFor === shownFor)) return done(false);
     var started = Date.now();
     download(answer.image, answer.file_id, function (blob) {
       // blob: URLs do not load from the app's file:// origin (E16): the
@@ -510,6 +525,8 @@
           var old = document.getElementById("picture");
           img.id = "picture";
           img.alt = "";
+          // The page's size, so it stays filled should the screen be turned
+          // while the picture is up (the next question brings its new shape).
           img.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;display:block" +
             (exact ? ";image-rendering:pixelated" : "");
           old.parentNode.replaceChild(img, old);
@@ -517,9 +534,11 @@
           drawnAt = Date.now();
           note("");
           shown = answer.file_id;
-          saved("screen", { file_id: shown, build: BUILD });
+          shownFor = drawFor;
+          saved("screen", { file_id: shown, build: BUILD, orientation: drawFor });
           report("shown", {
             file_id: answer.file_id, width: img.naturalWidth, height: img.naturalHeight,
+            orientation: drawFor, page: w + "x" + h,
             bytes: blob.size, download_ms: Date.now() - started
           });
           done(true);

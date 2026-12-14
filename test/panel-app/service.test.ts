@@ -11,6 +11,7 @@ import {
   PanelApps,
   REBOOT_RETRY_MS,
   REBOOT_TRIES,
+  rotationOf,
   type SchedulerChange,
 } from '../../src/lib/panel-app/service.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
@@ -132,6 +133,19 @@ describe('answer', () => {
     // A rotation read over MDC goes first.
     ctx.db.update(panels).set({ rotation: 0 }).run()
     expect(ctx.apps.answer(ctx.panels.get(panel.id)!, { reason: 'poll', screen: '1440x2560@1' }).file_id).toBe(first.file_id)
+  })
+
+  it('takes the screen rotation the app reads', () => {
+    const ask = (orientation: string) => ctx.apps.answer(ctx.panels.get(panel.id)!, { reason: 'poll', screen: '2560x1440@1', orientation }).file_id
+    const landscape = ask('LANDSCAPE')
+    expect(ctx.panels.get(panel.id)!.rotation).toBe(0)
+    // The default picture for a portrait screen.
+    const portrait = ask('PORTRAIT')
+    expect(portrait).not.toBe(landscape)
+    expect(ctx.panels.get(panel.id)!.rotation).toBe(270)
+    expect(ask('something new')).toBe(portrait) // not understood: kept
+    expect(ctx.panels.get(panel.id)!.rotation).toBe(270)
+    expect([undefined, 'LANDSCAPE', 'PORTRAIT', 'PORTRAIT_90', 'LANDSCAPE_180', 'x'].map(rotationOf)).toEqual([null, 0, 270, 90, 180, null])
   })
 
   it('reboots the panel once per newer package, retried a few times', () => {

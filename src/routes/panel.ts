@@ -18,6 +18,7 @@ const HelloQuery = z.object({
   build: z.string().max(40).optional(),
   code: z.string().max(40).optional(),
   screen: z.string().max(40).optional(),
+  orientation: z.string().max(40).optional(),
   battery: int,
   charging: flag,
   shown: z.string().max(80).optional(),

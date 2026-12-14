@@ -92,6 +92,8 @@ export interface AppHello {
   build?: string
   code?: string
   screen?: string
+  /** The screen's orientation as the panel's menu has it (systemcontrol.getOnScreenMenuOrientation). */
+  orientation?: string
   battery?: number
   charging?: boolean
   /** file_id on the screen, "" for none. */
@@ -286,6 +288,13 @@ export class PanelApps {
   /** What the app shows and does next; it asked, so it is awake. */
   answer(panel: Panel, hello: AppHello, now = new Date()): NextAnswer {
     this.ensurePackage(panel)
+    // The app reads the screen's rotation itself: the picture is chosen for it.
+    const rotation = rotationOf(hello.orientation)
+    if (rotation !== null && rotation !== panel.rotation) {
+      this.storeRotation(panel.id, rotation)
+      this.log(panel.id, `the app says the screen is at ${rotation}° (${hello.orientation})`)
+      panel = { ...panel, rotation }
+    }
     const state = this.state(panel.id)
     if (!state.active) this.log(panel.id, `the panel runs the app (${hello.build ?? 'unknown build'})`)
     state.active = true
@@ -819,6 +828,21 @@ function portrait(panel: Panel, state: AppState): boolean {
   if (panel.rotation !== null) return panel.rotation === 90 || panel.rotation === 270
   const size = /^(\d+)x(\d+)/.exec(state.screen ?? '')
   return !!size && Number(size[2]) > Number(size[1])
+}
+
+/**
+ * A rotation from the panel's menu orientation: "LANDSCAPE" (seen), and the
+ * portrait ones by their degrees or, without, as the 270 MDC sets. Null for
+ * none or one not understood.
+ */
+export function rotationOf(orientation: string | undefined): Rotation | null {
+  const o = (orientation ?? '').toUpperCase()
+  if (/270/.test(o)) return 270
+  if (/180/.test(o)) return 180
+  if (/90/.test(o)) return 90
+  if (/PORTRAIT/.test(o)) return 270
+  if (/LANDSCAPE/.test(o)) return 0
+  return null
 }
 
 function fileIdOf(data: Uint8Array): string {
