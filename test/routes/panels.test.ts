@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
 import { CODE_VERSION } from '../../src/lib/panel-app/service.js'
@@ -62,7 +63,7 @@ describe('/api/panels', () => {
 
   it('sets the scheduler, in order, and refuses an impossible one', async () => {
     const panel = await addPanel()
-    const plain = { image: null, setAt: null, takenAt: null }
+    const plain = { image: null, presentationType: 'mat', presentationConfig: { colour: 'white', margin: 20 }, setAt: null, takenAt: null }
     const scheduler = {
       standby: 'wifi',
       entries: [
@@ -86,6 +87,12 @@ describe('/api/panels', () => {
     expect((await put({ ...scheduler, entries: [{ type: 'wake', cron: '0 7 * *' }] })).status).toBe(422)
     expect((await put({ ...scheduler, entries: [{ type: 'image', cron: '0 7 * * *', image: null }] })).status).toBe(422)
     expect((await put({ ...scheduler, entries: [{ type: 'now' }] })).status).toBe(422) // a now entry without a picture
+    const shownAs = (p: object) => put({ ...scheduler, entries: [{ type: 'wake', cron: '0 7 * * *', ...p }] })
+    expect((await shownAs({ presentationType: 'stretch' })).status).toBe(422)
+    expect((await shownAs({ presentationConfig: { margin: 101 } })).status).toBe(422)
+    expect((await shownAs({ presentationConfig: { colour: 'pink' } })).status).toBe(422)
+    expect((await shownAs({ presentationType: 'fill', presentationConfig: { colour: 'white' } })).status).toBe(422) // not a fill setting
+    expect((await shownAs({ presentationType: 'mat', presentationConfig: { margin: 5 } })).status).toBe(200) // the colour defaults
   })
 
   it('saves the scheduler with its new pictures in one step, and serves them', async () => {
@@ -96,16 +103,17 @@ describe('/api/panels', () => {
       for (const p of pictures) form.append('pictures', p)
       return app.request(`/api/panels/${panel.id}/scheduler`, { method: 'PUT', body: form })
     }
-    const png = new File([Buffer.from('89504e470d0a1a0a', 'hex')], 'morning.png', { type: 'image/png' })
-    const jpeg = new File([Buffer.from('ffd8ffe001', 'hex')], 'evening.png', { type: 'image/png' }) // named wrong: the bytes count
+    const png = new File([await sharp({ create: { width: 40, height: 30, channels: 3, background: '#08f' } }).png().toBuffer()], 'morning.png', { type: 'image/png' })
+    const jpegData = await sharp({ create: { width: 30, height: 40, channels: 3, background: '#f80' } }).jpeg().toBuffer()
+    const jpeg = new File([jpegData], 'evening.png', { type: 'image/png' }) // named wrong: the bytes count
 
     const res = await send(
       {
         standby: 'deep',
         entries: [
           { type: 'image', cron: '0 7 * * *', upload: 0 },
-          { type: 'image', cron: '0 19 * * *', upload: 1 },
-          { type: 'now', upload: 1 },
+          { type: 'image', cron: '0 19 * * *', upload: 1, presentationType: 'mat', presentationConfig: { colour: 'cream', margin: 30 } },
+          { type: 'now', upload: 1, presentationType: 'fill' },
         ],
       },
       png,
@@ -114,7 +122,7 @@ describe('/api/panels', () => {
     expect(res.status).toBe(200)
     type Body = {
       status: {
-        scheduler: { entries: { type: string; image: string }[] }
+        scheduler: { entries: { type: string; image: string; presentationType: string }[] }
         schedulerImages: { fileId: string; fileName: string; title: string; mime: string }[]
       }
     }
@@ -125,11 +133,26 @@ describe('/api/panels', () => {
       { title: 'evening.png', mime: 'image/jpeg' },
       { title: 'evening.png' }, // the now entry shows it too
     ])
-    expect(status.scheduler.entries[2]).toMatchObject({ type: 'now', image: images[1]!.fileId })
+    expect(status.scheduler.entries[1]).toMatchObject({ presentationType: 'mat', presentationConfig: { colour: 'cream', margin: 30 } })
+    expect(status.scheduler.entries[2]).toMatchObject({ type: 'now', image: images[1]!.fileId, presentationType: 'fill', presentationConfig: {} })
     const served = await app.request(`/api/panels/${panel.id}/images/${images[1]!.fileName}`)
     expect(served.headers.get('Content-Type')).toBe('image/jpeg')
-    expect(Buffer.from(await served.arrayBuffer())).toEqual(Buffer.from('ffd8ffe001', 'hex'))
+    expect(Buffer.from(await served.arrayBuffer())).toEqual(jpegData)
     expect((await app.request(`/api/panels/${panel.id}/images/other.jpg`)).status).toBe(404)
+
+    // Previews, as the panel's screen shows them.
+    const preview = await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?${new URLSearchParams({ presentationType: 'mat', presentationConfig: '{"colour":"black","margin":10}', w: '256' })}`)
+    expect(preview.headers.get('Content-Type')).toBe('image/jpeg')
+    expect(await sharp(Buffer.from(await preview.arrayBuffer())).metadata()).toMatchObject({ width: 256, height: 144 })
+    expect((await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?presentationType=stretch`)).status).toBe(422)
+    expect((await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?presentationConfig={`)).status).toBe(422)
+    expect((await app.request(`/api/panels/${panel.id}/preview/0123456789abcdef`)).status).toBe(404)
+    const form = new FormData()
+    form.append('file', png)
+    form.append('presentationType', 'fill')
+    form.append('w', '128')
+    const unsaved = await app.request(`/api/panels/${panel.id}/preview`, { method: 'POST', body: form })
+    expect(await sharp(Buffer.from(await unsaved.arrayBuffer())).metadata()).toMatchObject({ width: 128, height: 72 })
 
     // A single picture, and the stored ones kept by their file id.
     const kept = { type: 'image', cron: '0 7 * * *', image: images[0]!.fileId }
@@ -210,9 +233,9 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     const answer = (await (await app.request(`/p/${panel.id}/panel/next?reason=start`)).json()) as { image: string }
     const res = await app.request(new URL(answer.image).pathname)
     expect(res.status).toBe(200)
-    expect(res.headers.get('Content-Type')).toBe('image/png')
-    expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(1000)
-    expect((await app.request(`/p/${panel.id}/panel/images/other.png`)).status).toBe(404)
+    expect(res.headers.get('Content-Type')).toBe('image/jpeg')
+    expect(await sharp(Buffer.from(await res.arrayBuffer())).metadata()).toMatchObject({ width: 2560, height: 1440 })
+    expect((await app.request(`/p/${panel.id}/panel/images/other.jpg`)).status).toBe(404)
   })
 
   it('takes reports sent as text/plain and keeps them per panel', async () => {

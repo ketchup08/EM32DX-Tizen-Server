@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SchedulerInputSchema } from '../../src/lib/api-schemas.js'
+import { DEFAULT_PRESENTATION } from '../../src/lib/panel-app/presentation.js'
 import { CronError, nextRun, parseCron, prevRun } from '../../src/lib/panel-app/cron.js'
 import {
   defaultScheduler,
@@ -14,7 +15,15 @@ import {
 import { at } from '../helpers/time.js'
 
 /** An entry, filled in. */
-const entry = (e: Partial<SchedulerEntry> & Pick<SchedulerEntry, 'type'>): SchedulerEntry => ({ id: 0, cron: null, image: null, setAt: null, takenAt: null, ...e })
+const entry = (e: Partial<SchedulerEntry> & Pick<SchedulerEntry, 'type'>): SchedulerEntry => ({
+  id: 0,
+  cron: null,
+  image: null,
+  ...DEFAULT_PRESENTATION,
+  setAt: null,
+  takenAt: null,
+  ...e,
+}) as SchedulerEntry
 const WEEK = (from: Date) => new Date(from.getTime() + 7 * 86_400_000)
 const next = (cron: string, after: Date) => nextRun(parseCron(cron), after, WEEK(after))
 

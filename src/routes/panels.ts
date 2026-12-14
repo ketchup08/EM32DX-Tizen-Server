@@ -8,17 +8,21 @@ import {
   LogEntrySchema,
   PanelInputSchema as PanelInput,
   PanelWithStatusSchema as PanelWithStatus,
+  PresentationInputSchema as PresentationInput,
   RotationInputSchema as RotationInput,
   EntryInputSchema as EntryInput,
   SchedulerEntrySchema as SchedulerEntry,
   SchedulerInputSchema as SchedulerInput,
 } from '../lib/api-schemas.js'
+import { presentationOf } from '../lib/panel-app/presentation.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
 
 const Id = z.object({ id: z.string().openapi({ param: { name: 'id', in: 'path' }, example: '3f9a1c0b2e' }) })
 const EntryId = Id.extend({ entryId: z.coerce.number().int().min(1).openapi({ param: { name: 'entryId', in: 'path' }, example: 12 }) })
 
 const json = <T extends z.ZodType>(schema: T, description: string) => ({ description, content: { 'application/json': { schema } } })
+/** A preview's width (query or form field `w`). */
+const PreviewWidth = z.coerce.number().int().min(16).max(1280).default(480)
 
 const errors = {
   400: json(ErrorSchema, 'Not possible'),
@@ -303,13 +307,54 @@ export function panelsRoutes(ctx: Context) {
       return c.json(ctx.apps.events(id, c.req.valid('query').limit), 200)
     })
 
-  // A picture of the panel's (or a default one) by its file name, for the web UI; not in the API docs.
+  // Binary answers, for the web UI; not in the API docs.
+  // A picture of the panel's (or a default one) by its file name, as uploaded.
   routes.get('/:id/images/:name', (c) => {
     const panel = ctx.panels.get(c.req.param('id'))
     if (!panel) return c.json(notFound, 404)
     const picture = ctx.apps.pictureFile(panel.id, c.req.param('name'))
     if (!picture) return c.json({ error: 'No such picture', issues: [] }, 404)
     return c.body(new Uint8Array(picture.data), 200, { 'Content-Type': picture.mime, 'Cache-Control': 'no-cache' })
+  })
+  // Previews: a picture laid out as on the panel's screen, `w` pixels wide. How it is shown comes as
+  // `presentationType` and `presentationConfig` (JSON), as in an entry.
+  const previewOptions = (q: (name: string) => string | undefined) => {
+    let config: unknown
+    try {
+      config = JSON.parse(q('presentationConfig') ?? '{}')
+    } catch {
+      return null
+    }
+    const presentation = PresentationInput.safeParse({ presentationType: q('presentationType'), presentationConfig: config })
+    const w = PreviewWidth.safeParse(q('w'))
+    return presentation.success && w.success ? { w: w.data, ...presentationOf(presentation.data) } : null
+  }
+  const jpeg = (data: Buffer) => new Response(new Uint8Array(data), { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' } })
+  // A stored picture (or a default one) by its file id.
+  routes.get('/:id/preview/:fileId', async (c) => {
+    const panel = ctx.panels.get(c.req.param('id'))
+    if (!panel) return c.json(notFound, 404)
+    const options = previewOptions((n) => c.req.query(n))
+    if (!options) return c.json({ error: 'Invalid input', issues: [] }, 422)
+    const { w, ...presentation } = options
+    const preview = await ctx.apps.preview(panel, c.req.param('fileId'), presentation, w)
+    return preview ? jpeg(preview) : c.json({ error: 'No such picture', issues: [] }, 404)
+  })
+  // A new picture, not stored: multipart `file`, with the same options as fields.
+  routes.post('/:id/preview', async (c) => {
+    const panel = ctx.panels.get(c.req.param('id'))
+    if (!panel) return c.json(notFound, 404)
+    const form = await c.req.formData()
+    const file = form.get('file')
+    if (!(file instanceof File)) return c.json({ error: 'send the picture as the form field "file"', issues: [] }, 400)
+    const field = (n: string) => {
+      const v = form.get(n)
+      return typeof v === 'string' ? v : undefined
+    }
+    const options = previewOptions(field)
+    if (!options) return c.json({ error: 'Invalid input', issues: [] }, 422)
+    const { w, ...presentation } = options
+    return jpeg((await ctx.apps.preview(panel, new Uint8Array(await file.arrayBuffer()), presentation, w))!)
   })
 
   return routes

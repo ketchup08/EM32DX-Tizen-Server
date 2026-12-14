@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { Rotation } from './rotation.js'
+import { DEFAULT_PRESENTATION, PRESENTATION_TYPES, type PresentationConfigs, type PresentationType } from './panel-app/presentation.js'
 import { ENTRY_TYPES, type Scheduler, STANDBY } from './panel-app/scheduler.js'
 
 /*
@@ -80,6 +81,12 @@ export const schedulerEntries = sqliteTable(
     cron: text('cron'),
     /** An image or now entry's picture: a file id in scheduler_images. */
     image: text('image'),
+    /** How the picture is shown (panel-app/presentation.ts): the type, and its settings as JSON. */
+    presentationType: text('presentation_type', { enum: PRESENTATION_TYPES }).notNull().default(DEFAULT_PRESENTATION.presentationType),
+    presentationConfig: text('presentation_config', { mode: 'json' })
+      .$type<PresentationConfigs[PresentationType]>()
+      .notNull()
+      .default(DEFAULT_PRESENTATION.presentationConfig),
     /** When a now entry was set. */
     setAt: text('set_at'),
   },

@@ -1,4 +1,5 @@
 import { type Cron, nextRun, parseCron, prevRun } from './cron.js'
+import { DEFAULT_PRESENTATION, type Presentation, presentationOf } from './presentation.js'
 
 /*
  * A panel's scheduler: how it sleeps, and the entries that wake it.
@@ -20,7 +21,8 @@ import { type Cron, nextRun, parseCron, prevRun } from './cron.js'
  *   changes.
  *
  * The panel shows the now entry's picture while there is one, else the
- * picture of the latest image entry that has come.
+ * picture of the latest image entry that has come, as the entry's
+ * presentation says (fill the screen, or in a passe-partout).
  * New types (say, `url`: fetch a picture before showing it) are new entries
  * of the same shape.
  */
@@ -34,7 +36,10 @@ export const MAX_ENTRIES = 24
 export type Standby = (typeof STANDBY)[number]
 export type EntryType = (typeof ENTRY_TYPES)[number]
 
-export interface SchedulerEntry {
+/** An entry, and how its picture is shown (`presentationType` and its `presentationConfig`). */
+export type SchedulerEntry = EntryFields & Presentation
+
+interface EntryFields {
   /** The entry's own, while it is stored (0 in a scheduler not stored yet). */
   id: number
   type: EntryType
@@ -55,11 +60,14 @@ export interface Scheduler {
 
 /** A new panel: deep sleep, waking every morning at 07:00 (a picture entry needs a picture). */
 export function defaultScheduler(): Scheduler {
-  return { standby: 'deep', entries: [{ id: 0, type: 'wake', cron: '0 7 * * *', image: null, setAt: null, takenAt: null }] }
+  return { standby: 'deep', entries: [{ id: 0, type: 'wake', cron: '0 7 * * *', image: null, ...DEFAULT_PRESENTATION, setAt: null, takenAt: null }] }
 }
 
+/** An entry as stored: an older copy may lack fields, its presentation may be loose. */
+type StoredEntry = EntryFields & { presentationType?: string | null; presentationConfig?: unknown }
+
 /** A scheduler as stored, filled in where an older copy lacks a field. */
-export function normalizeScheduler(s: Scheduler): Scheduler {
+export function normalizeScheduler(s: { standby: Standby; entries: StoredEntry[] }): Scheduler {
   return {
     standby: s.standby,
     entries: s.entries.map((e) => ({
@@ -67,6 +75,7 @@ export function normalizeScheduler(s: Scheduler): Scheduler {
       type: e.type,
       cron: e.cron ?? null,
       image: e.image ?? null,
+      ...presentationOf(e),
       setAt: e.setAt ?? null,
       takenAt: e.takenAt ?? null,
     })),

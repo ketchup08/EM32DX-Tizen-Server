@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import sharp from 'sharp'
 import { dirname, join } from 'node:path'
 import appJs from '../../../panel-app/app.js?raw'
 import configXml from '../../../panel-app/config.xml?raw'
@@ -26,6 +27,8 @@ import {
   type Scheduler,
   type SchedulerEntry,
 } from './scheduler.js'
+import { FILL, parsePresentationKey, type Presentation, presentationKey, presentationOf, type PresentationType } from './presentation.js'
+import { renderPicture } from './render.js'
 import { nextVersion, signPackage } from './signing.js'
 
 /*
@@ -94,6 +97,13 @@ const DEFAULTS = {
   landscape: defaultPicture(dataUrlBytes(welcomePng)),
   portrait: defaultPicture(dataUrlBytes(welcomePortraitPng)),
 }
+
+/** The screen's two sizes: the app's page is 2560x1440, turned to portrait 1440x2560. */
+const SCREEN = { landscape: { width: 2560, height: 1440 }, portrait: { width: 1440, height: 2560 } }
+/** A rendered picture's name: picture, presentation and screen size (see renderName). */
+const RENDER_NAME = /^([0-9a-f]{16})-(fill|mat-[a-z]+-\d+(?:\.\d)?)-(\d+)x(\d+)$/
+/** The widest preview the web UI asks for. */
+const MAX_PREVIEW_WIDTH = 1280
 
 export class PanelAppError extends Error {}
 /** An entry id the panel's scheduler does not have. */
@@ -335,8 +345,8 @@ export class PanelApps {
       standby: 'ON',
       code: CODE_VERSION,
       redraw: false,
-      file_id: showing.image.fileId,
-      image: `${this.serverUrl(panel.id)}/panel/images/${showing.image.fileName}`,
+      file_id: showing.file,
+      image: `${this.serverUrl(panel.id)}/panel/images/${showing.file}.jpg`,
     }
     // Any start is a new, white page: draw the picture again.
     if ((hello.reason === 'start' || resized) && hello.shown) answer.redraw = true
@@ -405,6 +415,8 @@ export class PanelApps {
         type: schedulerEntries.type,
         cron: schedulerEntries.cron,
         image: schedulerEntries.image,
+        presentationType: schedulerEntries.presentationType,
+        presentationConfig: schedulerEntries.presentationConfig,
         setAt: schedulerEntries.setAt,
       })
       .from(schedulerEntries)
@@ -450,7 +462,7 @@ export class PanelApps {
     const position = scheduler.entries.length
     const { id } = this.db
       .insert(schedulerEntries)
-      .values({ panelId, position, type: entry.type, cron: entry.cron, image: entry.image, setAt: entry.setAt })
+      .values({ panelId, position, ...entryColumns(entry) })
       .returning({ id: schedulerEntries.id })
       .get()
     this.pruneSchedulerImages(panelId)
@@ -472,7 +484,7 @@ export class PanelApps {
       const other = nowEntry(scheduler)
       if (entry.type === 'now' && other && other.id !== entryId) tx.delete(schedulerEntries).where(eq(schedulerEntries.id, other.id)).run()
       tx.update(schedulerEntries)
-        .set({ type: entry.type, cron: entry.cron, image: entry.image, setAt: entry.setAt })
+        .set(entryColumns(entry))
         .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, entryId)))
         .run()
     })
@@ -500,7 +512,7 @@ export class PanelApps {
       tx.delete(schedulerEntries).where(eq(schedulerEntries.panelId, panelId)).run()
       if (scheduler.entries.length) {
         tx.insert(schedulerEntries)
-          .values(scheduler.entries.map((e, position) => ({ panelId, position, type: e.type, cron: e.cron, image: e.image, setAt: e.setAt })))
+          .values(scheduler.entries.map((e, position) => ({ panelId, position, ...entryColumns(e) })))
           .run()
       }
     })
@@ -531,7 +543,7 @@ export class PanelApps {
     }
   }
 
-  /** An entry from its change: a now entry keeps `oldNow`'s set time while its picture stays the same. */
+  /** An entry from its change: a now entry keeps `oldNow`'s set time while its picture and presentation stay the same. */
   private entryOf(
     what: string,
     e: EntryChange,
@@ -539,14 +551,16 @@ export class PanelApps {
     oldNow: SchedulerEntry | null,
     at: Date,
   ): SchedulerEntry {
+    const shown = presentationOf(e)
     if (e.type === 'now') {
       const image = resolve.picture(what, e)
-      const setAt = oldNow && oldNow.image === image && oldNow.setAt ? oldNow.setAt : iso(at)
-      return { id: 0, type: 'now', cron: null, image, setAt, takenAt: null }
+      const same = oldNow && oldNow.image === image && presentationKey(presentationOf(oldNow)) === presentationKey(shown)
+      const setAt = same && oldNow.setAt ? oldNow.setAt : iso(at)
+      return { id: 0, type: 'now', cron: null, image, ...shown, setAt, takenAt: null }
     }
     if (!e.cron) throw new PanelAppError(`${what}: ${e.type === 'image' ? 'an image' : 'a wake'} entry needs a time (cron)`)
     const image = e.type === 'image' ? resolve.picture(what, e) : null
-    return { id: 0, type: e.type, cron: e.cron, image, setAt: null, takenAt: null }
+    return { id: 0, type: e.type, cron: e.cron, image, ...shown, setAt: null, takenAt: null }
   }
 
   /**
@@ -722,14 +736,26 @@ export class PanelApps {
    * else the default picture.
    */
   showing(panel: Panel, state: AppState, scheduler: Scheduler, now: Date): Showing {
+    const size = this.screen(panel, state)
+    const show = (image: ImageInfo, p: Presentation, from: Showing['from']): Showing => ({
+      image,
+      ...presentationOf(p),
+      from,
+      file: renderName(image.fileId, p, size),
+    })
     const current = nowEntry(scheduler)
     const nowImage = current?.image && !this.nowOver(scheduler, now) && this.schedulerImage(panel.id, current.image)
-    if (nowImage) return { image: nowImage, from: 'now' }
+    if (nowImage) return show(nowImage, current, 'now')
     const withImage: Scheduler = { ...scheduler, entries: scheduler.entries.filter((e) => e.type === 'image' && e.image) }
     const last = lastOccurrence(withImage, new Date(now.getTime() + this.early(scheduler)), new Date(now.getTime() - 366 * 86_400_000), ['image'])
     const image = last && this.schedulerImage(panel.id, last.entry.image!)
-    if (image) return { image, from: 'entry' }
-    return { image: DEFAULTS[portrait(panel, state) ? 'portrait' : 'landscape'].info, from: 'default' }
+    if (image) return show(image, last.entry, 'entry')
+    return show(DEFAULTS[size.width < size.height ? 'portrait' : 'landscape'].info, FILL, 'default')
+  }
+
+  /** The screen's size: turned to portrait, or as the app's page says while the rotation is not known. */
+  private screen(panel: Panel, state: AppState): { width: number; height: number } {
+    return portrait(panel, state) ? SCREEN.portrait : SCREEN.landscape
   }
 
   schedulerImages(panelId: string): ImageInfo[] {
@@ -761,17 +787,29 @@ export class PanelApps {
     return info
   }
 
-  /** Pictures neither the configured scheduler nor the one the panel still follows uses. */
+  /**
+   * Pictures neither the configured scheduler nor the one the panel still
+   * follows uses, and their rendered copies; rendered copies of a picture in
+   * another presentation go too.
+   */
   private pruneSchedulerImages(panelId: string): void {
     const used = new Set<string>()
+    const rendered = new Set<string>()
     for (const s of [this.scheduler(panelId), this.state(panelId).scheduler]) {
-      for (const entry of s?.entries ?? []) if (entry.image) used.add(entry.image)
+      for (const entry of s?.entries ?? []) {
+        if (!entry.image) continue
+        used.add(entry.image)
+        for (const size of Object.values(SCREEN)) rendered.add(`${renderName(entry.image, presentationOf(entry), size)}.jpg`)
+      }
     }
     for (const image of this.schedulerImages(panelId)) {
       if (used.has(image.fileId)) continue
       this.db.delete(schedulerImages).where(and(eq(schedulerImages.panelId, panelId), eq(schedulerImages.fileId, image.fileId))).run()
       for (const dir of ['scheduler-images', 'images']) rmSync(join(this.panelDir(panelId), dir, image.fileName), { force: true })
     }
+    const dir = join(this.panelDir(panelId), 'rendered')
+    if (!existsSync(dir)) return
+    for (const name of readdirSync(dir)) if (!rendered.has(name)) rmSync(join(dir, name), { force: true })
   }
 
   /**
@@ -792,6 +830,52 @@ export class PanelApps {
     }
     return existsSync(path) ? { data: readFileSync(path), mime: info.mime } : null
   }
+  /** One of the panel's pictures as uploaded (or a default one), by its file id. */
+  private pictureSource(panelId: string, fileId: string): Buffer | null {
+    for (const d of Object.values(DEFAULTS)) if (d.info.fileId === fileId) return d.data
+    const info = this.schedulerImage(panelId, fileId)
+    return info ? (this.pictureFile(panelId, info.fileName)?.data ?? null) : null
+  }
+
+  /**
+   * A rendered picture by its name (`showing.file`, see renderName), made
+   * the first time it is asked for and kept: what the panel downloads.
+   * Null for a name that is not one of the panel's pictures.
+   */
+  async rendered(panelId: string, name: string): Promise<Buffer | null> {
+    const m = RENDER_NAME.exec(name)
+    const presentation = m && parsePresentationKey(m[2]!)
+    const size = m && Object.values(SCREEN).find((s) => s.width === Number(m[3]) && s.height === Number(m[4]))
+    const source = m && presentation && size && this.pictureSource(panelId, m[1]!)
+    if (!source) return null
+    const dir = join(this.panelDir(panelId), 'rendered')
+    const path = join(dir, `${name}.jpg`)
+    if (existsSync(path)) return readFileSync(path)
+    const jpeg = await renderPicture(source, presentation, size.width, size.height)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(`${path}.tmp`, jpeg)
+    renameSync(`${path}.tmp`, path)
+    return jpeg
+  }
+
+  /**
+   * A preview, `width` pixels wide, of a picture as the panel would show it
+   * on its screen: a stored one by its file id, or new data not stored.
+   */
+  async preview(panel: Panel, picture: string | Uint8Array, presentation: Presentation, width: number): Promise<Buffer | null> {
+    const size = this.screen(panel, this.state(panel.id))
+    let full: Buffer | null
+    if (typeof picture === 'string') {
+      full = await this.rendered(panel.id, renderName(picture, presentation, size))
+    } else {
+      checkImage(picture)
+      full = await renderPicture(picture, presentation, size.width, size.height)
+    }
+    if (!full) return null
+    const w = Math.max(16, Math.min(MAX_PREVIEW_WIDTH, Math.round(width)))
+    return sharp(full).resize({ width: w }).jpeg({ quality: 85 }).toBuffer()
+  }
+
 
   /**
    * A new picture (or scheduler) reaches a panel in Wi-Fi sleep at once: it
@@ -902,10 +986,13 @@ export class PanelApps {
 
 export { MdcError }
 
-/** A picture as it is saved: a stored one (`image`) or a new one (`upload`). */
+/** A picture as it is saved: a stored one (`image`) or a new one (`upload`), and how it is shown. */
 interface PictureChange {
   image?: string | null
   upload?: number | null
+  presentationType?: PresentationType
+  /** The type's settings; any left out are its defaults. */
+  presentationConfig?: Record<string, unknown>
 }
 
 /** One entry as it is saved: a time for image and wake entries, a picture for image and now entries. */
@@ -918,6 +1005,16 @@ export interface EntryChange extends PictureChange {
 export interface SchedulerChange {
   standby: Scheduler['standby']
   entries: EntryChange[]
+}
+
+/** A rendered picture's name: picture, presentation, screen size. The panel takes it as the picture's file id, so any change is drawn. */
+export function renderName(fileId: string, presentation: Presentation, size: { width: number; height: number }): string {
+  return `${fileId}-${presentationKey(presentation)}-${size.width}x${size.height}`
+}
+
+/** An entry's columns in scheduler_entries. */
+function entryColumns(e: SchedulerEntry) {
+  return { type: e.type, cron: e.cron, image: e.image, presentationType: e.presentationType, presentationConfig: e.presentationConfig, setAt: e.setAt }
 }
 
 function defaultPicture(data: Buffer): { data: Buffer; info: ImageInfo } {

@@ -2,6 +2,7 @@ import { z } from '@hono/zod-openapi'
 import { createSchemaFactory } from 'drizzle-zod'
 import { ROTATIONS, SETTABLE_ROTATIONS } from './rotation.js'
 import { isCron } from './panel-app/cron.js'
+import { DEFAULT_PRESENTATION, MARGIN_MM, MAT_COLOURS, PRESENTATION_TYPES, type PresentationType } from './panel-app/presentation.js'
 import { ENTRY_TYPES, MAX_ENTRIES, STANDBY } from './panel-app/scheduler.js'
 import { certificates, panelPackages, panels, panelState, schedulerEntries, schedulerImages } from './schema.js'
 
@@ -31,6 +32,51 @@ export const PanelSchema = createSelectSchema(panels)
 
 const entryRow = createSelectSchema(schedulerEntries)
 
+/** How a picture is shown (panel-app/presentation.ts): a type, and that type's settings. */
+const TYPE_DESCRIPTION = 'fill: covers the screen, the overflow cut off; mat: all of it in a passe-partout'
+const MatConfigSchema = z
+  .strictObject({
+    colour: z.enum(MAT_COLOURS).openapi({ description: "The passe-partout's colour" }),
+    margin: z.number().min(MARGIN_MM.min).max(MARGIN_MM.max).openapi({ description: "The passe-partout's width in millimetres", example: 20 }),
+  })
+  .openapi('MatConfig')
+const FillConfigSchema = z.strictObject({}).openapi('FillConfig', { description: 'No settings' })
+/** Each type's settings as they may be given: any left out are the type's defaults. */
+const CONFIG_INPUTS: Record<PresentationType, z.ZodType> = { fill: FillConfigSchema, mat: MatConfigSchema.partial() }
+
+/** How a picture is to be shown: the type (default mat), and as many of its settings as differ from its defaults. */
+const presentationInput = {
+  presentationType: z.enum(PRESENTATION_TYPES).default(DEFAULT_PRESENTATION.presentationType).openapi({ description: TYPE_DESCRIPTION }),
+  presentationConfig: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .openapi({
+      description: "The type's settings (fill: none; mat: colour, margin, see MatConfig); any left out are the type's defaults (mat: white, 20 mm)",
+      example: { colour: 'white', margin: 20 },
+    }),
+}
+
+/** The config holds only settings its type has, each possible. */
+function checkConfig(
+  e: { presentationType: PresentationType; presentationConfig?: Record<string, unknown> | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  const checked = CONFIG_INPUTS[e.presentationType].safeParse(e.presentationConfig ?? {})
+  for (const issue of checked.error?.issues ?? []) {
+    ctx.addIssue({ code: 'custom', message: `${e.presentationType}: ${issue.message}`, path: ['presentationConfig', ...issue.path] })
+  }
+}
+
+/** A presentation as asked for (previews). */
+export const PresentationInputSchema = z.object(presentationInput).superRefine(checkConfig)
+
+export const PresentationSchema = z
+  .discriminatedUnion('presentationType', [
+    z.object({ presentationType: z.literal('fill').openapi({ description: TYPE_DESCRIPTION }), presentationConfig: FillConfigSchema }),
+    z.object({ presentationType: z.literal('mat').openapi({ description: TYPE_DESCRIPTION }), presentationConfig: MatConfigSchema }),
+  ])
+  .openapi('Presentation')
+
 /** One entry of the scheduler: what, and when (five-field cron, in the server's time zone). */
 export const SchedulerEntrySchema = z
   .object({
@@ -43,6 +89,7 @@ export const SchedulerEntrySchema = z
     setAt: entryRow.shape.setAt.openapi({ description: 'When a now entry was set' }),
     takenAt: z.string().nullable().openapi({ description: 'When the panel took a now entry (only in the copy the panel follows)' }),
   })
+  .and(PresentationSchema)
   .openapi('SchedulerEntry')
 
 /** How the panel sleeps, and what wakes it (panel-app/scheduler.ts). */
@@ -68,7 +115,10 @@ export const ShowingSchema = z
   .object({
     image: ImageInfoSchema,
     from: z.enum(['now', 'entry', 'default']).openapi({ description: "now: the scheduler's now entry; entry: the latest image entry; default: nothing yet" }),
+    /** The rendered picture: the file id the panel reports as shown. */
+    file: z.string(),
   })
+  .and(PresentationSchema)
   .openapi('Showing')
 
 export const AppStatusSchema = z
@@ -166,7 +216,9 @@ export const EntryInputSchema = z
       .nullable()
       .optional()
       .openapi({ description: 'Show a new picture sent along (its index among the `pictures` files)' }),
+    ...presentationInput,
   })
+  .superRefine(checkConfig)
   .refine((e) => e.type === 'wake' || hasPicture(e), {
     message: 'a picture entry needs a picture: a stored one (image) or a new one (upload)',
     path: ['image'],

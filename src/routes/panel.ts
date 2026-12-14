@@ -81,11 +81,12 @@ export function panelRoutes(ctx: Context) {
     return c.json({})
   })
 
-  // The picture the answer names.
-  routes.get('/images/:name', (c) => {
-    const picture = ctx.apps.pictureFile(c.get('panel').id, c.req.param('name'))
-    if (!picture) return c.text('no such image', 404)
-    return c.body(new Uint8Array(picture.data), 200, { 'Content-Type': picture.mime, 'Cache-Control': 'no-cache' })
+  // The picture as laid out for the screen (the answer's file_id, rendered the first time it is asked for).
+  routes.get('/images/:name', async (c) => {
+    const name = c.req.param('name').replace(/\.jpg$/, '')
+    const jpeg = await ctx.apps.rendered(c.get('panel').id, name)
+    if (!jpeg) return c.text('no such image', 404)
+    return c.body(new Uint8Array(jpeg), 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' })
   })
 
   return routes
