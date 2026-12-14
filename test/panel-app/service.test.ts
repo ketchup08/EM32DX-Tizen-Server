@@ -339,6 +339,26 @@ describe('the scheduler', () => {
     expect(nowEntry(ctx.apps.scheduler(panel.id))).toBeNull()
   })
 
+  it('does not sleep past an entry within the early window that it has not shown yet', () => {
+    // Pictures: 0 at 10:00, 1 at 10:16, in deep sleep (15 minutes early window).
+    ctx.apps.setScheduler(panel.id, { standby: 'deep', entries: [fresh('0 10 * * *', 0), fresh('16 10 * * *', 1)] }, [{ data: PNG }, { data: JPEG }])
+    const ask = (local: string, reason: string, shown = '') => ctx.apps.answer(panel, { reason, charging: false, battery: 80, shown }, at(local))
+    const woken = ask('2026-10-28T10:00', 'wake')
+    expect(pictureIn(woken)).toBe(pictureOf(0).fileId)
+    // The app asks again before it sleeps (the refresh settled): it sleeps until 10:16, not tomorrow.
+    const again = ask('2026-10-28T10:02:30', 'poll', woken.file_id)
+    expect(pictureIn(again)).toBe(pictureOf(0).fileId)
+    expect(again).toMatchObject({ action: 'sleep', wake_at: at('2026-10-28T10:16').toISOString().replace('.000', '') })
+    // Asked 2 minutes before it (a long download): it stays up for it...
+    expect(ask('2026-10-28T10:14', 'late', woken.file_id)).toMatchObject({ action: 'wait' })
+    // ...and draws it at its time.
+    expect(pictureIn(ask('2026-10-28T10:16', 'retry', woken.file_id))).toBe(pictureOf(1).fileId)
+    // Woken early for it, the picture goes up at once and the panel sleeps until tomorrow's 10:00.
+    const early = ask('2026-10-29T10:05', 'wake', woken.file_id)
+    expect(pictureIn(early)).toBe(pictureOf(1).fileId)
+    expect(early).toMatchObject({ action: 'sleep', wake_at: at('2026-10-30T10:00').toISOString().replace('.000', '') })
+  })
+
   it('gives a panel woken within the early window the next entry at once, ending the now picture', () => {
     ctx.apps.setScheduler(
       panel.id,

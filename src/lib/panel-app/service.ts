@@ -391,7 +391,11 @@ export class PanelApps {
       return answer
     }
 
-    const wake = this.nextWake(scheduler, now)
+    // An entry within the early window is skipped only when its picture is the one going up
+    // (a just woken panel, see showing): otherwise the panel waits or wakes for it.
+    const early = this.early(scheduler)
+    const tookEarly = showing.file === this.showingAt(panel, state, scheduler, now, early).file
+    const wake = this.nextWake(scheduler, now, tookEarly ? early : 0)
     if (wake.getTime() - now.getTime() < MIN_SLEEP_MS) {
       // Too close to sleep for: stay up for it.
       this.save(panel.id, state)
@@ -622,13 +626,13 @@ export class PanelApps {
   }
 
   /**
-   * When the panel wakes next: its next entry, at most MAX_AHEAD away. An
-   * entry due within the early window counts as this very wake (alarms ring
-   * early, and the panel's clock gains in a deep sleep), so the panel does
-   * not wake again for it moments later.
+   * When the panel wakes next: its next entry after `skip`, at most MAX_AHEAD
+   * away. A just woken panel shows an entry due within the early window at
+   * once (alarms ring early, and the panel's clock gains in a deep sleep), and
+   * so skips it here rather than waking again for it moments later. Any other
+   * question skips nothing: the entry has not been shown yet.
    */
-  nextWake(scheduler: Scheduler, now: Date): Date {
-    const early = this.early(scheduler)
+  nextWake(scheduler: Scheduler, now: Date, early = this.early(scheduler)): Date {
     const until = new Date(now.getTime() + MAX_AHEAD_MS)
     return nextOccurrence(scheduler, new Date(now.getTime() + early), until)?.at ?? until
   }
