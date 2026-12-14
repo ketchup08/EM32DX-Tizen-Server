@@ -90,20 +90,9 @@ describe('answer', () => {
     expect(ctx.apps.imageFile(panel.id, stored.fileName)).toBeNull()
   })
 
-  it('stays up on the charger and while kept awake', () => {
+  it('stays up on the charger and sleeps on battery', () => {
     expect(ctx.apps.answer(panel, { reason: 'poll', charging: true })).toMatchObject({ action: 'stay', wait_s: 10 })
-    const now = new Date()
-    ctx.apps.keepAwake(panel.id, 10, now)
-    expect(ctx.apps.answer(panel, { reason: 'poll', charging: false }, now).action).toBe('stay')
-    expect(ctx.apps.answer(panel, { reason: 'poll', charging: false }, new Date(now.getTime() + 11 * 60_000)).action).toBe('sleep')
-  })
-
-  it('asks for a screenshot while it stays up for it', () => {
-    ctx.apps.askCapture(panel.id)
-    expect(ctx.apps.answer(panel, { reason: 'wake', charging: false })).toMatchObject({ action: 'stay', capture: true })
-    expect(ctx.apps.saveCapture(panel.id, Buffer.from([0xff, 0xd8, 0xff]))).toBe(true)
     expect(ctx.apps.answer(panel, { reason: 'poll', charging: false }).action).toBe('sleep')
-    expect(ctx.apps.saveCapture(panel.id, Buffer.from('not a jpeg'))).toBe(false)
   })
 
   it('has a freshly started page draw the picture again', () => {

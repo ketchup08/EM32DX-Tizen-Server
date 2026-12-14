@@ -32,15 +32,13 @@ import { nextVersion, signPackage } from './signing.js'
 
 export const WIDGET = 'EM32DX'
 export const CODE_VERSION = createHash('sha256').update(appJs).digest('hex').slice(0, 10)
-/** On the charger (or kept awake) the app asks this often. */
+/** On the charger the app asks this often. */
 export const POLL_S = 10
 /** How long a panel on battery sleeps until its next question; a schedule will decide this later. */
 export const SLEEP_MS = 60 * 60_000
 /** A reboot for a newer package that did not happen is asked again this much later, at most this often. */
 export const REBOOT_RETRY_MS = 10 * 60_000
 export const REBOOT_TRIES = 3
-/** A screenshot asked for keeps the app up (and asked to take it) this long at most. */
-export const CAPTURE_FOR_MS = 4 * 60_000
 export const KEEP_LOG = 200
 // The panel needs an icon; any small PNG will do (1x1 white).
 const ICON = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC', 'base64')
@@ -86,7 +84,6 @@ export interface NextAnswer {
   standby: 'ON' | 'OFF'
   /** app.js on the server: a different one is loaded at once. */
   code: string
-  capture: boolean
   /** Draw `image` even when the app remembers it on the screen (a new page after a start). */
   redraw: boolean
 }
@@ -130,10 +127,6 @@ export class PanelApps {
 
   packagePath(panelId: string): string {
     return join(this.panelDir(panelId), `${WIDGET}.wgt`)
-  }
-
-  screenshotPath(panelId: string): string {
-    return join(this.panelDir(panelId), 'screenshot.jpg')
   }
 
   /** The app's logic as the server serves it, with its version in front. */
@@ -230,7 +223,6 @@ export class PanelApps {
   status(panel: Panel): AppStatus {
     const pkg = this.packageInfo(panel.id)
     const source = this.source(panel)
-    const shot = this.screenshotPath(panel.id)
     let appUrl: string | null = null
     try {
       appUrl = this.appUrl(panel.id)
@@ -242,21 +234,9 @@ export class PanelApps {
       package: pkg,
       packageOutdated: source !== null && pkg?.source !== source,
       image: this.image(panel.id),
-      screenshotAt: existsSync(shot) ? this.screenshotTime(panel.id) : null,
       appUrl,
       code: CODE_VERSION,
     }
-  }
-
-  private screenshotTime(panelId: string): string | null {
-    const row = this.db
-      .select({ at: panelLog.at })
-      .from(panelLog)
-      .where(and(eq(panelLog.panelId, panelId), eq(panelLog.event, 'capture-saved')))
-      .orderBy(desc(panelLog.id))
-      .limit(1)
-      .get()
-    return row?.at ?? null
   }
 
   // -- the app's questions --------------------------------------------------
@@ -284,7 +264,6 @@ export class PanelApps {
       wakes_ms: [],
       standby: 'ON',
       code: CODE_VERSION,
-      capture: false,
       redraw: false,
       file_id: image.fileId,
       image: `${this.serverUrl(panel.id)}/panel/images/${image.fileName}`,
@@ -305,12 +284,7 @@ export class PanelApps {
       return { ...answer, action: 'reboot' }
     }
 
-    const captureAsked = state.captureAsked ? Date.parse(state.captureAsked) : null
-    if (captureAsked !== null && now.getTime() - captureAsked > CAPTURE_FOR_MS) state.captureAsked = null
-    const capture = state.captureAsked !== null
-    const keptAwake = state.keepAwakeUntil !== null && now.getTime() < Date.parse(state.keepAwakeUntil)
-    if (hello.charging || keptAwake || capture) {
-      answer.capture = capture
+    if (hello.charging) {
       this.save(panel.id, state)
       return answer
     }
@@ -372,38 +346,6 @@ export class PanelApps {
       .delete(panelLog)
       .where(and(eq(panelLog.panelId, panelId), sql`${panelLog.id} <= (${oldest})`))
       .run()
-  }
-
-  // -- owner's requests -----------------------------------------------------
-
-  /** The app stays up (asking every `POLL_S`) until then; null lets it sleep again at its next question. */
-  keepAwake(panelId: string, minutes: number | null, now = new Date()): AppState {
-    const state = this.state(panelId)
-    state.keepAwakeUntil = minutes ? iso(new Date(now.getTime() + minutes * 60_000)) : null
-    this.save(panelId, state)
-    return state
-  }
-
-  /** The app takes a screenshot at its next question while awake, and sends it to /panel/capture. */
-  askCapture(panelId: string, now = new Date()): AppState {
-    const state = this.state(panelId)
-    state.captureAsked = iso(now)
-    this.save(panelId, state)
-    return state
-  }
-
-  /** The screenshot the app took; false when it is not a JPEG. */
-  saveCapture(panelId: string, data: Uint8Array): boolean {
-    if (data[0] !== 0xff || data[1] !== 0xd8) return false
-    mkdirSync(this.panelDir(panelId), { recursive: true })
-    const tmp = `${this.screenshotPath(panelId)}.part`
-    writeFileSync(tmp, data)
-    renameSync(tmp, this.screenshotPath(panelId))
-    const state = this.state(panelId)
-    state.captureAsked = null
-    this.save(panelId, state)
-    this.addLog(panelId, 'capture-saved', JSON.stringify({ bytes: data.length }))
-    return true
   }
 
   // -- pictures -------------------------------------------------------------

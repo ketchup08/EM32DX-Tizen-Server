@@ -1,0 +1,78 @@
+import { randomBytes } from 'node:crypto'
+import { asc, eq, sql } from 'drizzle-orm'
+import type { PanelInput, PanelView } from '../api-schemas.js'
+import { type Db, now } from '../db.js'
+import { panels, panelState } from '../schema.js'
+
+/** A panel as stored, PIN included: never send this to a client (see `PanelView`). */
+export type Panel = typeof panels.$inferSelect
+
+export type { PanelInput, PanelView } from '../api-schemas.js'
+
+export class PanelError extends Error {}
+
+export class PanelRegistry {
+  constructor(private readonly db: Db) {}
+
+  list(): Panel[] {
+    return this.db.select().from(panels).orderBy(asc(panels.createdAt), sql`rowid`).all()
+  }
+
+  get(id: string): Panel | null {
+    return this.db.select().from(panels).where(eq(panels.id, id)).get() ?? null
+  }
+
+  add(input: PanelInput): Panel {
+    const panel: Panel = { id: newId(), createdAt: now(), mac: null, ...clean(input, null) }
+    this.db.transaction((tx) => {
+      tx.insert(panels).values(panel).run()
+      tx.insert(panelState).values({ panelId: panel.id }).run()
+    })
+    return panel
+  }
+
+  update(id: string, input: PanelInput): Panel {
+    const old = this.get(id)
+    if (!old) throw new PanelError(`no panel ${id}`)
+    const { createdAt: _, id: __, ...changes } = { ...old, ...clean(input, old) }
+    return this.db.update(panels).set(changes).where(eq(panels.id, id)).returning().get()!
+  }
+
+  remove(id: string): boolean {
+    return this.db.delete(panels).where(eq(panels.id, id)).run().changes > 0
+  }
+}
+
+export function view(panel: Panel): PanelView {
+  const { pin, ...rest } = panel
+  return { ...rest, pinSet: Boolean(pin) }
+}
+
+function clean(input: PanelInput, old: Panel | null): Pick<Panel, 'name' | 'host' | 'pin'> {
+  const name = input.name.trim()
+  if (!name) throw new PanelError('the panel needs a name')
+  return {
+    name,
+    host: cleanHost(input.host),
+    pin: input.pin === undefined ? (old?.pin ?? null) : cleanPin(input.pin),
+  }
+}
+
+/** A bare address: "http://192.168.1.50/" is taken as 192.168.1.50. */
+export function cleanHost(value: string): string {
+  const host = value.trim().split('://').at(-1)!.split('/')[0]!
+  if (!host) throw new PanelError('the panel needs an address')
+  if (!/^[A-Za-z0-9.-]+$/.test(host)) throw new PanelError(`invalid panel address ${JSON.stringify(value)}`)
+  return host
+}
+
+export function cleanPin(value: string | null): string | null {
+  const pin = (value ?? '').trim()
+  if (/\s/.test(pin) || pin.length > 32) throw new PanelError('invalid PIN')
+  return pin || null
+}
+
+/** Short, URL-safe and lower case: it is part of the URL the panel's launcher is given. */
+function newId(): string {
+  return randomBytes(5).toString('hex')
+}
