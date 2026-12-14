@@ -120,12 +120,12 @@ describe('answer', () => {
     expect(ctx.apps.answer(panel, { reason: 'wake', shown }).redraw).toBe(false)
   })
 
-  it('has a turned screen draw the picture again', () => {
+  it('leaves the page turning after a start to the app (no second draw)', () => {
+    // A started page is 2560x1440 at first and turned to portrait moments later: the
+    // app draws on its own when the picture or orientation changes, the same one stays.
     const shown = ctx.apps.answer(panel, { reason: 'poll' }).file_id
     const ask = (screen: string) => ctx.apps.answer(panel, { reason: 'poll', screen, shown }).redraw
     expect(ask('2560x1440@1')).toBe(false)
-    expect(ask('2560x1440@1')).toBe(false)
-    expect(ask('1440x2560@1')).toBe(true)
     expect(ask('1440x2560@1')).toBe(false)
   })
 

@@ -339,8 +339,6 @@ export class PanelApps {
     state.seenAt = iso(now)
     state.build = hello.build || state.build
     state.code = hello.code || state.code
-    // The page changed size (the screen was turned): the picture goes on again.
-    const resized = !!hello.screen && !!state.screen && hello.screen !== state.screen
     state.screen = hello.screen || state.screen
     if (hello.battery !== undefined) state.battery = hello.battery
     if (hello.charging !== undefined) state.charging = hello.charging
@@ -366,8 +364,9 @@ export class PanelApps {
       file_id: showing.file,
       image: `${this.serverUrl(panel.id)}/panel/images/${showing.file}.jpg`,
     }
-    // Any start is a new, white page: draw the picture again.
-    if ((hello.reason === 'start' || resized) && hello.shown) answer.redraw = true
+    // Any start is a new, white page: draw the picture again. A turned screen needs nothing
+    // here: the app draws by itself when the picture or the orientation changes.
+    if (hello.reason === 'start' && hello.shown) answer.redraw = true
 
     const pkg = this.packageInfo(panel.id)
     if (pkg && hello.build && hello.build !== pkg.version && this.rebootDue(state, pkg.version, now)) {
