@@ -1,21 +1,31 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import appJs from '../../../panel-app/app.js?raw'
 import configXml from '../../../panel-app/config.xml?raw'
 import indexHtml from '../../../panel-app/index.html?raw'
 import welcomePortraitPng from '../../../panel-app/welcome-portrait.png?inline'
 import welcomePng from '../../../panel-app/welcome.png?inline'
-import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo } from '../api-schemas.js'
+import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, Showing } from '../api-schemas.js'
 import type { CertificateStore } from '../certificates/store.js'
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { type Db, now as isoNow } from '../db.js'
 import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcError, wakeOnLan } from '../mdc/index.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
 import type { Panel } from '../panels/registry.js'
-import { panelImages, panelLog, panelPackages, panels, panelSchedulers, panelState, schedulerEntries, schedulerImages } from '../schema.js'
+import { panelLog, panelPackages, panels, panelSchedulers, panelState, schedulerEntries, schedulerImages } from '../schema.js'
 import type { Settings } from '../settings.js'
-import { defaultScheduler, lastOccurrence, nextOccurrence, sameScheduler, type Scheduler, type SchedulerEntry } from './scheduler.js'
+import {
+  defaultScheduler,
+  lastOccurrence,
+  MAX_ENTRIES,
+  nextOccurrence,
+  normalizeScheduler,
+  nowEntry,
+  sameScheduler,
+  type Scheduler,
+  type SchedulerEntry,
+} from './scheduler.js'
 import { nextVersion, signPackage } from './signing.js'
 
 /*
@@ -75,16 +85,19 @@ export const KEEP_LOG = 200
 const ICON = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC', 'base64')
 const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg' }
 /**
- * A panel's first picture, so a newly installed panel is not left blank: set
- * like an upload the first time it asks without one, and replaced by the next
- * upload. One for each shape of the screen; a turned screen gets the other.
+ * What a panel shows until a picture comes (no `now` entry, no image entry
+ * that has come yet): built in, one for each shape of the screen, and served
+ * like any other picture. It never holds back a picture of the scheduler.
  */
-const DEFAULT_IMAGES = { landscape: dataUrlBytes(welcomePng), portrait: dataUrlBytes(welcomePortraitPng) }
 export const DEFAULT_IMAGE_TITLE = 'App connected'
-const DEFAULT_FILE_IDS = { landscape: fileIdOf(DEFAULT_IMAGES.landscape), portrait: fileIdOf(DEFAULT_IMAGES.portrait) }
-const isDefault = (image: ImageInfo) => image.fileId === DEFAULT_FILE_IDS.landscape || image.fileId === DEFAULT_FILE_IDS.portrait
+const DEFAULTS = {
+  landscape: defaultPicture(dataUrlBytes(welcomePng)),
+  portrait: defaultPicture(dataUrlBytes(welcomePortraitPng)),
+}
 
 export class PanelAppError extends Error {}
+/** An entry id the panel's scheduler does not have. */
+export class NoSuchEntry extends PanelAppError {}
 
 /** What the app says when it asks (all optional). */
 export interface AppHello {
@@ -249,14 +262,14 @@ export class PanelApps {
     // Every panel gets its row when it is added; this only covers a missing one.
     this.db.insert(panelState).values({ panelId }).onConflictDoNothing().run()
     const { panelId: _, ...state } = this.db.select().from(panelState).where(eq(panelState.panelId, panelId)).get()!
-    return state
+    return { ...state, scheduler: state.scheduler && normalizeScheduler(state.scheduler) }
   }
 
   private save(panelId: string, state: AppState): void {
     this.db.insert(panelState).values({ panelId, ...state }).onConflictDoUpdate({ target: panelState.panelId, set: state }).run()
   }
 
-  status(panel: Panel): AppStatus {
+  status(panel: Panel, now = new Date()): AppStatus {
     const pkg = this.packageInfo(panel.id)
     const source = this.source(panel)
     let appUrl: string | null = null
@@ -267,7 +280,6 @@ export class PanelApps {
     }
     const state = this.state(panel.id)
     const scheduler = this.scheduler(panel.id)
-    const now = new Date()
     const next = nextOccurrence(state.scheduler ?? scheduler, now, new Date(now.getTime() + MAX_AHEAD_MS), ['image'])
     return {
       state,
@@ -277,7 +289,7 @@ export class PanelApps {
       schedulerPending: state.scheduler !== null && !sameScheduler(state.scheduler, scheduler),
       nextImageAt: next ? iso(next.at) : null,
       schedulerImages: this.schedulerImages(panel.id),
-      image: this.picture(panel.id, state.scheduler ?? scheduler, now),
+      showing: this.showing(panel, state, state.scheduler ?? scheduler, now),
       appUrl,
       code: CODE_VERSION,
     }
@@ -288,7 +300,7 @@ export class PanelApps {
   /** What the app shows and does next; it asked, so it is awake. */
   answer(panel: Panel, hello: AppHello, now = new Date()): NextAnswer {
     this.ensurePackage(panel)
-    // The app reads the screen's rotation itself: the picture is chosen for it.
+    // The app reads the screen's rotation itself: pictures are laid out for it.
     const rotation = rotationOf(hello.orientation)
     if (rotation !== null && rotation !== panel.rotation) {
       this.storeRotation(panel.id, rotation)
@@ -310,25 +322,21 @@ export class PanelApps {
     state.asleep = false
 
     // From this question on the panel follows the configured scheduler: a copy goes into its state.
-    const scheduler = this.scheduler(panel.id)
+    const scheduler = this.take(panel.id, state.scheduler, now)
     state.scheduler = scheduler
     const deep = scheduler.standby === 'deep'
 
-    let image = this.picture(panel.id, scheduler, now)
-    const shape = portrait(panel, state) ? 'portrait' : 'landscape'
-    if (!image || (isDefault(image) && image.fileId !== DEFAULT_FILE_IDS[shape])) {
-      image = this.setImage(panel.id, DEFAULT_IMAGES[shape], DEFAULT_IMAGE_TITLE)
-    }
+    const showing = this.showing(panel, state, scheduler, now)
     const answer: NextAnswer = {
       action: 'stay',
-      title: image.title,
+      title: showing.image.title,
       wait_s: POLL_S,
       wakes_ms: [],
       standby: 'ON',
       code: CODE_VERSION,
       redraw: false,
-      file_id: image.fileId,
-      image: `${this.serverUrl(panel.id)}/panel/images/${image.fileName}`,
+      file_id: showing.image.fileId,
+      image: `${this.serverUrl(panel.id)}/panel/images/${showing.image.fileName}`,
     }
     // Any start is a new, white page: draw the picture again.
     if ((hello.reason === 'start' || resized) && hello.shown) answer.redraw = true
@@ -384,46 +392,106 @@ export class PanelApps {
 
   // -- the scheduler --------------------------------------------------------
 
-  /** The panel's configured scheduler (the default until one is saved). */
+  /** The panel's configured scheduler. The default one is stored the first time it is asked for, so that its entries have ids. */
   scheduler(panelId: string): Scheduler {
-    const row = this.db.select().from(panelSchedulers).where(eq(panelSchedulers.panelId, panelId)).get()
-    if (!row) return defaultScheduler()
+    let row = this.db.select().from(panelSchedulers).where(eq(panelSchedulers.panelId, panelId)).get()
+    if (!row) {
+      this.storeScheduler(panelId, defaultScheduler())
+      row = this.db.select().from(panelSchedulers).where(eq(panelSchedulers.panelId, panelId)).get()!
+    }
     const entries = this.db
-      .select({ type: schedulerEntries.type, cron: schedulerEntries.cron, image: schedulerEntries.image })
+      .select({
+        id: schedulerEntries.id,
+        type: schedulerEntries.type,
+        cron: schedulerEntries.cron,
+        image: schedulerEntries.image,
+        setAt: schedulerEntries.setAt,
+      })
       .from(schedulerEntries)
       .where(eq(schedulerEntries.panelId, panelId))
       .orderBy(asc(schedulerEntries.position))
       .all()
-    return { standby: row.standby, entries }
+    return normalizeScheduler({ standby: row.standby, entries: entries.map((e) => ({ ...e, takenAt: null })) })
   }
 
   /**
-   * Saves the scheduler and the new pictures its entries show, in one step;
+   * Saves the whole scheduler and the new pictures it shows, in one step;
    * the panel takes it at its next question (asleep with the Wi-Fi off, at
-   * its next alarm). An image entry keeps a stored picture (`image`, a file
-   * id) or gets one of `pictures` (`upload`, its index): it cannot be without
-   * one (that is a wake entry). Every new picture is
-   * checked before anything is stored. Pictures no entry uses any more
-   * (neither here nor in the scheduler the panel still follows) are removed.
+   * its next alarm). Its entries replace all there were (with new ids). A
+   * now entry keeps the time it was set while its picture stays the same.
+   * Every new picture is checked before anything is stored. Pictures nothing
+   * uses any more (neither here nor in the scheduler the panel still
+   * follows) are removed.
    */
-  setScheduler(panelId: string, input: SchedulerChange, pictures: NewPicture[] = []): Scheduler {
-    const checked = pictures.map((p) => ({ ...p, ...checkImage(p.data) }))
-    const known = new Set(this.schedulerImages(panelId).map((i) => i.fileId))
-    const scheduler: Scheduler = {
-      standby: input.standby,
-      entries: input.entries.map((e, i) => {
-        if (e.type !== 'image') return { type: e.type, cron: e.cron, image: null }
-        if (e.upload === undefined || e.upload === null) {
-          if (!e.image) throw new PanelAppError(`entry ${i + 1}: a picture entry needs a picture`)
-          if (!known.has(e.image)) throw new PanelAppError(`entry ${i + 1}: no stored picture ${e.image}`)
-          return { type: e.type, cron: e.cron, image: e.image }
-        }
-        const picture = checked[e.upload]
-        if (!picture) throw new PanelAppError(`entry ${i + 1}: no new picture ${e.upload} was sent`)
-        return { type: e.type, cron: e.cron, image: picture.fileId }
-      }),
-    }
-    for (const picture of checked) this.storeSchedulerImage(panelId, picture)
+  setScheduler(panelId: string, input: SchedulerChange, pictures: NewPicture[] = [], at = new Date()): Scheduler {
+    if (input.entries.length > MAX_ENTRIES) throw new PanelAppError(`at most ${MAX_ENTRIES} entries`)
+    if (input.entries.filter((e) => e.type === 'now').length > 1) throw new PanelAppError('at most one now entry')
+    const resolve = this.pictures(panelId, pictures)
+    const oldNow = nowEntry(this.scheduler(panelId))
+    const entries = input.entries.map((e, i) => this.entryOf(`entry ${i + 1}`, e, resolve, oldNow, at))
+    resolve.store()
+    this.storeScheduler(panelId, { standby: input.standby, entries })
+    this.pruneSchedulerImages(panelId)
+    return this.scheduler(panelId)
+  }
+
+  /**
+   * Adds one entry at the end (with its new picture, if it brings one). A
+   * now entry takes the place of the one there was.
+   */
+  addEntry(panelId: string, input: EntryChange, pictures: NewPicture[] = [], at = new Date()): SchedulerEntry {
+    const scheduler = this.scheduler(panelId)
+    const oldNow = nowEntry(scheduler)
+    if (input.type === 'now' && oldNow) return this.updateEntry(panelId, oldNow.id, input, pictures, at)
+    if (scheduler.entries.length >= MAX_ENTRIES) throw new PanelAppError(`at most ${MAX_ENTRIES} entries`)
+    const resolve = this.pictures(panelId, pictures)
+    const entry = this.entryOf('the entry', input, resolve, null, at)
+    resolve.store()
+    const position = scheduler.entries.length
+    const { id } = this.db
+      .insert(schedulerEntries)
+      .values({ panelId, position, type: entry.type, cron: entry.cron, image: entry.image, setAt: entry.setAt })
+      .returning({ id: schedulerEntries.id })
+      .get()
+    this.pruneSchedulerImages(panelId)
+    return { ...entry, id }
+  }
+
+  /**
+   * Changes one entry, in its place (with its new picture, if it brings
+   * one). Turned into a now entry, it takes the place of the one there was.
+   */
+  updateEntry(panelId: string, entryId: number, input: EntryChange, pictures: NewPicture[] = [], at = new Date()): SchedulerEntry {
+    const scheduler = this.scheduler(panelId)
+    const old = scheduler.entries.find((e) => e.id === entryId)
+    if (!old) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
+    const resolve = this.pictures(panelId, pictures)
+    const entry = this.entryOf('the entry', input, resolve, old.type === 'now' ? old : null, at)
+    resolve.store()
+    this.db.transaction((tx) => {
+      const other = nowEntry(scheduler)
+      if (entry.type === 'now' && other && other.id !== entryId) tx.delete(schedulerEntries).where(eq(schedulerEntries.id, other.id)).run()
+      tx.update(schedulerEntries)
+        .set({ type: entry.type, cron: entry.cron, image: entry.image, setAt: entry.setAt })
+        .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, entryId)))
+        .run()
+    })
+    this.pruneSchedulerImages(panelId)
+    return { ...entry, id: entryId }
+  }
+
+  /** Removes one entry. */
+  removeEntry(panelId: string, entryId: number): void {
+    const removed = this.db
+      .delete(schedulerEntries)
+      .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, entryId)))
+      .run()
+    if (!removed.changes) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
+    this.pruneSchedulerImages(panelId)
+  }
+
+  /** Standby and entries, in this order, replacing what there was. */
+  private storeScheduler(panelId: string, scheduler: Scheduler): void {
     this.db.transaction((tx) => {
       tx.insert(panelSchedulers)
         .values({ panelId, standby: scheduler.standby })
@@ -432,12 +500,90 @@ export class PanelApps {
       tx.delete(schedulerEntries).where(eq(schedulerEntries.panelId, panelId)).run()
       if (scheduler.entries.length) {
         tx.insert(schedulerEntries)
-          .values(scheduler.entries.map((e, position) => ({ panelId, position, type: e.type, cron: e.cron, image: e.image })))
+          .values(scheduler.entries.map((e, position) => ({ panelId, position, type: e.type, cron: e.cron, image: e.image, setAt: e.setAt })))
           .run()
       }
     })
+  }
+
+  /**
+   * New pictures sent with a change, checked at once (before anything is
+   * stored); `picture` resolves an entry's picture to a file id: a stored one
+   * (`image`) or a new one (`upload`, its index). `store` keeps the new ones.
+   */
+  private pictures(panelId: string, pictures: NewPicture[]) {
+    const checked = pictures.map((p) => ({ ...p, ...checkImage(p.data) }))
+    const known = new Set(this.schedulerImages(panelId).map((i) => i.fileId))
+    return {
+      picture: (what: string, e: PictureChange): string => {
+        if (e.upload === undefined || e.upload === null) {
+          if (!e.image) throw new PanelAppError(`${what}: a picture entry needs a picture`)
+          if (!known.has(e.image)) throw new PanelAppError(`${what}: no stored picture ${e.image}`)
+          return e.image
+        }
+        const picture = checked[e.upload]
+        if (!picture) throw new PanelAppError(`${what}: no new picture ${e.upload} was sent`)
+        return picture.fileId
+      },
+      store: () => {
+        for (const picture of checked) this.storeSchedulerImage(panelId, picture)
+      },
+    }
+  }
+
+  /** An entry from its change: a now entry keeps `oldNow`'s set time while its picture stays the same. */
+  private entryOf(
+    what: string,
+    e: EntryChange,
+    resolve: { picture: (what: string, e: PictureChange) => string },
+    oldNow: SchedulerEntry | null,
+    at: Date,
+  ): SchedulerEntry {
+    if (e.type === 'now') {
+      const image = resolve.picture(what, e)
+      const setAt = oldNow && oldNow.image === image && oldNow.setAt ? oldNow.setAt : iso(at)
+      return { id: 0, type: 'now', cron: null, image, setAt, takenAt: null }
+    }
+    if (!e.cron) throw new PanelAppError(`${what}: ${e.type === 'image' ? 'an image' : 'a wake'} entry needs a time (cron)`)
+    const image = e.type === 'image' ? resolve.picture(what, e) : null
+    return { id: 0, type: e.type, cron: e.cron, image, setAt: null, takenAt: null }
+  }
+
+  /**
+   * The copy of the configured scheduler the panel follows from this
+   * question on. Its now entry counts from when the panel first took it,
+   * and is gone (here and in the configured scheduler) once an image entry
+   * has come after that.
+   */
+  private take(panelId: string, previous: Scheduler | null, at: Date): Scheduler {
+    const config = this.scheduler(panelId)
+    const now = nowEntry(config)
+    if (!now) return config
+    const before = previous && nowEntry(previous)
+    // The same now entry (saving the whole scheduler gives it a new id, not a new picture or set time).
+    const same = before && before.image === now.image && before.setAt === now.setAt
+    const takenAt = same && before.takenAt ? before.takenAt : iso(at)
+    const copy: Scheduler = { ...config, entries: config.entries.map((e) => (e.id === now.id ? { ...e, takenAt } : e)) }
+    if (!this.nowOver(copy, at)) return copy
+    this.db
+      .delete(schedulerEntries)
+      .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, now.id), eq(schedulerEntries.setAt, now.setAt!)))
+      .run()
+    this.log(panelId, 'the now picture gave way to the next image entry')
+    // The panel follows it no longer either: its picture can go.
+    const taken: Scheduler = { ...config, entries: config.entries.filter((e) => e.id !== now.id) }
+    this.db.update(panelState).set({ scheduler: taken }).where(eq(panelState.panelId, panelId)).run()
     this.pruneSchedulerImages(panelId)
-    return this.scheduler(panelId)
+    return taken
+  }
+
+  /** Whether an image entry has come since the panel took the now entry (an entry due within the early window of that wake is that wake's). */
+  private nowOver(scheduler: Scheduler, at: Date): boolean {
+    const takenAt = nowEntry(scheduler)?.takenAt
+    if (!takenAt) return false
+    const early = this.early(scheduler)
+    const last = lastOccurrence(scheduler, new Date(at.getTime() + early), new Date(takenAt), ['image'])
+    return !!last && last.at.getTime() > Date.parse(takenAt) + early
   }
 
   /**
@@ -570,25 +716,20 @@ export class PanelApps {
   // -- pictures -------------------------------------------------------------
 
   /**
-   * The picture the panel shows by `scheduler` at `now`: the picture of the
-   * latest image entry that has come (an entry due within the early window
-   * counts, as it is this wake's), or the one uploaded by hand, whichever
-   * came last. The default picture counts as neither: any entry's picture
-   * that has come replaces it. Null when there is no picture at all.
+   * What the panel shows by `scheduler` at `now`: the `now` entry's picture
+   * while there is one, else the picture of the latest image entry that has
+   * come (an entry due within the early window counts, as it is this wake's),
+   * else the default picture.
    */
-  picture(panelId: string, scheduler: Scheduler, now: Date): ImageInfo | null {
-    const manual = this.image(panelId)
-    // The default picture only fills in: it never holds back an entry's picture.
-    const byHand = manual && !isDefault(manual) ? manual : null
-    const withImage: Scheduler = { ...scheduler, entries: scheduler.entries.filter((e) => e.image) }
-    const until = new Date(now.getTime() + this.early(scheduler))
-    const since = byHand ? new Date(byHand.uploadedAt) : new Date(now.getTime() - 366 * 86_400_000)
-    const last = lastOccurrence(withImage, until, since, ['image'])
-    if (last && (!byHand || last.at.getTime() > Date.parse(byHand.uploadedAt))) {
-      const image = this.schedulerImage(panelId, last.entry.image!)
-      if (image) return image
-    }
-    return manual
+  showing(panel: Panel, state: AppState, scheduler: Scheduler, now: Date): Showing {
+    const current = nowEntry(scheduler)
+    const nowImage = current?.image && !this.nowOver(scheduler, now) && this.schedulerImage(panel.id, current.image)
+    if (nowImage) return { image: nowImage, from: 'now' }
+    const withImage: Scheduler = { ...scheduler, entries: scheduler.entries.filter((e) => e.type === 'image' && e.image) }
+    const last = lastOccurrence(withImage, new Date(now.getTime() + this.early(scheduler)), new Date(now.getTime() - 366 * 86_400_000), ['image'])
+    const image = last && this.schedulerImage(panel.id, last.entry.image!)
+    if (image) return { image, from: 'entry' }
+    return { image: DEFAULTS[portrait(panel, state) ? 'portrait' : 'landscape'].info, from: 'default' }
   }
 
   schedulerImages(panelId: string): ImageInfo[] {
@@ -623,42 +764,33 @@ export class PanelApps {
   /** Pictures neither the configured scheduler nor the one the panel still follows uses. */
   private pruneSchedulerImages(panelId: string): void {
     const used = new Set<string>()
-    for (const s of [this.scheduler(panelId), this.state(panelId).scheduler]) for (const e of s?.entries ?? []) if (e.image) used.add(e.image)
+    for (const s of [this.scheduler(panelId), this.state(panelId).scheduler]) {
+      for (const entry of s?.entries ?? []) if (entry.image) used.add(entry.image)
+    }
     for (const image of this.schedulerImages(panelId)) {
       if (used.has(image.fileId)) continue
       this.db.delete(schedulerImages).where(and(eq(schedulerImages.panelId, panelId), eq(schedulerImages.fileId, image.fileId))).run()
-      rmSync(join(this.panelDir(panelId), 'scheduler-images', image.fileName), { force: true })
+      for (const dir of ['scheduler-images', 'images']) rmSync(join(this.panelDir(panelId), dir, image.fileName), { force: true })
     }
   }
 
-  image(panelId: string): ImageInfo | null {
-    const row = this.db.select().from(panelImages).where(eq(panelImages.panelId, panelId)).get()
-    if (!row) return null
-    const { panelId: _, ...image } = row
-    return image
-  }
-
-  imagePath(panelId: string, fileName: string): string | null {
-    const image = this.image(panelId)
-    if (!image || image.fileName !== fileName) return null
-    const path = join(this.panelDir(panelId), 'images', image.fileName)
-    return existsSync(path) ? path : null
-  }
-
   /**
-   * The picture the panel shows from its next question on. The panel's page
-   * is 2560x1440: a picture of exactly that size is shown pixel for pixel.
+   * One of the panel's pictures (or a default one) by its file name: what
+   * the panel downloads and the web UI shows. A picture set by hand before
+   * it became the scheduler's `now` entry (migration 0008) is still in
+   * images/: it moves to scheduler-images/ the first time it is asked for.
    */
-  setImage(panelId: string, data: Uint8Array, title = ''): ImageInfo {
-    const { fileId, ext, mime } = checkImage(data)
-    const dir = join(this.panelDir(panelId), 'images')
-    const old = this.image(panelId)
-    mkdirSync(dir, { recursive: true })
-    const info: ImageInfo = { fileId, fileName: `${fileId}.${ext}`, mime, title: title.trim(), uploadedAt: isoNow() }
-    writeFileSync(join(dir, info.fileName), data)
-    this.db.insert(panelImages).values({ panelId, ...info }).onConflictDoUpdate({ target: panelImages.panelId, set: info }).run()
-    if (old && old.fileName !== info.fileName) rmSync(join(dir, old.fileName), { force: true })
-    return info
+  pictureFile(panelId: string, fileName: string): { data: Buffer; mime: string } | null {
+    for (const d of Object.values(DEFAULTS)) if (d.info.fileName === fileName) return { data: d.data, mime: d.info.mime }
+    const info = this.schedulerImages(panelId).find((i) => i.fileName === fileName)
+    if (!info) return null
+    const path = join(this.panelDir(panelId), 'scheduler-images', info.fileName)
+    const legacy = join(this.panelDir(panelId), 'images', info.fileName)
+    if (!existsSync(path) && existsSync(legacy)) {
+      mkdirSync(dirname(path), { recursive: true })
+      renameSync(legacy, path)
+    }
+    return existsSync(path) ? { data: readFileSync(path), mime: info.mime } : null
   }
 
   /**
@@ -677,22 +809,6 @@ export class PanelApps {
       this.log(panel.id, `Wake-on-LAN failed: ${(err as Error).message}`)
       return false
     }
-  }
-
-  imageData(panelId: string): { data: Buffer; mime: string } | null {
-    const image = this.image(panelId)
-    const path = image && this.imagePath(panelId, image.fileName)
-    return image && path ? { data: readFileSync(path), mime: image.mime } : null
-  }
-
-  /** One of the panel's pictures by its file name: the one uploaded by hand, or an image entry's. */
-  imageFile(panelId: string, fileName: string): { data: Buffer; mime: string } | null {
-    const image = this.image(panelId)
-    const path = this.imagePath(panelId, fileName)
-    if (image && path) return { data: readFileSync(path), mime: image.mime }
-    const entry = this.schedulerImages(panelId).find((i) => i.fileName === fileName)
-    const entryPath = entry && join(this.panelDir(panelId), 'scheduler-images', entry.fileName)
-    return entry && entryPath && existsSync(entryPath) ? { data: readFileSync(entryPath), mime: entry.mime } : null
   }
 
   // -- getting the app onto the panel ---------------------------------------
@@ -741,9 +857,9 @@ export class PanelApps {
   }
 
   /**
-   * Turns the screen's content over MDC. The app's page changes size with it
-   * (landscape 2560x1440, portrait 1440x2560) and the panel draws its picture
-   * again when it next asks.
+   * Turns the screen's content over MDC. The app's page stays 2560x1440, so
+   * pictures are laid out for the new shape and turned into it (see turn());
+   * the panel draws its picture again when it next asks.
    */
   async setRotation(panel: Panel, rotation: SettableRotation): Promise<Rotation> {
     if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
@@ -786,10 +902,27 @@ export class PanelApps {
 
 export { MdcError }
 
-/** A scheduler as it is saved: an image entry keeps a stored picture (`image`) or gets a new one (`upload`). */
+/** A picture as it is saved: a stored one (`image`) or a new one (`upload`). */
+interface PictureChange {
+  image?: string | null
+  upload?: number | null
+}
+
+/** One entry as it is saved: a time for image and wake entries, a picture for image and now entries. */
+export interface EntryChange extends PictureChange {
+  type: SchedulerEntry['type']
+  cron?: string | null
+}
+
+/** A scheduler as it is saved. */
 export interface SchedulerChange {
   standby: Scheduler['standby']
-  entries: { type: SchedulerEntry['type']; cron: string; image?: string | null; upload?: number | null }[]
+  entries: EntryChange[]
+}
+
+function defaultPicture(data: Buffer): { data: Buffer; info: ImageInfo } {
+  const fileId = fileIdOf(data)
+  return { data, info: { fileId, fileName: `${fileId}.png`, mime: 'image/png', title: DEFAULT_IMAGE_TITLE, uploadedAt: '' } }
 }
 
 /** A picture sent with a scheduler. */

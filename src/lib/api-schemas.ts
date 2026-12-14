@@ -3,7 +3,7 @@ import { createSchemaFactory } from 'drizzle-zod'
 import { ROTATIONS, SETTABLE_ROTATIONS } from './rotation.js'
 import { isCron } from './panel-app/cron.js'
 import { ENTRY_TYPES, MAX_ENTRIES, STANDBY } from './panel-app/scheduler.js'
-import { certificates, panelImages, panelPackages, panels, panelState, schedulerEntries } from './schema.js'
+import { certificates, panelPackages, panels, panelState, schedulerEntries, schedulerImages } from './schema.js'
 
 /*
  * The API's shapes. The ones that mirror a table are derived from it
@@ -31,12 +31,17 @@ export const PanelSchema = createSelectSchema(panels)
 
 const entryRow = createSelectSchema(schedulerEntries)
 
-/** One thing that wakes the panel: what, and when (five-field cron, in the server's time zone). */
+/** One entry of the scheduler: what, and when (five-field cron, in the server's time zone). */
 export const SchedulerEntrySchema = z
   .object({
-    type: entryRow.shape.type.openapi({ description: 'image: the picture changes; check: a look for a new picture' }),
-    cron: entryRow.shape.cron.openapi({ example: '0 7 * * *' }),
-    image: entryRow.shape.image.openapi({ description: "An image entry's own picture (a file id, see schedulerImages); null keeps the panel's picture" }),
+    id: entryRow.shape.id.openapi({ description: 'The entry, for changing or removing it alone' }),
+    type: entryRow.shape.type.openapi({
+      description: 'image: the picture changes, to its own; wake: the panel only wakes; now: its picture shows from the next wake until the next image entry',
+    }),
+    cron: entryRow.shape.cron.openapi({ description: 'When an image or wake entry comes; null for a now entry', example: '0 7 * * *' }),
+    image: entryRow.shape.image.openapi({ description: "An image or now entry's picture (a file id, see schedulerImages); null for a wake entry" }),
+    setAt: entryRow.shape.setAt.openapi({ description: 'When a now entry was set' }),
+    takenAt: z.string().nullable().openapi({ description: 'When the panel took a now entry (only in the copy the panel follows)' }),
   })
   .openapi('SchedulerEntry')
 
@@ -56,7 +61,15 @@ export const AppStateSchema = createSelectSchema(panelState)
 
 export const PackageInfoSchema = createSelectSchema(panelPackages).omit({ panelId: true }).openapi('PackageInfo')
 
-export const ImageInfoSchema = createSelectSchema(panelImages).omit({ panelId: true }).openapi('ImageInfo')
+export const ImageInfoSchema = createSelectSchema(schedulerImages).omit({ panelId: true }).openapi('ImageInfo')
+
+/** What the panel shows: which picture, and why. */
+export const ShowingSchema = z
+  .object({
+    image: ImageInfoSchema,
+    from: z.enum(['now', 'entry', 'default']).openapi({ description: "now: the scheduler's now entry; entry: the latest image entry; default: nothing yet" }),
+  })
+  .openapi('Showing')
 
 export const AppStatusSchema = z
   .object({
@@ -72,8 +85,8 @@ export const AppStatusSchema = z
     package: PackageInfoSchema.nullable(),
     /** The package for the current files, address and certificates is not built yet. */
     packageOutdated: z.boolean(),
-    /** The picture the panel shows now: the latest image entry's, or the one uploaded by hand, whichever came last. */
-    image: ImageInfoSchema.nullable(),
+    /** What the panel shows by the scheduler it follows. */
+    showing: ShowingSchema,
     /** The address set as the launcher's Custom app URL. */
     appUrl: z.string().nullable(),
     /** The version of app.js the server serves. */
@@ -128,33 +141,48 @@ export const RotationInputSchema = z
   })
   .openapi('RotationInput')
 
-/** Changing a panel's scheduler. */
+const hasPicture = (e: { image?: string | null; upload?: number | null }) => !!e.image || (e.upload !== undefined && e.upload !== null)
+
+/**
+ * One entry as it is saved. Its picture (image and now entries) is a stored
+ * one by its file id, or a new one sent along, by its index among the
+ * `pictures` files.
+ */
+export const EntryInputSchema = z
+  .object({
+    type: z.enum(ENTRY_TYPES),
+    cron: z
+      .string()
+      .transform((v) => v.trim().split(/\s+/).join(' '))
+      .refine(isCron, 'not a five-field cron expression (minute hour day month weekday)')
+      .nullable()
+      .optional()
+      .openapi({ description: 'When an image or wake entry comes; left out for a now entry', example: '0 7 * * *' }),
+    image: z.string().nullable().optional().openapi({ description: "Keep a stored picture (its file id, from the status's schedulerImages)" }),
+    upload: z
+      .number()
+      .int()
+      .min(0)
+      .nullable()
+      .optional()
+      .openapi({ description: 'Show a new picture sent along (its index among the `pictures` files)' }),
+  })
+  .refine((e) => e.type === 'wake' || hasPicture(e), {
+    message: 'a picture entry needs a picture: a stored one (image) or a new one (upload)',
+    path: ['image'],
+  })
+  .refine((e) => e.type === 'now' || !!e.cron, { message: 'an image or wake entry needs a time (cron)', path: ['cron'] })
+  .refine((e) => e.type !== 'now' || !e.cron, { message: 'a now entry has no time', path: ['cron'] })
+  .openapi('EntryInput')
+
+/** Changing a panel's whole scheduler. */
 export const SchedulerInputSchema = z
   .object({
     standby: z.enum(STANDBY),
     entries: z
-      .array(
-        z.object({
-          type: z.enum(ENTRY_TYPES),
-          cron: z
-            .string()
-            .transform((v) => v.trim().split(/\s+/).join(' '))
-            .refine(isCron, 'not a five-field cron expression (minute hour day month weekday)'),
-          image: z.string().nullable().optional().openapi({ description: "Image entries: keep a stored picture (its file id, from the status's schedulerImages)" }),
-          upload: z
-            .number()
-            .int()
-            .min(0)
-            .nullable()
-            .optional()
-            .openapi({ description: 'Image entries: show a new picture sent with the scheduler (its index among the `pictures` files)' }),
-        })
-        .refine((e) => e.type !== 'image' || !!e.image || (e.upload !== undefined && e.upload !== null), {
-          message: 'a picture entry needs a picture: a stored one (image) or a new one (upload)',
-          path: ['image'],
-        }),
-      )
-      .max(MAX_ENTRIES),
+      .array(EntryInputSchema)
+      .max(MAX_ENTRIES)
+      .refine((entries) => entries.filter((e) => e.type === 'now').length <= 1, 'at most one now entry'),
   })
   .openapi('SchedulerInput')
 
@@ -171,3 +199,5 @@ export type Settings = z.infer<typeof SettingsSchema>
 export type PanelInput = z.infer<typeof PanelInputSchema>
 export type SchedulerView = z.infer<typeof SchedulerSchema>
 export type SchedulerInput = z.input<typeof SchedulerInputSchema>
+export type EntryInput = z.input<typeof EntryInputSchema>
+export type Showing = z.infer<typeof ShowingSchema>

@@ -9,7 +9,7 @@ describe('database', () => {
     const db = openDb(':memory:')
     const tables = db.$client.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]
     const names = tables.map((t) => t.name)
-    expect(names).toEqual(expect.arrayContaining(['panels', 'panel_state', 'panel_packages', 'panel_images', 'certificates', 'panel_log']))
+    expect(names).toEqual(expect.arrayContaining(['panels', 'panel_state', 'panel_packages', 'panel_schedulers', 'scheduler_entries', 'scheduler_images', 'certificates', 'panel_log']))
     expect(names).not.toContain('settings')
   })
 

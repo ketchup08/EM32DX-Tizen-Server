@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { SchedulerInputSchema } from '../../src/lib/api-schemas.js'
 import { CronError, nextRun, parseCron, prevRun } from '../../src/lib/panel-app/cron.js'
-import { defaultScheduler, lastOccurrence, nextOccurrence, sameScheduler, type Scheduler } from '../../src/lib/panel-app/scheduler.js'
+import {
+  defaultScheduler,
+  lastOccurrence,
+  nextOccurrence,
+  normalizeScheduler,
+  nowEntry,
+  sameScheduler,
+  type Scheduler,
+  type SchedulerEntry,
+} from '../../src/lib/panel-app/scheduler.js'
 import { at } from '../helpers/time.js'
 
+/** An entry, filled in. */
+const entry = (e: Partial<SchedulerEntry> & Pick<SchedulerEntry, 'type'>): SchedulerEntry => ({ id: 0, cron: null, image: null, setAt: null, takenAt: null, ...e })
 const WEEK = (from: Date) => new Date(from.getTime() + 7 * 86_400_000)
 const next = (cron: string, after: Date) => nextRun(parseCron(cron), after, WEEK(after))
 
@@ -58,25 +69,42 @@ describe('scheduler', () => {
   const scheduler: Scheduler = {
     standby: 'deep',
     entries: [
-      { type: 'image', cron: '0 7,19 * * *', image: null },
-      { type: 'wake', cron: '0 */4 * * *', image: null },
+      entry({ id: 1, type: 'image', cron: '0 7,19 * * *', image: 'abc' }),
+      entry({ id: 2, type: 'wake', cron: '0 */4 * * *' }),
     ],
   }
+  const now = entry({ id: 3, type: 'now', image: 'def', setAt: '2026-10-28T10:00:00Z' })
 
   it('finds the first entry due, of any type or of one', () => {
     const after = at('2026-10-28T12:00')
     expect(nextOccurrence(scheduler, after, WEEK(after))).toEqual({ at: at('2026-10-28T16:00'), entry: scheduler.entries[1] })
     expect(nextOccurrence(scheduler, after, WEEK(after), ['image'])).toEqual({ at: at('2026-10-28T19:00'), entry: scheduler.entries[0] })
     expect(nextOccurrence({ standby: 'deep', entries: [] }, after, WEEK(after))).toBeNull()
+    // A now entry has no time: it never comes.
+    expect(nextOccurrence({ standby: 'deep', entries: [now] }, after, WEEK(after))).toBeNull()
+    expect(lastOccurrence({ standby: 'deep', entries: [now] }, after, new Date(0))).toBeNull()
     const since = new Date(after.getTime() - 86_400_000)
     expect(lastOccurrence(scheduler, after, since)).toEqual({ at: at('2026-10-28T12:00'), entry: scheduler.entries[1] })
     expect(lastOccurrence(scheduler, after, since, ['image'])).toEqual({ at: at('2026-10-28T07:00'), entry: scheduler.entries[0] })
   })
 
-  it('starts in deep sleep with a picture every morning', () => {
-    expect(defaultScheduler()).toEqual({ standby: 'deep', entries: [{ type: 'wake', cron: '0 7 * * *', image: null }] })
+  it('starts in deep sleep, waking every morning', () => {
+    expect(defaultScheduler()).toEqual({ standby: 'deep', entries: [entry({ type: 'wake', cron: '0 7 * * *' })] })
     expect(sameScheduler(defaultScheduler(), defaultScheduler())).toBe(true)
     expect(sameScheduler(defaultScheduler(), { ...defaultScheduler(), standby: 'wifi' })).toBe(false)
+  })
+
+  it('counts the same now entry as the same, whenever the panel took it', () => {
+    const withNow = (e: SchedulerEntry): Scheduler => ({ ...scheduler, entries: [...scheduler.entries, e] })
+    expect(sameScheduler(withNow(now), withNow({ ...now, takenAt: '2026-10-28T11:00:00Z' }))).toBe(true)
+    expect(sameScheduler(withNow(now), withNow({ ...now, image: 'ghi' }))).toBe(false)
+    expect(nowEntry(withNow(now))).toBe(now)
+    expect(nowEntry(scheduler)).toBeNull()
+  })
+
+  it('fills in what an older stored copy lacks', () => {
+    const old = { standby: 'deep', entries: [{ type: 'image', cron: '0 7 * * *', image: 'abc' }] } as unknown as Scheduler
+    expect(normalizeScheduler(old)).toEqual({ standby: 'deep', entries: [entry({ type: 'image', cron: '0 7 * * *', image: 'abc' })] })
   })
 
   it('takes input with tidied cron expressions, and refuses impossible ones', () => {
@@ -93,5 +121,14 @@ describe('scheduler', () => {
     expect(entry({ image: null, upload: null })).toBe(false)
     expect(entry({ image: 'abc' })).toBe(true)
     expect(entry({ upload: 0 })).toBe(true)
+  })
+
+  it('takes a now entry with a picture and without a time, at most one', () => {
+    const parse = (...entries: object[]) => SchedulerInputSchema.safeParse({ standby: 'deep', entries }).success
+    expect(parse({ type: 'now', image: 'abc' })).toBe(true)
+    expect(parse({ type: 'now' })).toBe(false)
+    expect(parse({ type: 'now', image: 'abc', cron: '0 7 * * *' })).toBe(false)
+    expect(parse({ type: 'now', image: 'abc' }, { type: 'now', upload: 0 })).toBe(false)
+    expect(parse({ type: 'wake' })).toBe(false) // an image or wake entry needs a time
   })
 })

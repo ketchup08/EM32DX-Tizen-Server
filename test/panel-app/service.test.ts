@@ -1,13 +1,15 @@
 import { strFromU8, unzipSync } from 'fflate'
-import { readFileSync } from 'node:fs'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
-import { defaultScheduler, type SchedulerEntry } from '../../src/lib/panel-app/scheduler.js'
+import { defaultScheduler, nowEntry, sameScheduler, type Scheduler } from '../../src/lib/panel-app/scheduler.js'
 import {
   CLOCK_GAIN,
   CODE_VERSION,
   DEFAULT_IMAGE_TITLE,
   MAX_AHEAD_MS,
+  NoSuchEntry,
   PanelApps,
   REBOOT_RETRY_MS,
   REBOOT_TRIES,
@@ -23,6 +25,8 @@ import { type FakePanel, reply, startFakePanel } from '../helpers/fake-panel.js'
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
 const URL_ = 'http://10.0.0.2:37291'
 const BATTERY = { reason: 'wake', charging: false, battery: 80 }
+/** The picture an answer names (its file id). */
+const pictureIn = (answer: { file_id: string }) => answer.file_id
 
 let ctx: Context
 let env: NodeJS.ProcessEnv
@@ -76,32 +80,23 @@ describe('the package', () => {
 
 describe('answer', () => {
   it('sleeps on battery until the next entry, with the current picture', () => {
-    ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'wake', cron: '0 7,19 * * *' }] })
-    ctx.apps.setImage(panel.id, PNG, 'Sunset')
+    ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'wake', cron: '0 7,19 * * *' }, { type: 'now', upload: 0 }] }, [{ data: PNG, title: 'Sunset' }])
     const answer = ctx.apps.answer(panel, { ...BATTERY, shown: '' }, at('2026-10-28T12:00'))
     expect(answer).toMatchObject({ action: 'sleep', standby: 'ON', code: CODE_VERSION, title: 'Sunset', redraw: false, wakes_ms: [] })
     expect(answer.wake_ms).toBe(at('2026-10-28T19:00').getTime())
+    expect(answer.file_id).toBe(nowEntry(ctx.apps.scheduler(panel.id))!.image)
     expect(answer.image).toBe(`${URL_}/p/${panel.id}/panel/images/${answer.file_id}.png`)
     expect(ctx.apps.state(panel.id)).toMatchObject({ active: true, asleep: true, standby: true, wakeAt: at('2026-10-28T19:00').toISOString().replace('.000', '') })
   })
 
-  it('gives a panel without a picture the default one, stored like an upload', () => {
-    expect(ctx.apps.image(panel.id)).toBeNull()
+  it('shows the built-in default until a picture comes', () => {
     const answer = ctx.apps.answer(panel, { reason: 'start' })
-    const stored = ctx.apps.image(panel.id)!
-    expect(stored).toMatchObject({ title: DEFAULT_IMAGE_TITLE, mime: 'image/png' })
-    expect(answer).toMatchObject({ file_id: stored.fileId, title: DEFAULT_IMAGE_TITLE })
-    expect(answer.image).toBe(`${URL_}/p/${panel.id}/panel/images/${stored.fileName}`)
-    const file = ctx.apps.imageFile(panel.id, stored.fileName)!
+    expect(answer.title).toBe(DEFAULT_IMAGE_TITLE)
+    expect(ctx.apps.status(panel).showing).toMatchObject({ from: 'default', image: { fileId: answer.file_id } })
+    const file = ctx.apps.pictureFile(panel.id, `${answer.file_id}.png`)!
     expect(file.mime).toBe('image/png')
     expect(file.data.subarray(0, 8)).toEqual(PNG.subarray(0, 8))
-    expect(file.data.readUInt32BE(16)).toBe(2560) // the panel's page, pixel for pixel
-    expect(file.data.readUInt32BE(20)).toBe(1440)
-
-    const image = ctx.apps.setImage(panel.id, PNG)
-    expect(ctx.apps.answer(panel, { reason: 'wake' }).file_id).toBe(image.fileId)
-    expect(ctx.apps.imageFile(panel.id, image.fileName)!.data).toEqual(PNG)
-    expect(ctx.apps.imageFile(panel.id, stored.fileName)).toBeNull()
+    expect(ctx.apps.pictureFile(panel.id, 'abcdef0123456789.png')).toBeNull()
   })
 
   it('stays up on the charger and sleeps on battery', () => {
@@ -111,14 +106,14 @@ describe('answer', () => {
   })
 
   it('has a freshly started page draw the picture again', () => {
-    const image = ctx.apps.setImage(panel.id, PNG)
-    expect(ctx.apps.answer(panel, { reason: 'start', shown: image.fileId }).redraw).toBe(true)
-    expect(ctx.apps.answer(panel, { reason: 'wake', shown: image.fileId }).redraw).toBe(false)
+    const shown = ctx.apps.answer(panel, { reason: 'poll' }).file_id
+    expect(ctx.apps.answer(panel, { reason: 'start', shown }).redraw).toBe(true)
+    expect(ctx.apps.answer(panel, { reason: 'wake', shown }).redraw).toBe(false)
   })
 
   it('has a turned screen draw the picture again', () => {
-    const image = ctx.apps.setImage(panel.id, PNG)
-    const ask = (screen: string) => ctx.apps.answer(panel, { reason: 'poll', screen, shown: image.fileId }).redraw
+    const shown = ctx.apps.answer(panel, { reason: 'poll' }).file_id
+    const ask = (screen: string) => ctx.apps.answer(panel, { reason: 'poll', screen, shown }).redraw
     expect(ask('2560x1440@1')).toBe(false)
     expect(ask('2560x1440@1')).toBe(false)
     expect(ask('1440x2560@1')).toBe(true)
@@ -126,6 +121,7 @@ describe('answer', () => {
   })
 
   it('gives a portrait screen the upright default picture, and a turned one the other', () => {
+    // One for each shape of the screen.
     const first = ctx.apps.answer(panel, { reason: 'start', screen: '2560x1440@1' })
     const portrait = ctx.apps.answer(panel, { reason: 'poll', screen: '1440x2560@1' })
     expect(portrait.title).toBe(DEFAULT_IMAGE_TITLE)
@@ -140,7 +136,7 @@ describe('answer', () => {
     const landscape = ask('LANDSCAPE')
     expect(ctx.panels.get(panel.id)!.rotation).toBe(0)
     // The default picture for a portrait screen.
-    const portrait = ask('PORTRAIT')
+    const portrait = ask('PORTRAIT_270')
     expect(portrait).not.toBe(landscape)
     expect(ctx.panels.get(panel.id)!.rotation).toBe(270)
     expect(ask('something new')).toBe(portrait) // not understood: kept
@@ -177,14 +173,14 @@ describe('the scheduler', () => {
   const fresh = (cron: string, upload: number): Entry => ({ type: 'image', cron, upload })
   /** The picture an entry got. */
   const pictureOf = (n: number) => ctx.apps.schedulerImages(panel.id).find((i) => i.fileId === ctx.apps.scheduler(panel.id).entries[n]!.image)!
-  const wake = (cron: string): SchedulerEntry => ({ type: 'wake', cron, image: null })
+  const wake = (cron: string): Entry => ({ type: 'wake', cron })
   const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1])
 
   it('starts a new panel in deep sleep, waking at 07:00', () => {
     const answer = ctx.apps.answer(panel, BATTERY, at('2026-10-28T12:00'))
     expect(answer).toMatchObject({ action: 'sleep', standby: 'OFF' })
     expect(new Date(answer.wake_at!)).toEqual(at('2026-10-29T07:00'))
-    expect(ctx.apps.state(panel.id)).toMatchObject({ standby: false, scheduler: defaultScheduler() })
+    expect(ctx.apps.state(panel.id)).toMatchObject({ standby: false, scheduler: { standby: 'deep', entries: [{ type: 'wake', cron: '0 7 * * *' }] } })
   })
 
   it('wakes for the first entry of any type: a wake before the next picture', () => {
@@ -238,34 +234,101 @@ describe('the scheduler', () => {
     expect(ctx.apps.status(panel)).toMatchObject({ schedulerPending: false, state: { scheduler: { standby: 'deep' } } })
   })
 
-  it("shows an image entry's own picture from its time on, until a picture is uploaded by hand", () => {
-    ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [fresh('0 7 * * *', 0), fresh('0 19 * * *', 1), wake('0 12 * * *')] }, [
-      { data: PNG, title: 'morning.png' },
-      { data: JPEG, title: 'evening.jpg' },
-    ])
+  it("shows an image entry's own picture from its time on", () => {
+    ctx.apps.setScheduler(
+      panel.id,
+      { standby: 'wifi', entries: [fresh('0 7 * * *', 0), fresh('0 19 * * *', 1), wake('0 12 * * *')] },
+      [
+        { data: PNG, title: 'morning.png' },
+        { data: JPEG, title: 'evening.jpg' },
+      ],
+    )
     const [morning, evening] = [pictureOf(0), pictureOf(1)]
     const shown = (local: string) => ctx.apps.answer(panel, BATTERY, at(local))
 
     expect(shown('2026-10-28T12:00')).toMatchObject({ file_id: morning.fileId, title: 'morning.png' })
-    expect(shown('2026-10-28T20:00')).toMatchObject({ file_id: evening.fileId })
+    expect(shown('2026-10-28T20:00')).toMatchObject({ file_id: evening.fileId, image: `${URL_}/p/${panel.id}/panel/images/${evening.fileName}` })
     // Woken a little before an entry: it is this wake's, its picture now.
-    expect(shown('2026-10-29T06:58')).toMatchObject({ file_id: morning.fileId })
-    expect(ctx.apps.imageFile(panel.id, evening.fileName)!.mime).toBe('image/jpeg')
+    expect(pictureIn(shown('2026-10-29T06:58'))).toBe(morning.fileId)
+  })
 
-    // By hand: shown until the next image entry with a picture.
-    vi.useFakeTimers({ now: at('2026-10-29T09:00'), toFake: ['Date'] })
-    const byHand = ctx.apps.setImage(panel.id, Buffer.concat([PNG, Buffer.from([1])]), 'by hand')
-    vi.useRealTimers()
-    expect(shown('2026-10-29T10:00')).toMatchObject({ file_id: byHand.fileId })
-    expect(shown('2026-10-29T19:00')).toMatchObject({ file_id: evening.fileId })
+  it('shows the now picture from the next wake until the next image entry after it, then drops it', () => {
+    // Pictures: 0 the now picture, 1 the morning's, 2 the evening's.
+    const sent = (now: boolean, at_: Date) =>
+      ctx.apps.setScheduler(
+        panel.id,
+        { standby: 'deep', entries: [fresh('0 7 * * *', 1), fresh('0 19 * * *', 2), ...(now ? [{ type: 'now' as const, upload: 0 }] : [])] },
+        [{ data: Buffer.concat([PNG, Buffer.from([1])]), title: 'now' }, { data: JPEG }, { data: PNG }],
+        at_,
+      )
+    const shown = (local: string) => ctx.apps.answer(panel, BATTERY, at(local))
+    const nowIn = (s: Scheduler | null) => (s ? nowEntry(s) : null)
+
+    sent(false, at('2026-10-28T10:00'))
+    expect(pictureIn(shown('2026-10-28T12:00'))).toBe(pictureOf(0).fileId)
+    // Set at 15:00 while the panel is in deep sleep: taken at its 19:00 wake, the 19:00 picture's own.
+    sent(true, at('2026-10-28T15:00'))
+    const now = nowIn(ctx.apps.scheduler(panel.id))!
+    expect(now).toMatchObject({ type: 'now', cron: null, setAt: at('2026-10-28T15:00').toISOString().replace('.000', ''), takenAt: null })
+    expect(ctx.apps.status(panel, at('2026-10-28T15:01')).showing.from).toBe('entry') // the panel has not taken it yet
+    expect(shown('2026-10-28T18:46')).toMatchObject({ title: 'now', file_id: now.image })
+    expect(nowIn(ctx.apps.state(panel.id).scheduler)!.takenAt).toBe(at('2026-10-28T18:46').toISOString().replace('.000', ''))
+    expect(ctx.apps.status(panel, at('2026-10-28T18:50'))).toMatchObject({ schedulerPending: false, showing: { from: 'now' } })
+
+    // Saved again unchanged (new ids): still the same now picture, taken when it was.
+    sent(true, at('2026-10-28T20:00'))
+    expect(nowIn(ctx.apps.scheduler(panel.id))!.setAt).toBe(now.setAt)
+    expect(shown('2026-10-28T21:00').title).toBe('now')
+    expect(nowIn(ctx.apps.state(panel.id).scheduler)!.takenAt).toBe(at('2026-10-28T18:46').toISOString().replace('.000', ''))
+
+    // The next image entry after that wake: the now picture is gone, from the scheduler too.
+    expect(pictureIn(shown('2026-10-29T06:50'))).toBe(pictureOf(0).fileId)
+    expect(nowIn(ctx.apps.scheduler(panel.id))).toBeNull()
+    expect(nowIn(ctx.apps.state(panel.id).scheduler)).toBeNull()
+    expect(ctx.apps.schedulerImages(panel.id).map((i) => i.title)).not.toContain('now')
+  })
+
+  it('adds, changes and removes single entries; a new now entry takes the place of the old one', () => {
+    const iso = (local: string) => at(local).toISOString().replace('.000', '')
+    wifi(wake('0 7 * * *'))
+    const evening = ctx.apps.addEntry(panel.id, { type: 'image', cron: '0 19 * * *', upload: 0 }, [{ data: PNG, title: 'evening' }])
+    expect(evening).toMatchObject({ type: 'image', cron: '0 19 * * *', image: pictureOf(1).fileId })
+    expect(ctx.apps.scheduler(panel.id).entries.map((e) => [e.id, e.type])).toEqual([[ctx.apps.scheduler(panel.id).entries[0]!.id, 'wake'], [evening.id, 'image']])
+
+    // Changed in its place, keeping its id; the picture it no longer shows goes.
+    const late = ctx.apps.updateEntry(panel.id, evening.id, { type: 'image', cron: '0 20 * * *', upload: 0 }, [{ data: JPEG, title: 'late' }])
+    expect(ctx.apps.scheduler(panel.id).entries[1]).toEqual({ ...late, id: evening.id, cron: '0 20 * * *' })
+    expect(ctx.apps.schedulerImages(panel.id).map((i) => i.title)).toEqual(['late'])
+
+    // At most one now entry: a new one takes the old one's place, set anew with its new picture.
+    const first = ctx.apps.addEntry(panel.id, { type: 'now', image: late.image }, [], at('2026-10-28T10:00'))
+    expect(first).toMatchObject({ type: 'now', cron: null, setAt: iso('2026-10-28T10:00') })
+    const second = ctx.apps.addEntry(panel.id, { type: 'now', upload: 0 }, [{ data: PNG, title: 'now' }], at('2026-10-28T11:00'))
+    expect(second).toMatchObject({ id: first.id, setAt: iso('2026-10-28T11:00') })
+    // The same picture again: still the one set at 11:00.
+    expect(ctx.apps.updateEntry(panel.id, first.id, { type: 'now', image: second.image }, [], at('2026-10-28T12:00')).setAt).toBe(iso('2026-10-28T11:00'))
+    // Another entry turned into a now entry: the old one goes.
+    const wakeId = ctx.apps.scheduler(panel.id).entries[0]!.id
+    ctx.apps.updateEntry(panel.id, wakeId, { type: 'now', image: late.image })
+    expect(ctx.apps.scheduler(panel.id).entries.map((e) => [e.id, e.type])).toEqual([[wakeId, 'now'], [evening.id, 'image']])
+    expect(ctx.apps.schedulerImages(panel.id).map((i) => i.title)).toEqual(['late'])
+
+    ctx.apps.removeEntry(panel.id, evening.id)
+    expect(ctx.apps.scheduler(panel.id).entries.map((e) => e.id)).toEqual([wakeId])
+    expect(() => ctx.apps.removeEntry(panel.id, evening.id)).toThrow(NoSuchEntry)
+    expect(() => ctx.apps.updateEntry(panel.id, 999, { type: 'wake', cron: '0 7 * * *' })).toThrow('no scheduler entry 999')
+    expect(() => ctx.apps.addEntry(panel.id, { type: 'image', upload: 0 }, [{ data: PNG }])).toThrow('the entry: an image entry needs a time')
+    // Another panel's entries are not this one's.
+    const other = ctx.panels.add({ name: 'Other', host: '10.0.0.8' })
+    expect(() => ctx.apps.removeEntry(other.id, wakeId)).toThrow(NoSuchEntry)
   })
 
   it("never holds back an entry's picture with the default one", () => {
     expect(ctx.apps.answer(panel, BATTERY, at('2026-10-28T12:00'))).toMatchObject({ title: DEFAULT_IMAGE_TITLE })
     ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [fresh('0 7 * * *', 0)] }, [{ data: PNG }])
     const morning = pictureOf(0)
-    // The 07:00 entry came before the default was stored, and still replaces it.
-    expect(ctx.apps.answer(panel, BATTERY, at('2026-10-28T12:01'))).toMatchObject({ file_id: morning.fileId })
+    // The 07:00 entry came before the default was shown, and still replaces it.
+    expect(pictureIn(ctx.apps.answer(panel, BATTERY, at('2026-10-28T12:01')))).toBe(morning.fileId)
   })
 
   it('refuses a picture entry without a picture, or with one it does not have', () => {
@@ -280,8 +343,11 @@ describe('the scheduler', () => {
     expect(() => ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [fresh('0 7 * * *', 0)] }, [{ data: PNG }, { data: Buffer.from('GIF89a') }])).toThrow(
       'PNG and JPEG',
     )
+    expect(() => ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'now' }] })).toThrow('entry 1: a picture entry needs a picture')
+    expect(() => ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'wake' }] })).toThrow('entry 1: a wake entry needs a time')
     expect(ctx.apps.schedulerImages(panel.id)).toEqual([])
-    expect(ctx.apps.scheduler(panel.id)).toEqual(defaultScheduler())
+    expect(sameScheduler(ctx.apps.scheduler(panel.id), { ...defaultScheduler(), entries: ctx.apps.scheduler(panel.id).entries })).toBe(true)
+    expect(ctx.apps.scheduler(panel.id)).toMatchObject({ standby: 'deep', entries: [{ type: 'wake', cron: '0 7 * * *' }] })
     // A wake entry carries no picture.
     ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'wake', cron: '0 7 * * *', image: 'nope' }] })
     expect(ctx.apps.scheduler(panel.id).entries[0]!.image).toBeNull()
@@ -333,13 +399,21 @@ describe('the scheduler', () => {
   })
 })
 
-describe('images', () => {
-  it('keeps only the current picture and checks its type', () => {
-    const first = ctx.apps.setImage(panel.id, PNG)
-    const second = ctx.apps.setImage(panel.id, Buffer.from([0xff, 0xd8, 0xff, 0xe0]))
-    expect(ctx.apps.imagePath(panel.id, first.fileName)).toBeNull()
-    expect(ctx.apps.imagePath(panel.id, second.fileName)).not.toBeNull()
-    expect(() => ctx.apps.setImage(panel.id, Buffer.from('GIF89a'))).toThrow('PNG and JPEG')
+describe('pictures', () => {
+  it('are served as uploaded; one set by hand before the now entry moves over when first asked for', () => {
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 2])
+    ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'now', upload: 0 }] }, [{ data: JPEG, title: 'evening' }])
+    const info = ctx.apps.schedulerImages(panel.id)[0]!
+    expect(ctx.apps.pictureFile(panel.id, info.fileName)).toEqual({ data: JPEG, mime: 'image/jpeg' })
+    expect(ctx.apps.pictureFile(panel.id, 'other.jpg')).toBeNull()
+
+    // As migration 0008 leaves it: the row is there, the file still in images/.
+    const dir = ctx.apps.panelDir(panel.id)
+    mkdirSync(join(dir, 'images'))
+    renameSync(join(dir, 'scheduler-images', info.fileName), join(dir, 'images', info.fileName))
+    expect(ctx.apps.pictureFile(panel.id, info.fileName)).toEqual({ data: JPEG, mime: 'image/jpeg' })
+    expect(existsSync(join(dir, 'scheduler-images', info.fileName))).toBe(true)
+    expect(existsSync(join(dir, 'images', info.fileName))).toBe(false)
   })
 })
 

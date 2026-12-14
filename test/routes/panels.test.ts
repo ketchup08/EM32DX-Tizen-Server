@@ -62,18 +62,19 @@ describe('/api/panels', () => {
 
   it('sets the scheduler, in order, and refuses an impossible one', async () => {
     const panel = await addPanel()
+    const plain = { image: null, setAt: null, takenAt: null }
     const scheduler = {
       standby: 'wifi',
       entries: [
-        { type: 'wake', cron: '0 7 * * 1-5', image: null },
-        { type: 'wake', cron: '0 */4 * * *', image: null },
-        { type: 'wake', cron: '30 9 * * 0,6', image: null },
+        { type: 'wake', cron: '0 7 * * 1-5', ...plain },
+        { type: 'wake', cron: '0 */4 * * *', ...plain },
+        { type: 'wake', cron: '30 9 * * 0,6', ...plain },
       ],
     }
     const put = (body: unknown) =>
       app.request(`/api/panels/${panel.id}/scheduler`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const before = (await (await app.request(`/api/panels/${panel.id}`)).json()) as { status: { scheduler: unknown } }
-    expect(before.status.scheduler).toEqual({ standby: 'deep', entries: [{ type: 'wake', cron: '0 7 * * *', image: null }] })
+    expect(before.status.scheduler).toEqual({ standby: 'deep', entries: [{ id: expect.any(Number), type: 'wake', cron: '0 7 * * *', ...plain }] })
 
     const res = await put(scheduler)
     expect(res.status).toBe(200)
@@ -84,6 +85,7 @@ describe('/api/panels', () => {
     expect((await put({ ...scheduler, standby: 'nap' })).status).toBe(422)
     expect((await put({ ...scheduler, entries: [{ type: 'wake', cron: '0 7 * *' }] })).status).toBe(422)
     expect((await put({ ...scheduler, entries: [{ type: 'image', cron: '0 7 * * *', image: null }] })).status).toBe(422)
+    expect((await put({ ...scheduler, entries: [{ type: 'now' }] })).status).toBe(422) // a now entry without a picture
   })
 
   it('saves the scheduler with its new pictures in one step, and serves them', async () => {
@@ -97,17 +99,37 @@ describe('/api/panels', () => {
     const png = new File([Buffer.from('89504e470d0a1a0a', 'hex')], 'morning.png', { type: 'image/png' })
     const jpeg = new File([Buffer.from('ffd8ffe001', 'hex')], 'evening.png', { type: 'image/png' }) // named wrong: the bytes count
 
-    const res = await send({ standby: 'deep', entries: [{ type: 'image', cron: '0 7 * * *', upload: 0 }, { type: 'image', cron: '0 19 * * *', upload: 1 }] }, png, jpeg)
+    const res = await send(
+      {
+        standby: 'deep',
+        entries: [
+          { type: 'image', cron: '0 7 * * *', upload: 0 },
+          { type: 'image', cron: '0 19 * * *', upload: 1 },
+          { type: 'now', upload: 1 },
+        ],
+      },
+      png,
+      jpeg,
+    )
     expect(res.status).toBe(200)
-    type Body = { status: { scheduler: { entries: { image: string }[] }; schedulerImages: { fileId: string; fileName: string; title: string; mime: string }[] } }
+    type Body = {
+      status: {
+        scheduler: { entries: { type: string; image: string }[] }
+        schedulerImages: { fileId: string; fileName: string; title: string; mime: string }[]
+      }
+    }
     const { status } = (await res.json()) as Body
     const images = status.scheduler.entries.map((e) => status.schedulerImages.find((i) => i.fileId === e.image)!)
     expect(images).toMatchObject([
       { title: 'morning.png', mime: 'image/png' },
       { title: 'evening.png', mime: 'image/jpeg' },
+      { title: 'evening.png' }, // the now entry shows it too
     ])
+    expect(status.scheduler.entries[2]).toMatchObject({ type: 'now', image: images[1]!.fileId })
     const served = await app.request(`/api/panels/${panel.id}/images/${images[1]!.fileName}`)
     expect(served.headers.get('Content-Type')).toBe('image/jpeg')
+    expect(Buffer.from(await served.arrayBuffer())).toEqual(Buffer.from('ffd8ffe001', 'hex'))
+    expect((await app.request(`/api/panels/${panel.id}/images/other.jpg`)).status).toBe(404)
 
     // A single picture, and the stored ones kept by their file id.
     const kept = { type: 'image', cron: '0 7 * * *', image: images[0]!.fileId }
@@ -120,16 +142,44 @@ describe('/api/panels', () => {
     expect((await send({ standby: 'deep', entries: [{ type: 'image', cron: '0 7 * * *', upload: 0 }] }, gif)).status).toBe(400)
   })
 
-  it('stores the picture from a form upload', async () => {
+  it('adds, changes and removes single entries, with a picture sent along', async () => {
     const panel = await addPanel()
-    const form = new FormData()
-    form.append('file', new File([Buffer.from('89504e470d0a1a0a', 'hex')], 'sunset.png', { type: 'image/png' }))
-    const res = await app.request(`/api/panels/${panel.id}/image`, { method: 'POST', body: form })
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ title: 'sunset.png', mime: 'image/png' })
-    const image = await app.request(`/api/panels/${panel.id}/image`)
-    expect(image.headers.get('Content-Type')).toBe('image/png')
+    const base = `/api/panels/${panel.id}/scheduler/entries`
+    const json = (method: string, path: string, body: unknown) =>
+      app.request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const multipart = (method: string, path: string, entry: unknown, picture?: File) => {
+      const form = new FormData()
+      form.append('entry', JSON.stringify(entry))
+      if (picture) form.append('pictures', picture)
+      return app.request(path, { method, body: form })
+    }
+    const scheduler = async () =>
+      ((await (await app.request(`/api/panels/${panel.id}`)).json()) as { status: { scheduler: { entries: { id: number; type: string; cron: string | null; image: string | null }[] } } })
+        .status.scheduler.entries
+    const png = new File([Buffer.from('89504e470d0a1a0a', 'hex')], 'sunset.png', { type: 'image/png' })
+
+    // A now entry with its picture: a lone picture is the entry's.
+    const res = await multipart('POST', base, { type: 'now' }, png)
+    expect(res.status).toBe(201)
+    const now = (await res.json()) as { id: number; type: string; image: string; setAt: string }
+    expect(now).toMatchObject({ type: 'now', cron: null, setAt: expect.any(String) })
+    const added = (await (await json('POST', base, { type: 'image', cron: '0 19 * * *', image: now.image })).json()) as { id: number }
+    expect((await scheduler()).map((e) => e.type)).toEqual(['wake', 'now', 'image'])
+
+    const changed = await json('PUT', `${base}/${added.id}`, { type: 'wake', cron: '0 20 * * *' })
+    expect(changed.status).toBe(200)
+    expect(await changed.json()).toMatchObject({ id: added.id, type: 'wake', cron: '0 20 * * *', image: null })
+
+    expect((await app.request(`${base}/${now.id}`, { method: 'DELETE' })).status).toBe(204)
+    expect((await scheduler()).map((e) => e.type)).toEqual(['wake', 'wake'])
+    expect((await app.request(`${base}/${now.id}`, { method: 'DELETE' })).status).toBe(404)
+    expect((await json('PUT', `${base}/${now.id}`, { type: 'wake', cron: '0 7 * * *' })).status).toBe(404)
+    expect((await json('POST', base, { type: 'now' })).status).toBe(422) // no picture
+    expect((await json('POST', base, { type: 'image', image: now.image })).status).toBe(422) // no time
+    expect((await json('POST', base, { type: 'now', image: 'nope' })).status).toBe(400) // not a stored picture
+    expect((await json('POST', '/api/panels/nope/scheduler/entries', { type: 'wake', cron: '0 7 * * *' })).status).toBe(404)
   })
+
 })
 
 describe('/p/<id>/panel (the panel’s app)', () => {
@@ -155,7 +205,7 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     expect(ctx.apps.state(panel.id)).toMatchObject({ active: true, battery: 80, charging: true, build: '2.0.0' })
   })
 
-  it('serves the default picture the answer names until one is uploaded', async () => {
+  it('serves the picture the answer names', async () => {
     const panel = await addPanel()
     const answer = (await (await app.request(`/p/${panel.id}/panel/next?reason=start`)).json()) as { image: string }
     const res = await app.request(new URL(answer.image).pathname)

@@ -2,6 +2,10 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import devServer, { defaultOptions } from '@hono/vite-dev-server'
+import { loadDotEnv } from './src/lib/env.js'
+
+// PORT is read here, before the app is loaded.
+loadDotEnv()
 
 const fromRoot = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 

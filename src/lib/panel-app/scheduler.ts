@@ -8,29 +8,44 @@ import { type Cron, nextRun, parseCron, prevRun } from './cron.js'
  * "wifi" with network standby on (a new picture wakes it at once, over
  * Wake-on-LAN).
  *
- * Each entry wakes the panel at the times its cron expression names (in the
- * server's time zone):
- * - `image`: the picture changes, to the entry's own picture (`image`, its
- *   file id), which it must have.
- * - `wake`: the panel only wakes, to take a new scheduler or picture.
- * The panel shows the picture of the latest image entry that has come, or
- * the picture uploaded by hand, whichever came last.
+ * Entries, each with its own `id`:
+ * - `image`: at the times its cron expression names (in the server's time
+ *   zone) the picture changes, to the entry's own picture (`image`, its file
+ *   id), which it must have.
+ * - `wake`: at its times the panel only wakes, to take a new scheduler or
+ *   picture.
+ * - `now`: no time; a picture to show from the panel's next wake (`takenAt`,
+ *   set in the copy the panel follows) until the next image entry after it;
+ *   then the entry is gone. At most one; set anew (`setAt`) when its picture
+ *   changes.
+ *
+ * The panel shows the now entry's picture while there is one, else the
+ * picture of the latest image entry that has come.
  * New types (say, `url`: fetch a picture before showing it) are new entries
  * of the same shape.
  */
 
 export const STANDBY = ['deep', 'wifi'] as const
-export const ENTRY_TYPES = ['image', 'wake'] as const
+export const ENTRY_TYPES = ['image', 'wake', 'now'] as const
+/** The entries that come at times (cron). */
+export const TIMED_TYPES = ['image', 'wake'] as const satisfies readonly EntryType[]
 export const MAX_ENTRIES = 24
 
 export type Standby = (typeof STANDBY)[number]
 export type EntryType = (typeof ENTRY_TYPES)[number]
 
 export interface SchedulerEntry {
+  /** The entry's own, while it is stored (0 in a scheduler not stored yet). */
+  id: number
   type: EntryType
-  cron: string
-  /** An image entry's own picture (its file id); null for none, and for other types. */
+  /** When an image or wake entry comes; null for a now entry. */
+  cron: string | null
+  /** The picture of an image or now entry (its file id); null for a wake entry. */
   image: string | null
+  /** When a now entry was set; null for the others. */
+  setAt: string | null
+  /** When the panel took a now entry (in the copy the panel follows; null in the configured scheduler). */
+  takenAt: string | null
 }
 
 export interface Scheduler {
@@ -40,7 +55,27 @@ export interface Scheduler {
 
 /** A new panel: deep sleep, waking every morning at 07:00 (a picture entry needs a picture). */
 export function defaultScheduler(): Scheduler {
-  return { standby: 'deep', entries: [{ type: 'wake', cron: '0 7 * * *', image: null }] }
+  return { standby: 'deep', entries: [{ id: 0, type: 'wake', cron: '0 7 * * *', image: null, setAt: null, takenAt: null }] }
+}
+
+/** A scheduler as stored, filled in where an older copy lacks a field. */
+export function normalizeScheduler(s: Scheduler): Scheduler {
+  return {
+    standby: s.standby,
+    entries: s.entries.map((e) => ({
+      id: e.id ?? 0,
+      type: e.type,
+      cron: e.cron ?? null,
+      image: e.image ?? null,
+      setAt: e.setAt ?? null,
+      takenAt: e.takenAt ?? null,
+    })),
+  }
+}
+
+/** The scheduler's now entry, if it has one. */
+export function nowEntry(scheduler: Scheduler): SchedulerEntry | null {
+  return scheduler.entries.find((e) => e.type === 'now') ?? null
 }
 
 export interface Occurrence {
@@ -60,10 +95,10 @@ function cron(text: string): Cron {
 }
 
 /** The first entry due strictly after `after` (of these types), no later than `until`. */
-export function nextOccurrence(scheduler: Scheduler, after: Date, until: Date, types: readonly EntryType[] = ENTRY_TYPES): Occurrence | null {
+export function nextOccurrence(scheduler: Scheduler, after: Date, until: Date, types: readonly EntryType[] = TIMED_TYPES): Occurrence | null {
   let next: Occurrence | null = null
   for (const entry of scheduler.entries) {
-    if (!types.includes(entry.type)) continue
+    if (!types.includes(entry.type) || !entry.cron) continue
     const at = nextRun(cron(entry.cron), after, next ? next.at : until)
     if (at && (!next || at < next.at)) next = { at, entry }
   }
@@ -71,17 +106,18 @@ export function nextOccurrence(scheduler: Scheduler, after: Date, until: Date, t
 }
 
 /** The latest entry due at or before `atOrBefore` (of these types), no earlier than `since`. */
-export function lastOccurrence(scheduler: Scheduler, atOrBefore: Date, since: Date, types: readonly EntryType[] = ENTRY_TYPES): Occurrence | null {
+export function lastOccurrence(scheduler: Scheduler, atOrBefore: Date, since: Date, types: readonly EntryType[] = TIMED_TYPES): Occurrence | null {
   let last: Occurrence | null = null
   for (const entry of scheduler.entries) {
-    if (!types.includes(entry.type)) continue
+    if (!types.includes(entry.type) || !entry.cron) continue
     const at = prevRun(cron(entry.cron), atOrBefore, last ? last.at : since)
     if (at && (!last || at > last.at)) last = { at, entry }
   }
   return last
 }
 
-/** Whether two schedulers are the same (the panel follows the one it was last given). */
+/** Whether two schedulers are the same (the panel follows the one it was last given); when the panel took a now entry does not count. */
 export function sameScheduler(a: Scheduler | null, b: Scheduler | null): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
+  const plain = (s: Scheduler | null) => s && normalizeScheduler({ ...s, entries: s.entries.map((e) => ({ ...e, takenAt: null })) })
+  return JSON.stringify(plain(a)) === JSON.stringify(plain(b))
 }

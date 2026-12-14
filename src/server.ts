@@ -2,7 +2,7 @@ import { Scalar } from '@scalar/hono-api-reference'
 import { AuthorChangedError, CertificateError } from './lib/certificates/store.js'
 import type { Context } from './lib/context.js'
 import { MdcError } from './lib/mdc/index.js'
-import { PanelAppError } from './lib/panel-app/service.js'
+import { NoSuchEntry, PanelAppError } from './lib/panel-app/service.js'
 import { PanelError } from './lib/panels/registry.js'
 import { createRouter } from './lib/router.js'
 import { SettingsError } from './lib/settings.js'
@@ -37,7 +37,8 @@ export function createApp(ctx: Context) {
   return app
 }
 
-function errorStatus(err: Error): 400 | 409 | 500 | 502 {
+function errorStatus(err: Error): 400 | 404 | 409 | 500 | 502 {
+  if (err instanceof NoSuchEntry) return 404
   if (err instanceof AuthorChangedError) return 409
   if (err instanceof MdcError) return 502
   if (err instanceof CertificateError || err instanceof PanelError || err instanceof PanelAppError || err instanceof SettingsError) {

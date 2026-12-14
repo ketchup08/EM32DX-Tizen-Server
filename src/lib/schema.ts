@@ -76,15 +76,17 @@ export const schedulerEntries = sqliteTable(
       .references(() => panels.id, { onDelete: 'cascade' }),
     position: integer('position').notNull(),
     type: text('type', { enum: ENTRY_TYPES }).notNull(),
-    /** Five-field cron, in the server's time zone. */
-    cron: text('cron').notNull(),
-    /** An image entry's own picture: a file id in scheduler_images. */
+    /** Five-field cron, in the server's time zone; null for a now entry. */
+    cron: text('cron'),
+    /** An image or now entry's picture: a file id in scheduler_images. */
     image: text('image'),
+    /** When a now entry was set. */
+    setAt: text('set_at'),
   },
   (t) => [index('scheduler_entries_by_panel').on(t.panelId, t.position)],
 )
 
-/** Pictures uploaded for image entries (the images themselves are files), kept while an entry uses them. */
+/** The pictures of the scheduler's entries (the images themselves are files), kept while an entry uses them. */
 export const schedulerImages = sqliteTable(
   'scheduler_images',
   {
@@ -109,18 +111,6 @@ export const panelPackages = sqliteTable('panel_packages', {
   size: integer('size').notNull(),
   source: text('source').notNull(),
   builtAt: text('built_at').notNull(),
-})
-
-/** The picture each panel shows (the image itself is a file). */
-export const panelImages = sqliteTable('panel_images', {
-  panelId: text('panel_id')
-    .primaryKey()
-    .references(() => panels.id, { onDelete: 'cascade' }),
-  fileId: text('file_id').notNull(),
-  fileName: text('file_name').notNull(),
-  mime: text('mime').notNull(),
-  title: text('title').notNull().default(''),
-  uploadedAt: text('uploaded_at').notNull(),
 })
 
 /** The one signing certificate set (the keys and chains are files). */
