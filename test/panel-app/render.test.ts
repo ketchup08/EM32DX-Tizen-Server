@@ -1,6 +1,6 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { matWindow, PIXEL_PITCH_MM, renderPicture } from '../../src/lib/panel-app/render.js'
+import { matWindow, PIXEL_PITCH_MM, renderPicture } from '../../src/lib/panel-app/render/index.js'
 import { parsePresentationKey, presentationKey, presentationOf } from '../../src/lib/panel-app/presentation.js'
 
 const LANDSCAPE = { width: 2560, height: 1440 }
@@ -65,6 +65,60 @@ describe('filling the screen', () => {
       expect(at(x!, y!)[0]!).toBeGreaterThan(170)
       expect(at(x!, y!)[1]!).toBeLessThan(20)
     }
+  })
+})
+
+describe('the panel’s copy', () => {
+  const plain = (colour: string, width = 300, height = 300) => sharp({ create: { width, height, channels: 3, background: colour } }).png().toBuffer()
+  const mat = (colour: 'white' | 'cream' | 'grey' | 'black') => ({ presentationType: 'mat' as const, presentationConfig: { colour, margin: 20 } })
+  const panel = { target: 'panel' } as const
+  const INKS = [
+    [0, 0, 0],
+    [255, 255, 255],
+    [255, 255, 0],
+    [255, 0, 0],
+    [0, 0, 255],
+    [0, 255, 0],
+  ]
+  const nearestInk = (c: number[]) => INKS.reduce((best, ink) => (dist(ink, c) < dist(best, c) ? ink : best))
+  const dist = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i]!)))
+
+  it('has light parts pulled to paper white, where the view keeps the picture’s own', async () => {
+    const light = await plain('#f0f0f0', 400, 400)
+    const fill = { presentationType: 'fill', presentationConfig: {} } as const
+    const onPanel = await pixels(await renderPicture(light, fill, 2560, 1440, panel))
+    const inView = await pixels(await renderPicture(light, fill, 2560, 1440))
+    expect(onPanel.at(1280, 720).every((v) => v >= 252)).toBe(true)
+    expect(inView.at(1280, 720).every((v) => Math.abs(v - 240) <= 2)).toBe(true)
+  })
+
+  it('draws the board in the panel’s pure inks: cream as white with about 30 % yellow', async () => {
+    const { at } = await pixels(await renderPicture(await red(300, 300), mat('cream'), 2560, 1440, panel))
+    let yellow = 0
+    for (let y = 20; y < 80; y++) {
+      for (let x = 20; x < 80; x++) {
+        const c = at(x, y)
+        const ink = nearestInk(c)
+        expect(dist(ink, c)).toBeLessThan(60)
+        expect([INKS[1], INKS[2]]).toContainEqual(ink)
+        if (ink === INKS[2]) yellow++
+      }
+    }
+    expect(yellow / 3600).toBeGreaterThan(0.2)
+    expect(yellow / 3600).toBeLessThan(0.4)
+  })
+
+  it('dots the crease round the window, and keeps the board’s shadow on a white picture', async () => {
+    const { at } = await pixels(await renderPicture(await plain('#ffffff'), mat('white'), 2560, 1440, panel))
+    const win = matWindow({ width: 300, height: 300 }, LANDSCAPE, 20)
+    const bevel = Math.round(1440 * 0.006)
+    const x = win.x + win.w - 1 + bevel // on the lit right bevel, white on a white board
+    const y = 720 - ((x + 720) % 2) // a black dot of the crease, then none
+    expect(at(x, y)[0]!).toBeLessThan(90)
+    expect(at(x, y + 1)[0]!).toBeGreaterThan(170)
+    expect(at(x - 3, y)[0]!).toBeGreaterThan(200) // the bevel itself: white
+    // Graded to paper white, the picture still shows the board's shadow along its top edge.
+    expect(at(1280, win.y + 1)[0]!).toBeLessThan(at(1280, win.y + 40)[0]! - 10)
   })
 })
 

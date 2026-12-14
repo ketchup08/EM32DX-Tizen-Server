@@ -586,6 +586,9 @@ describe('pictures', () => {
     const jpeg = (await ctx.apps.rendered(panel.id, file))!
     expect(await sharp(jpeg).metadata()).toMatchObject({ width: 2560, height: 1440 })
     expect(await ctx.apps.rendered(panel.id, file)).toEqual(jpeg) // kept
+    const view = (await ctx.apps.rendered(panel.id, file, { target: 'view' }))!
+    expect(view).not.toEqual(jpeg) // the web UI's view: not graded, the board not in inks
+    expect(await ctx.apps.rendered(panel.id, file, { target: 'view' })).toEqual(view)
     const preview = (await ctx.apps.preview(panel, fileId, { presentationType: 'fill', presentationConfig: {} }, 320))!
     expect(await sharp(preview).metadata()).toMatchObject({ width: 320, height: 180 })
     const unsaved = (await ctx.apps.preview(panel, await picture(100, 100), { presentationType: 'mat', presentationConfig: { colour: 'white', margin: 20 } }, 160))!

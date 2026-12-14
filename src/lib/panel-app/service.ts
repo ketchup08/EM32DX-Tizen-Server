@@ -28,7 +28,7 @@ import {
   type SchedulerEntry,
 } from './scheduler.js'
 import { FILL, parsePresentationKey, type Presentation, presentationKey, presentationOf, type PresentationType } from './presentation.js'
-import { renderPicture } from './render.js'
+import { renderPicture, type Target } from './render/index.js'
 import { nextVersion, signPackage } from './signing.js'
 
 /*
@@ -985,7 +985,10 @@ export class PanelApps {
       for (const entry of s?.entries ?? []) {
         if (!entry.image) continue
         used.add(entry.image)
-        for (const size of Object.values(SCREEN)) rendered.add(`${renderName(entry.image, presentationOf(entry), size)}.jpg`)
+        for (const size of Object.values(SCREEN)) {
+          const name = renderName(entry.image, presentationOf(entry), size)
+          for (const target of ['panel', 'view'] as const) rendered.add(renderFile(name, target))
+        }
       }
     }
     for (const image of this.schedulerImages(panelId)) {
@@ -1025,19 +1028,20 @@ export class PanelApps {
 
   /**
    * A rendered picture by its name (`showing.file`, see renderName), made
-   * the first time it is asked for and kept: what the panel downloads.
-   * Null for a name that is not one of the panel's pictures.
+   * the first time it is asked for and kept: by default the panel's copy,
+   * what it downloads; `view` for the web UI. Null for a name that is not
+   * one of the panel's pictures.
    */
-  async rendered(panelId: string, name: string): Promise<Buffer | null> {
+  async rendered(panelId: string, name: string, { target = 'panel' }: { target?: Target } = {}): Promise<Buffer | null> {
     const m = RENDER_NAME.exec(name)
     const presentation = m && parsePresentationKey(m[2]!)
     const size = m && Object.values(SCREEN).find((s) => s.width === Number(m[3]) && s.height === Number(m[4]))
     const source = m && presentation && size && this.pictureSource(panelId, m[1]!)
     if (!source) return null
     const dir = join(this.panelDir(panelId), 'rendered')
-    const path = join(dir, `${name}.jpg`)
+    const path = join(dir, renderFile(name, target))
     if (existsSync(path)) return readFileSync(path)
-    const jpeg = await renderPicture(source, presentation, size.width, size.height)
+    const jpeg = await renderPicture(source, presentation, size.width, size.height, { target })
     mkdirSync(dir, { recursive: true })
     writeFileSync(`${path}.tmp`, jpeg)
     renameSync(`${path}.tmp`, path)
@@ -1052,10 +1056,10 @@ export class PanelApps {
     const size = this.screen(panel, this.state(panel.id))
     let full: Buffer | null
     if (typeof picture === 'string') {
-      full = await this.rendered(panel.id, renderName(picture, presentation, size))
+      full = await this.rendered(panel.id, renderName(picture, presentation, size), { target: 'view' })
     } else {
       checkImage(picture)
-      full = await renderPicture(picture, presentation, size.width, size.height)
+      full = await renderPicture(picture, presentation, size.width, size.height, { target: 'view' })
     }
     if (!full) return null
     const w = Math.max(16, Math.min(MAX_PREVIEW_WIDTH, Math.round(width)))
@@ -1285,6 +1289,11 @@ export interface SchedulerChange {
 /** A rendered picture's name: picture, presentation, screen size. The panel takes it as the picture's file id, so any change is drawn. */
 export function renderName(fileId: string, presentation: Presentation, size: { width: number; height: number }): string {
   return `${fileId}-${presentationKey(presentation)}-${size.width}x${size.height}`
+}
+
+/** A rendered picture's file in the cache: the panel's copy apart from the web UI's view. */
+function renderFile(name: string, target: Target): string {
+  return target === 'panel' ? `${name}.panel.jpg` : `${name}.jpg`
 }
 
 /** An entry's columns in scheduler_entries. */
