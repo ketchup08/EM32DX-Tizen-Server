@@ -1,13 +1,14 @@
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
-import { app } from './app.js'
+import { app, ctx } from './app.js'
 
 const publicDir = fileURLToPath(new URL('./public', import.meta.url))
 app.get('/', serveStatic({ root: publicDir, path: 'index.html' }))
 app.use('/assets/*', serveStatic({ root: publicDir }))
 
 const port = Number(process.env.PORT ?? 37291)
+if (!ctx.settings.publicUrl) console.warn('PUBLIC_URL is not set: panels cannot be installed until it is.')
 
 serve({ fetch: app.fetch, port }, (info) => {
   console.log(`Server listening on http://localhost:${info.port}`)

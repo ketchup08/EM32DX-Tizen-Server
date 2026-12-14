@@ -33,6 +33,8 @@ export const CMD_NETWORK_STANDBY = 0xb5
 export const CMD_CONTENT_DOWNLOAD = 0xc7
 
 export const SUB_BATTERY = 0x73
+/** 0x1B sub-command: the Wi-Fi MAC as 12 hex digits in ASCII (checked on an EM32DX, 2026-12-14). */
+export const SUB_MAC = 0x81
 // 0xC7 sub-commands of the content launcher (E16): where content comes from
 // (01 = Custom, our own Tizen app; Mobile probably 00) and the Custom app's URL.
 export const SUB_CONTENT_SOURCE = 0x81
@@ -273,6 +275,14 @@ export class MdcClient {
       flags: [...p.subarray(1, 4), ...p.subarray(5)],
       externalPower: p.length > 6 ? p[6] === 0x02 : null,
     }
+  }
+
+  /** The Wi-Fi MAC as AA:BB:CC:DD:EE:FF, for Wake-on-LAN. */
+  async macAddress(): Promise<string> {
+    const p = (await this.command(CMD_STATUS, Buffer.from([SUB_MAC]))).payload
+    const digits = p[0] === SUB_MAC ? p.subarray(1).toString('latin1').replace(/[^0-9A-Fa-f]/g, '') : ''
+    if (digits.length !== 12) throw new MdcError(`unexpected MAC reply: ${hex(p)}`)
+    return digits.match(/../g)!.join(':').toUpperCase()
   }
 
   async setPower(on: boolean): Promise<void> {

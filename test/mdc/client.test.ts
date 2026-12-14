@@ -21,6 +21,7 @@ const texts: Record<number, string> = {
 const healthy: CommandHandler = ({ command, data }) => {
   if (command in texts) return reply(command, Buffer.from(texts[command]!))
   if (command === 0x1b && data[0] === 0x73) return reply(command, [0x73, 0, 0, 0, 64, 0, 0x02])
+  if (command === 0x1b && data[0] === 0x81) return reply(command, [0x81, ...Buffer.from('280708ef18c5')])
   if (command === 0xb5) return reply(command, data.length ? [] : [0x01])
   if (command === 0xc7 && data[0] === 0x81) return reply(command, data.length > 1 ? [] : [0x81, CONTENT_SOURCE_CUSTOM])
   if (command === 0xc7 && data[0] === 0x82 && data.length === 1) return reply(command, [0x82, ...Buffer.from('http://10.0.0.2/app')])
@@ -100,8 +101,9 @@ describe('MdcClient commands', () => {
     await client.close()
   })
 
-  it('reads battery, network standby, content source and app URL', async () => {
+  it('reads battery, MAC, network standby, content source and app URL', async () => {
     const client = await session()
+    expect(await client.macAddress()).toBe('28:07:08:EF:18:C5')
     expect(await client.battery()).toMatchObject({ level: 64, externalPower: true })
     expect(await client.networkStandby()).toBe(true)
     expect(await client.contentSource()).toBe(CONTENT_SOURCE_CUSTOM)
