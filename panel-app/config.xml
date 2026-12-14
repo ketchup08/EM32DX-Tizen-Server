@@ -32,6 +32,11 @@
          exact copy also made the frame start the app by itself at every
          wake (2026-11-06 23:00, an empty check drew the launch screen and
          the same picture again): taken out, as in 2.0.8. -->
+    <!-- The page follows the screen's rotation (MDC 0xC8 81): 1440x2560 in
+         portrait. Pinned to landscape, the panel turned the 2560x1440 page
+         with the screen, and a portrait picture came out squeezed, or on its
+         side when the app turned it (2026-12-14). As the VXT Player declares. -->
+    <tizen:metadata key="http://samsung.com/tv/metadata/screen/orientation" value="all"/>
     <!-- Read-only: app.js probePlayers() reads what Samsung's players declare. -->
     <tizen:privilege name="http://tizen.org/privilege/application.info"/>
     <tizen:privilege name="http://tizen.org/privilege/packagemanager.info"/>
@@ -40,5 +45,5 @@
          the launcher puts it in the background (around a sleep), and after a
          wake it stood still until brought to the front (2026-10-30). The
          WakeProbe of E16, which a magic packet resumed in 2 s, had "enable". -->
-    <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="enable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+    <tizen:setting screen-orientation="auto-rotation" context-menu="disable" background-support="enable" encryption="disable" install-location="auto" hwkey-event="enable"/>
 </widget>

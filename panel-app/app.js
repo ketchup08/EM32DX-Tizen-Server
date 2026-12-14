@@ -510,7 +510,7 @@
           var old = document.getElementById("picture");
           img.id = "picture";
           img.alt = "";
-          img.style.cssText = "position:fixed;left:0;top:0;width:" + w + "px;height:" + h + "px;display:block" +
+          img.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;display:block" +
             (exact ? ";image-rendering:pixelated" : "");
           old.parentNode.replaceChild(img, old);
           reveal();
