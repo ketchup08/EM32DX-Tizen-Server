@@ -4,15 +4,18 @@ import { join } from 'node:path'
 import appJs from '../../../panel-app/app.js?raw'
 import configXml from '../../../panel-app/config.xml?raw'
 import indexHtml from '../../../panel-app/index.html?raw'
+import welcomePortraitPng from '../../../panel-app/welcome-portrait.png?inline'
 import welcomePng from '../../../panel-app/welcome.png?inline'
 import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo } from '../api-schemas.js'
 import type { CertificateStore } from '../certificates/store.js'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { type Db, now as isoNow } from '../db.js'
 import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcError, wakeOnLan } from '../mdc/index.js'
+import type { Rotation, SettableRotation } from '../rotation.js'
 import type { Panel } from '../panels/registry.js'
-import { panelImages, panelLog, panelPackages, panels, panelState } from '../schema.js'
+import { panelImages, panelLog, panelPackages, panels, panelSchedulers, panelState, schedulerEntries, schedulerImages } from '../schema.js'
 import type { Settings } from '../settings.js'
+import { defaultScheduler, lastOccurrence, nextOccurrence, sameScheduler, type Scheduler, type SchedulerEntry } from './scheduler.js'
 import { nextVersion, signPackage } from './signing.js'
 
 /*
@@ -32,10 +35,38 @@ import { nextVersion, signPackage } from './signing.js'
 
 export const WIDGET = 'EM32DX'
 export const CODE_VERSION = createHash('sha256').update(appJs).digest('hex').slice(0, 10)
-/** On the charger the app asks this often. */
+/** On the charger the app stays awake and asks this often. */
 export const POLL_S = 10
-/** How long a panel on battery sleeps until its next question; a schedule will decide this later. */
-export const SLEEP_MS = 60 * 60_000
+// The sleep timings below are Frame's (panel_app.py, power.py), with its reasons.
+/** The next wake is too close to sleep for: ask again after this at least. */
+export const RETRY_S = 15
+/** The panel's alarm reaches a week ahead at most (604800 s). */
+export const MAX_AHEAD_MS = 7 * 86_400_000 - 3_600_000
+/** JS keeps running up to ~130 s after goToSleep(), and an alarm due before the panel is really down is lost: never sleep for less. */
+export const MIN_SLEEP_MS = 5 * 60_000
+/** An entry due this soon is this wake's (alarms ring early, the clock runs fast): no new wake for it. */
+export const CHANGE_EARLY_MS = 3 * 60_000
+/** ...and in deep sleep, where the clock gains most and every wake is a cold boot (~4 min up). */
+export const CHANGE_EARLY_DEEP_MS = 15 * 60_000
+/**
+ * Unplugged, the panel sleeps at once without the Wi-Fi and without a word
+ * to the app: so on the charger the app keeps spare alarms (in deep sleep
+ * just its next wake) at every half hour, at least SPARE_LEAD ahead, and
+ * unplugged the next one wakes it.
+ */
+export const SPARE_EVERY_MS = 30 * 60_000
+export const SPARE_LEAD_MS = 5 * 60_000
+export const SPARE_ALARMS = 2
+/**
+ * The panel's clock (the one its alarms go by) gains asleep with the Wi-Fi
+ * off: ~0.76 % until its "clock" reports teach the rate. Each such alarm is
+ * set later by what the clock gains until then, and ALARM_LEAD early.
+ */
+export const CLOCK_GAIN = 0.0076
+export const CLOCK_LEARN_AFTER_MS = 6 * 3_600_000
+export const CLOCK_GAIN_MAX = 0.03
+export const CLOCK_SET_OFF_MS = 2 * 60_000
+export const ALARM_LEAD_MS = 30_000
 /** A reboot for a newer package that did not happen is asked again this much later, at most this often. */
 export const REBOOT_RETRY_MS = 10 * 60_000
 export const REBOOT_TRIES = 3
@@ -45,10 +76,13 @@ const ICON = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
 const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg' }
 /**
  * A panel's first picture, so a newly installed panel is not left blank: set
- * like an upload the first time it asks without one, and replaced by the next upload.
+ * like an upload the first time it asks without one, and replaced by the next
+ * upload. One for each shape of the screen; a turned screen gets the other.
  */
-const DEFAULT_IMAGE = Buffer.from(welcomePng.slice(welcomePng.indexOf(',') + 1), 'base64')
+const DEFAULT_IMAGES = { landscape: dataUrlBytes(welcomePng), portrait: dataUrlBytes(welcomePortraitPng) }
 export const DEFAULT_IMAGE_TITLE = 'App connected'
+const DEFAULT_FILE_IDS = { landscape: fileIdOf(DEFAULT_IMAGES.landscape), portrait: fileIdOf(DEFAULT_IMAGES.portrait) }
+const isDefault = (image: ImageInfo) => image.fileId === DEFAULT_FILE_IDS.landscape || image.fileId === DEFAULT_FILE_IDS.portrait
 
 export class PanelAppError extends Error {}
 
@@ -229,11 +263,19 @@ export class PanelApps {
     } catch {
       // no public URL yet
     }
+    const state = this.state(panel.id)
+    const scheduler = this.scheduler(panel.id)
+    const now = new Date()
+    const next = nextOccurrence(state.scheduler ?? scheduler, now, new Date(now.getTime() + MAX_AHEAD_MS), ['image'])
     return {
-      state: this.state(panel.id),
+      state,
       package: pkg,
       packageOutdated: source !== null && pkg?.source !== source,
-      image: this.image(panel.id),
+      scheduler,
+      schedulerPending: state.scheduler !== null && !sameScheduler(state.scheduler, scheduler),
+      nextImageAt: next ? iso(next.at) : null,
+      schedulerImages: this.schedulerImages(panel.id),
+      image: this.picture(panel.id, state.scheduler ?? scheduler, now),
       appUrl,
       code: CODE_VERSION,
     }
@@ -250,13 +292,24 @@ export class PanelApps {
     state.seenAt = iso(now)
     state.build = hello.build || state.build
     state.code = hello.code || state.code
+    // The page changed size (the screen was turned): the picture goes on again.
+    const resized = !!hello.screen && !!state.screen && hello.screen !== state.screen
     state.screen = hello.screen || state.screen
     if (hello.battery !== undefined) state.battery = hello.battery
     if (hello.charging !== undefined) state.charging = hello.charging
     if (hello.shown !== undefined) state.shown = hello.shown || null
     state.asleep = false
 
-    const image = this.image(panel.id) ?? this.setImage(panel.id, DEFAULT_IMAGE, 'image/png', DEFAULT_IMAGE_TITLE)
+    // From this question on the panel follows the configured scheduler: a copy goes into its state.
+    const scheduler = this.scheduler(panel.id)
+    state.scheduler = scheduler
+    const deep = scheduler.standby === 'deep'
+
+    let image = this.picture(panel.id, scheduler, now)
+    const shape = portrait(panel, state) ? 'portrait' : 'landscape'
+    if (!image || (isDefault(image) && image.fileId !== DEFAULT_FILE_IDS[shape])) {
+      image = this.setImage(panel.id, DEFAULT_IMAGES[shape], DEFAULT_IMAGE_TITLE)
+    }
     const answer: NextAnswer = {
       action: 'stay',
       title: image.title,
@@ -269,7 +322,7 @@ export class PanelApps {
       image: `${this.serverUrl(panel.id)}/panel/images/${image.fileName}`,
     }
     // Any start is a new, white page: draw the picture again.
-    if (hello.reason === 'start' && hello.shown) answer.redraw = true
+    if ((hello.reason === 'start' || resized) && hello.shown) answer.redraw = true
 
     const pkg = this.packageInfo(panel.id)
     if (pkg && hello.build && hello.build !== pkg.version && this.rebootDue(state, pkg.version, now)) {
@@ -285,16 +338,171 @@ export class PanelApps {
     }
 
     if (hello.charging) {
+      const spare = this.spare(scheduler, now)
+      if (spare.length) {
+        answer.wake_ms = spare[0]!.getTime()
+        answer.wakes_ms = spare.slice(1).map((a) => a.getTime())
+      }
       this.save(panel.id, state)
       return answer
     }
 
-    const wake = new Date(now.getTime() + SLEEP_MS)
+    const wake = this.nextWake(scheduler, now)
+    if (wake.getTime() - now.getTime() < MIN_SLEEP_MS) {
+      // Too close to sleep for: stay up for it.
+      this.save(panel.id, state)
+      const wait = Math.min(60, Math.max(RETRY_S, Math.floor((wake.getTime() - now.getTime()) / 1000)))
+      return { ...answer, action: 'wait', wait_s: wait }
+    }
+    // One alarm: the app starts itself at it (its Tizen alarm), so every wake runs the app.
+    const alarmMs = deep ? this.onPanel(state, [wake], now) : [wake.getTime()]
     state.asleep = true
     state.wakeAt = iso(wake)
+    state.wakes = [iso(wake)]
+    state.standby = !deep
     state.sleptAt = iso(now)
     this.save(panel.id, state)
-    return { ...answer, action: 'sleep', wait_s: 0, wake_at: state.wakeAt, wake_ms: wake.getTime() }
+    return {
+      ...answer,
+      action: 'sleep',
+      wait_s: 0,
+      wake_at: state.wakeAt,
+      wake_ms: alarmMs[0],
+      wakes_ms: [],
+      standby: deep ? 'OFF' : 'ON',
+    }
+  }
+
+  // -- the scheduler --------------------------------------------------------
+
+  /** The panel's configured scheduler (the default until one is saved). */
+  scheduler(panelId: string): Scheduler {
+    const row = this.db.select().from(panelSchedulers).where(eq(panelSchedulers.panelId, panelId)).get()
+    if (!row) return defaultScheduler()
+    const entries = this.db
+      .select({ type: schedulerEntries.type, cron: schedulerEntries.cron, image: schedulerEntries.image })
+      .from(schedulerEntries)
+      .where(eq(schedulerEntries.panelId, panelId))
+      .orderBy(asc(schedulerEntries.position))
+      .all()
+    return { standby: row.standby, entries }
+  }
+
+  /**
+   * Saves the scheduler and the new pictures its entries show, in one step;
+   * the panel takes it at its next question (asleep with the Wi-Fi off, at
+   * its next alarm). An image entry keeps a stored picture (`image`, a file
+   * id) or gets one of `pictures` (`upload`, its index): it cannot be without
+   * one (that is a wake entry). Every new picture is
+   * checked before anything is stored. Pictures no entry uses any more
+   * (neither here nor in the scheduler the panel still follows) are removed.
+   */
+  setScheduler(panelId: string, input: SchedulerChange, pictures: NewPicture[] = []): Scheduler {
+    const checked = pictures.map((p) => ({ ...p, ...checkImage(p.data) }))
+    const known = new Set(this.schedulerImages(panelId).map((i) => i.fileId))
+    const scheduler: Scheduler = {
+      standby: input.standby,
+      entries: input.entries.map((e, i) => {
+        if (e.type !== 'image') return { type: e.type, cron: e.cron, image: null }
+        if (e.upload === undefined || e.upload === null) {
+          if (!e.image) throw new PanelAppError(`entry ${i + 1}: a picture entry needs a picture`)
+          if (!known.has(e.image)) throw new PanelAppError(`entry ${i + 1}: no stored picture ${e.image}`)
+          return { type: e.type, cron: e.cron, image: e.image }
+        }
+        const picture = checked[e.upload]
+        if (!picture) throw new PanelAppError(`entry ${i + 1}: no new picture ${e.upload} was sent`)
+        return { type: e.type, cron: e.cron, image: picture.fileId }
+      }),
+    }
+    for (const picture of checked) this.storeSchedulerImage(panelId, picture)
+    this.db.transaction((tx) => {
+      tx.insert(panelSchedulers)
+        .values({ panelId, standby: scheduler.standby })
+        .onConflictDoUpdate({ target: panelSchedulers.panelId, set: { standby: scheduler.standby } })
+        .run()
+      tx.delete(schedulerEntries).where(eq(schedulerEntries.panelId, panelId)).run()
+      if (scheduler.entries.length) {
+        tx.insert(schedulerEntries)
+          .values(scheduler.entries.map((e, position) => ({ panelId, position, type: e.type, cron: e.cron, image: e.image })))
+          .run()
+      }
+    })
+    this.pruneSchedulerImages(panelId)
+    return this.scheduler(panelId)
+  }
+
+  /**
+   * When the panel wakes next: its next entry, at most MAX_AHEAD away. An
+   * entry due within the early window counts as this very wake (alarms ring
+   * early, and the panel's clock gains in a deep sleep), so the panel does
+   * not wake again for it moments later.
+   */
+  nextWake(scheduler: Scheduler, now: Date): Date {
+    const early = this.early(scheduler)
+    const until = new Date(now.getTime() + MAX_AHEAD_MS)
+    return nextOccurrence(scheduler, new Date(now.getTime() + early), until)?.at ?? until
+  }
+
+  /** How soon an entry counts as the current wake's. */
+  private early(scheduler: Scheduler): number {
+    return scheduler.standby === 'deep' ? CHANGE_EARLY_DEEP_MS : CHANGE_EARLY_MS
+  }
+
+  /**
+   * Alarms of a sleep with the Wi-Fi off as the app sets them (ms): by the
+   * panel's clock, which gains in that sleep, each ALARM_LEAD early. The app
+   * sets the clock right as it goes to sleep when it is CLOCK_SET_OFF off by
+   * then; else it keeps gaining from the last time it was set.
+   */
+  private onPanel(state: AppState, alarms: Date[], now: Date): number[] {
+    const gain = state.clockGain ?? CLOCK_GAIN
+    let since = now.getTime()
+    if (state.clockSetAt !== null) {
+      const setAt = Math.min(Date.parse(state.clockSetAt), now.getTime())
+      const off = gain * (now.getTime() - setAt)
+      if (Math.abs(off) < CLOCK_SET_OFF_MS) since = setAt
+    }
+    return alarms.map((a) => Math.floor(a.getTime() - ALARM_LEAD_MS + gain * (a.getTime() - since)))
+  }
+
+  /**
+   * The spare alarms the app on the charger keeps set, so that unplugged
+   * (it then sleeps at once, with the Wi-Fi off) it still wakes: in Wi-Fi
+   * sleep the next SPARE_ALARMS half hours at least SPARE_LEAD ahead; in deep
+   * sleep its next wake.
+   */
+  private spare(scheduler: Scheduler, now: Date): Date[] {
+    if (scheduler.standby === 'deep') {
+      const wake = this.nextWake(scheduler, now)
+      return wake.getTime() - now.getTime() >= SPARE_LEAD_MS ? [wake] : []
+    }
+    const step = SPARE_EVERY_MS / 1000
+    const first = Math.floor((now.getTime() + SPARE_LEAD_MS) / 1000 / step) * step + step
+    return Array.from({ length: SPARE_ALARMS }, (_, i) => new Date((first + i * step) * 1000))
+  }
+
+  /**
+   * The app's "clock" report: the panel's clock was `before_s` off and was
+   * set right (`after_s` ~0). Off since the last time it was set: what it
+   * gains per second, the next alarms made up for it.
+   */
+  private noteClock(panelId: string, data: Record<string, unknown>, now: Date): void {
+    const state = this.state(panelId)
+    const before = data.before_s
+    const after = data.after_s
+    if (typeof before !== 'number') return
+    if (state.clockSetAt !== null) {
+      const spent = now.getTime() - Date.parse(state.clockSetAt)
+      if (spent >= CLOCK_LEARN_AFTER_MS) {
+        const gain = before / (spent / 1000)
+        if (Math.abs(gain) <= CLOCK_GAIN_MAX) {
+          state.clockGain = state.clockGain === null ? gain : (state.clockGain + gain) / 2
+          this.log(panelId, `the panel's clock gained ${Math.round(before)} s in ${(spent / 3_600_000).toFixed(1)} h, counted as ${(state.clockGain * 100).toFixed(2)} %`)
+        }
+      }
+    }
+    if (data.ok === true && typeof after === 'number' && Math.abs(after) < CLOCK_SET_OFF_MS / 1000) state.clockSetAt = iso(now)
+    this.save(panelId, state)
   }
 
   /**
@@ -309,7 +517,7 @@ export class PanelApps {
   }
 
   /** What the app did: drew a picture, set its alarm, fell asleep, failed. */
-  report(panelId: string, event: string, data: Record<string, unknown>): void {
+  report(panelId: string, event: string, data: Record<string, unknown>, now = new Date()): void {
     const text = JSON.stringify(data).slice(0, event === 'probe' ? 12_000 : 2_000)
     this.addLog(panelId, event || 'unknown', text)
     if (event === 'error') this.log(panelId, `app error: ${text.slice(0, 600)}`)
@@ -318,6 +526,8 @@ export class PanelApps {
       const state = this.state(panelId)
       state.shown = data.file_id
       this.save(panelId, state)
+    } else if (event === 'clock') {
+      this.noteClock(panelId, data, now)
     }
   }
 
@@ -350,6 +560,68 @@ export class PanelApps {
 
   // -- pictures -------------------------------------------------------------
 
+  /**
+   * The picture the panel shows by `scheduler` at `now`: the picture of the
+   * latest image entry that has come (an entry due within the early window
+   * counts, as it is this wake's), or the one uploaded by hand, whichever
+   * came last. The default picture counts as neither: any entry's picture
+   * that has come replaces it. Null when there is no picture at all.
+   */
+  picture(panelId: string, scheduler: Scheduler, now: Date): ImageInfo | null {
+    const manual = this.image(panelId)
+    // The default picture only fills in: it never holds back an entry's picture.
+    const byHand = manual && !isDefault(manual) ? manual : null
+    const withImage: Scheduler = { ...scheduler, entries: scheduler.entries.filter((e) => e.image) }
+    const until = new Date(now.getTime() + this.early(scheduler))
+    const since = byHand ? new Date(byHand.uploadedAt) : new Date(now.getTime() - 366 * 86_400_000)
+    const last = lastOccurrence(withImage, until, since, ['image'])
+    if (last && (!byHand || last.at.getTime() > Date.parse(byHand.uploadedAt))) {
+      const image = this.schedulerImage(panelId, last.entry.image!)
+      if (image) return image
+    }
+    return manual
+  }
+
+  schedulerImages(panelId: string): ImageInfo[] {
+    return this.db
+      .select({
+        fileId: schedulerImages.fileId,
+        fileName: schedulerImages.fileName,
+        mime: schedulerImages.mime,
+        title: schedulerImages.title,
+        uploadedAt: schedulerImages.uploadedAt,
+      })
+      .from(schedulerImages)
+      .where(eq(schedulerImages.panelId, panelId))
+      .orderBy(asc(schedulerImages.uploadedAt))
+      .all()
+  }
+
+  private schedulerImage(panelId: string, fileId: string): ImageInfo | null {
+    return this.schedulerImages(panelId).find((i) => i.fileId === fileId) ?? null
+  }
+
+  /** A checked picture for an image entry. */
+  private storeSchedulerImage(panelId: string, { data, title = '', fileId, ext, mime }: NewPicture & CheckedImage): ImageInfo {
+    const dir = join(this.panelDir(panelId), 'scheduler-images')
+    mkdirSync(dir, { recursive: true })
+    const info: ImageInfo = { fileId, fileName: `${fileId}.${ext}`, mime, title: title.trim(), uploadedAt: isoNow() }
+    writeFileSync(join(dir, info.fileName), data)
+    this.db.insert(schedulerImages).values({ panelId, ...info }).onConflictDoUpdate({ target: [schedulerImages.panelId, schedulerImages.fileId], set: info }).run()
+    return info
+  }
+
+  /** Pictures neither the configured scheduler nor the one the panel still follows uses. */
+  private pruneSchedulerImages(panelId: string): void {
+    const used = new Set<string>()
+    for (const s of [this.scheduler(panelId), this.state(panelId).scheduler]) for (const e of s?.entries ?? []) if (e.image) used.add(e.image)
+    for (const image of this.schedulerImages(panelId)) {
+      if (used.has(image.fileId)) continue
+      this.db.delete(schedulerImages).where(and(eq(schedulerImages.panelId, panelId), eq(schedulerImages.fileId, image.fileId))).run()
+      rmSync(join(this.panelDir(panelId), 'scheduler-images', image.fileName), { force: true })
+    }
+  }
+
   image(panelId: string): ImageInfo | null {
     const row = this.db.select().from(panelImages).where(eq(panelImages.panelId, panelId)).get()
     if (!row) return null
@@ -368,11 +640,8 @@ export class PanelApps {
    * The picture the panel shows from its next question on. The panel's page
    * is 2560x1440: a picture of exactly that size is shown pixel for pixel.
    */
-  setImage(panelId: string, data: Uint8Array, mime: string, title = ''): ImageInfo {
-    const ext = IMAGE_TYPES[mime]
-    if (!ext) throw new PanelAppError('only PNG and JPEG pictures are supported')
-    if (!sniff(data, mime)) throw new PanelAppError(`the file is not a ${ext.toUpperCase()} picture`)
-    const fileId = createHash('sha256').update(data).digest('hex').slice(0, 16)
+  setImage(panelId: string, data: Uint8Array, title = ''): ImageInfo {
+    const { fileId, ext, mime } = checkImage(data)
     const dir = join(this.panelDir(panelId), 'images')
     const old = this.image(panelId)
     mkdirSync(dir, { recursive: true })
@@ -383,17 +652,38 @@ export class PanelApps {
     return info
   }
 
+  /**
+   * A new picture (or scheduler) reaches a panel in Wi-Fi sleep at once: it
+   * is woken (Wake-on-LAN) and its app asks. In deep sleep it is out of
+   * reach and takes the change at its next alarm. Whether a magic packet was sent.
+   */
+  async wakeForChange(panel: Panel, what: string): Promise<boolean> {
+    const state = this.state(panel.id)
+    if (!panel.mac || !state.asleep || !state.standby) return false
+    try {
+      await wakeOnLan(panel.mac)
+      this.log(panel.id, `woken for ${what}`)
+      return true
+    } catch (err) {
+      this.log(panel.id, `Wake-on-LAN failed: ${(err as Error).message}`)
+      return false
+    }
+  }
+
   imageData(panelId: string): { data: Buffer; mime: string } | null {
     const image = this.image(panelId)
     const path = image && this.imagePath(panelId, image.fileName)
     return image && path ? { data: readFileSync(path), mime: image.mime } : null
   }
 
-  /** The panel's current picture, when asked for by its file name. */
+  /** One of the panel's pictures by its file name: the one uploaded by hand, or an image entry's. */
   imageFile(panelId: string, fileName: string): { data: Buffer; mime: string } | null {
     const image = this.image(panelId)
     const path = this.imagePath(panelId, fileName)
-    return image && path ? { data: readFileSync(path), mime: image.mime } : null
+    if (image && path) return { data: readFileSync(path), mime: image.mime }
+    const entry = this.schedulerImages(panelId).find((i) => i.fileName === fileName)
+    const entryPath = entry && join(this.panelDir(panelId), 'scheduler-images', entry.fileName)
+    return entry && entryPath && existsSync(entryPath) ? { data: readFileSync(entryPath), mime: entry.mime } : null
   }
 
   // -- getting the app onto the panel ---------------------------------------
@@ -409,27 +699,21 @@ export class PanelApps {
     if (!this.certs.present()) throw new PanelAppError('no signing certificates yet: upload them on the Certificates page first')
     if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
     if (!this.ensurePackage(panel)) throw new PanelAppError('the app package could not be built')
-    if (panel.mac) {
-      try {
-        await wakeOnLan(panel.mac)
-      } catch (err) {
-        this.log(panel.id, `Wake-on-LAN failed: ${(err as Error).message}`)
-      }
-    }
-    const mdc = new MdcClient(panel.host, panel.pin, this.options.mdc)
-    await mdc.connect({ attempts: panel.mac ? 4 : 1, retryDelayMs: 5_000 })
-    try {
+    await this.mdcSession(panel, async (mdc) => {
       try {
         const mac = await mdc.macAddress()
         if (mac !== panel.mac) this.db.update(panels).set({ mac }).where(eq(panels.id, panel.id)).run()
       } catch (err) {
         this.log(panel.id, `reading the MAC failed: ${(err as Error).message}`)
       }
+      try {
+        this.storeRotation(panel.id, await mdc.rotation())
+      } catch (err) {
+        this.log(panel.id, `reading the screen rotation failed: ${(err as Error).message}`)
+      }
       await mdc.setCustomAppUrl(this.appUrl(panel.id))
       await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
-    } finally {
-      await mdc.close()
-    }
+    })
     const state = this.state(panel.id)
     state.asleep = false
     state.installedAt = isoNow()
@@ -437,6 +721,52 @@ export class PanelApps {
     this.addLog(panel.id, 'install', JSON.stringify({ url: this.appUrl(panel.id) }))
     this.log(panel.id, `launcher pointed at ${this.appUrl(panel.id)} and the app started`)
     return this.status(panel)
+  }
+
+  /** Reads the screen's rotation over MDC and keeps it. */
+  async readRotation(panel: Panel): Promise<Rotation> {
+    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
+    const rotation = await this.mdcSession(panel, (mdc) => mdc.rotation())
+    this.storeRotation(panel.id, rotation)
+    return rotation
+  }
+
+  /**
+   * Turns the screen's content over MDC. The app's page changes size with it
+   * (landscape 2560x1440, portrait 1440x2560) and the panel draws its picture
+   * again when it next asks.
+   */
+  async setRotation(panel: Panel, rotation: SettableRotation): Promise<Rotation> {
+    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
+    const read = await this.mdcSession(panel, async (mdc) => {
+      await mdc.setRotation(rotation)
+      return mdc.rotation()
+    })
+    this.storeRotation(panel.id, read)
+    this.log(panel.id, `screen rotation set to ${read}°`)
+    return read
+  }
+
+  private storeRotation(panelId: string, rotation: Rotation): void {
+    this.db.update(panels).set({ rotation }).where(eq(panels.id, panelId)).run()
+  }
+
+  /** An MDC session with the panel, woken first when its MAC is known. */
+  private async mdcSession<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>): Promise<T> {
+    if (panel.mac) {
+      try {
+        await wakeOnLan(panel.mac)
+      } catch (err) {
+        this.log(panel.id, `Wake-on-LAN failed: ${(err as Error).message}`)
+      }
+    }
+    const mdc = new MdcClient(panel.host, panel.pin!, this.options.mdc)
+    await mdc.connect({ attempts: panel.mac ? 4 : 1, retryDelayMs: 5_000 })
+    try {
+      return await work(mdc)
+    } finally {
+      await mdc.close()
+    }
   }
 
   /** Forgets everything on disk for a removed panel (its rows go with the panel). */
@@ -447,13 +777,58 @@ export class PanelApps {
 
 export { MdcError }
 
+/** A scheduler as it is saved: an image entry keeps a stored picture (`image`) or gets a new one (`upload`). */
+export interface SchedulerChange {
+  standby: Scheduler['standby']
+  entries: { type: SchedulerEntry['type']; cron: string; image?: string | null; upload?: number | null }[]
+}
+
+/** A picture sent with a scheduler. */
+export interface NewPicture {
+  data: Uint8Array
+  title?: string
+}
+
+interface CheckedImage {
+  fileId: string
+  ext: string
+  mime: string
+}
+
 function iso(date: Date): string {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
 
-function sniff(data: Uint8Array, mime: string): boolean {
-  if (mime === 'image/png') return data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47
-  return data[0] === 0xff && data[1] === 0xd8
+/**
+ * A PNG or JPEG picture's file id (from its content), type and extension.
+ * The type comes from the bytes: browsers send an empty or odd one for some
+ * files (.jfif, pictures dragged from other apps).
+ */
+function checkImage(data: Uint8Array): CheckedImage {
+  const mime = sniff(data)
+  if (!mime) throw new PanelAppError('only PNG and JPEG pictures are supported')
+  return { fileId: fileIdOf(data), ext: IMAGE_TYPES[mime]!, mime }
+}
+
+function dataUrlBytes(url: string): Buffer {
+  return Buffer.from(url.slice(url.indexOf(',') + 1), 'base64')
+}
+
+/** The screen stands upright: turned by 90 or 270 degrees, or (rotation unknown) the app's page is taller than wide. */
+function portrait(panel: Panel, state: AppState): boolean {
+  if (panel.rotation !== null) return panel.rotation === 90 || panel.rotation === 270
+  const size = /^(\d+)x(\d+)/.exec(state.screen ?? '')
+  return !!size && Number(size[2]) > Number(size[1])
+}
+
+function fileIdOf(data: Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex').slice(0, 16)
+}
+
+function sniff(data: Uint8Array): string | null {
+  if (data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47) return 'image/png'
+  if (data[0] === 0xff && data[1] === 0xd8) return 'image/jpeg'
+  return null
 }
 
 function safeJson(text: string): unknown {

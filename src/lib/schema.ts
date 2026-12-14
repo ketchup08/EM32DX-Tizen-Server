@@ -1,5 +1,7 @@
 import { sql } from 'drizzle-orm'
-import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { check, index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import type { Rotation } from './rotation.js'
+import { ENTRY_TYPES, type Scheduler, STANDBY } from './panel-app/scheduler.js'
 
 /*
  * The database schema. After changing it, run `npm run db:generate` to write
@@ -13,6 +15,11 @@ export const panels = sqliteTable('panels', {
   pin: text('pin'),
   /** Read over MDC at install, for Wake-on-LAN. */
   mac: text('mac'),
+  /**
+   * The screen's rotation, clockwise in degrees (0 and 180 landscape, 90 and
+   * 270 portrait), as last read or set over MDC; null until then.
+   */
+  rotation: integer('rotation').$type<Rotation>(),
   createdAt: text('created_at').notNull(),
 })
 
@@ -36,7 +43,62 @@ export const panelState = sqliteTable('panel_state', {
   rebootAt: text('reboot_at'),
   rebootTries: integer('reboot_tries').notNull().default(0),
   installedAt: text('installed_at'),
+  /** Network standby through the current sleep (false: the Wi-Fi is off). */
+  standby: integer('standby', { mode: 'boolean' }).notNull().default(true),
+  /** Every alarm set for the current sleep. */
+  wakes: text('wakes', { mode: 'json' }).$type<string[]>().notNull().default(sql`'[]'`),
+  /**
+   * The scheduler the panel follows: a copy of its configured one, taken
+   * whenever the app asks. A change made while the panel sleeps (out of reach
+   * with the Wi-Fi off) only reaches it at its next wake.
+   */
+  scheduler: text('scheduler', { mode: 'json' }).$type<Scheduler>(),
+  /** What the panel's clock gains per second asleep with the Wi-Fi off, learnt from its "clock" reports. */
+  clockGain: real('clock_gain'),
+  clockSetAt: text('clock_set_at'),
 })
+
+/** How each panel sleeps (panel-app/scheduler.ts); its entries are below. */
+export const panelSchedulers = sqliteTable('panel_schedulers', {
+  panelId: text('panel_id')
+    .primaryKey()
+    .references(() => panels.id, { onDelete: 'cascade' }),
+  standby: text('standby', { enum: STANDBY }).notNull(),
+})
+
+/** What wakes each panel, and when: one row per entry, in order. */
+export const schedulerEntries = sqliteTable(
+  'scheduler_entries',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    panelId: text('panel_id')
+      .notNull()
+      .references(() => panels.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    type: text('type', { enum: ENTRY_TYPES }).notNull(),
+    /** Five-field cron, in the server's time zone. */
+    cron: text('cron').notNull(),
+    /** An image entry's own picture: a file id in scheduler_images. */
+    image: text('image'),
+  },
+  (t) => [index('scheduler_entries_by_panel').on(t.panelId, t.position)],
+)
+
+/** Pictures uploaded for image entries (the images themselves are files), kept while an entry uses them. */
+export const schedulerImages = sqliteTable(
+  'scheduler_images',
+  {
+    panelId: text('panel_id')
+      .notNull()
+      .references(() => panels.id, { onDelete: 'cascade' }),
+    fileId: text('file_id').notNull(),
+    fileName: text('file_name').notNull(),
+    mime: text('mime').notNull(),
+    title: text('title').notNull().default(''),
+    uploadedAt: text('uploaded_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.panelId, t.fileId] })],
+)
 
 /** The signed package built for each panel (the .wgt itself is a file). */
 export const panelPackages = sqliteTable('panel_packages', {

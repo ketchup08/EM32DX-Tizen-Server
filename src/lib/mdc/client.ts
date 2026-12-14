@@ -3,6 +3,7 @@ import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import tls from 'node:tls'
+import type { Rotation } from '../rotation.js'
 import { buildFrame, hex, MdcAuthError, MdcConnectionError, MdcError, type MdcReply, parseReply } from './protocol.js'
 
 /*
@@ -31,6 +32,7 @@ export const CMD_STATUS = 0x1b // sub-command 0x73 = battery
 export const CMD_DEVICE_NAME = 0x67
 export const CMD_NETWORK_STANDBY = 0xb5
 export const CMD_CONTENT_DOWNLOAD = 0xc7
+export const CMD_OSD = 0xc8
 
 export const SUB_BATTERY = 0x73
 /** 0x1B sub-command: the Wi-Fi MAC as 12 hex digits in ASCII (checked on an EM32DX, 2026-12-14). */
@@ -40,6 +42,17 @@ export const SUB_MAC = 0x81
 export const SUB_CONTENT_SOURCE = 0x81
 export const SUB_CUSTOM_URL = 0x82
 export const CONTENT_SOURCE_CUSTOM = 0x01
+/**
+ * 0xC8 sub-command: the screen's orientation (python-samsung-mdc
+ * OSD_MENU_ORIENTATION). The only orientation the EM32DX answers: source
+ * content (0x82), PIP (0x84) and MagicInfo content (0x1C 83) get a NAK
+ * (checked on an EM32DX, 2026-12-14).
+ */
+export const SUB_ORIENTATION = 0x81
+
+// MDC orientation values: LANDSCAPE_0, PORTRAIT_270, LANDSCAPE_180, PORTRAIT_90.
+const ROTATION_OF: Record<number, Rotation> = { 0x00: 0, 0x01: 270, 0x02: 180, 0x03: 90 }
+const ROTATION_CODE: Record<Rotation, number> = { 0: 0x00, 270: 0x01, 180: 0x02, 90: 0x03 }
 
 // The data length is a single byte.
 export const MAX_URL_LENGTH = 255 - 3
@@ -316,6 +329,18 @@ export class MdcClient {
     const p = (await this.command(CMD_CONTENT_DOWNLOAD, Buffer.from([SUB_CUSTOM_URL]))).payload
     if (p[0] !== SUB_CUSTOM_URL) throw new MdcError(`unexpected custom app URL reply: ${hex(p)}`)
     return p.subarray(1).toString('latin1')
+  }
+
+  /** How the screen shows our app's page. */
+  async rotation(): Promise<Rotation> {
+    const p = (await this.command(CMD_OSD, Buffer.from([SUB_ORIENTATION]))).payload
+    const rotation = p[0] === SUB_ORIENTATION ? ROTATION_OF[p[1]!] : undefined
+    if (rotation === undefined) throw new MdcError(`unexpected orientation reply: ${hex(p)}`)
+    return rotation
+  }
+
+  async setRotation(rotation: Rotation): Promise<void> {
+    await this.command(CMD_OSD, Buffer.from([SUB_ORIENTATION, ROTATION_CODE[rotation]]))
   }
 
   /** Where the Custom launcher finds `sssp_config.xml` and the package (no length byte). */

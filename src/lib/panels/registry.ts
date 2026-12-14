@@ -23,7 +23,7 @@ export class PanelRegistry {
   }
 
   add(input: PanelInput): Panel {
-    const panel: Panel = { id: newId(), createdAt: now(), mac: null, ...clean(input, null) }
+    const panel: Panel = { id: newId(), createdAt: now(), mac: null, rotation: null, ...clean(input, null) }
     this.db.transaction((tx) => {
       tx.insert(panels).values(panel).run()
       tx.insert(panelState).values({ panelId: panel.id }).run()
