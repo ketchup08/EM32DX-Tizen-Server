@@ -23,7 +23,6 @@ import {
   lastOccurrence,
   MAX_AHEAD_MS,
   MAX_ENTRIES,
-  nextOccurrence,
   normalizeScheduler,
   nowEntry,
   PICTURE_TYPES,
@@ -32,6 +31,7 @@ import {
   type SchedulerEntry,
 } from './scheduler.js'
 import { BatteryLog } from './battery-log.js'
+import { earlyMs, evaluate, type Pick, type Timeline, wakeAfter } from './timeline.js'
 import { type AnswerPicture, type Next, type NextAnswer, toWire } from './protocol/answer.js'
 import { formatGap, type Hello, isFreshWake } from './protocol/hello.js'
 import { type KnownReport, logChars, type Report, type ReportOf } from './protocol/report.js'
@@ -360,17 +360,17 @@ export class PanelApps {
     }
     const state = this.state(panel.id)
     const scheduler = this.scheduler(panel.id)
-    const next = nextOccurrence(state.scheduler ?? scheduler, now, now + MAX_AHEAD_MS, PICTURE_TYPES)
+    const { timeline, showing } = this.evaluate(panel, state, state.scheduler ?? scheduler, now)
     return {
       state,
       package: pkg,
       packageOutdated: source !== null && pkg?.source !== source,
       scheduler,
       schedulerPending: state.scheduler !== null && !sameScheduler(state.scheduler, scheduler),
-      nextImageAt: next ? toIso(next.at) : null,
+      nextImageAt: timeline.nextPictureAt === null ? null : toIso(timeline.nextPictureAt),
       schedulerImages: this.schedulerImages(panel.id),
       urlPictures: this.urlPictures(panel.id),
-      showing: this.showing(panel, state, state.scheduler ?? scheduler, now),
+      showing,
       battery: state.battery === null ? null : this.battery.estimate(panel.id, state.battery, state.charging === false, scheduler, now),
       appUrl,
       code: CODE_VERSION,
@@ -419,12 +419,11 @@ export class PanelApps {
     if (hello.battery !== undefined) this.battery.note(panel.id, now, hello.battery, onBattery)
 
     // From this question on the panel follows the configured scheduler: a copy goes into its state.
-    // Just woken (or started): an entry due within the early window is this wake's (see showing).
-    const woke = isFreshWake(hello.reason)
-    const scheduler = this.take(panel.id, state.scheduler, now, woke)
+    // Just woken (or started): an entry due within the early window is this wake's (timeline.ts).
+    const followed = this.follow(state.scheduler, this.scheduler(panel.id), now)
+    const { timeline, showing } = this.evaluate(panel, state, followed, now, isFreshWake(hello.reason))
+    const scheduler = timeline.nowExpired ? this.endNow(panel.id, followed) : followed
     state.scheduler = scheduler
-
-    const showing = this.showing(panel, state, scheduler, now, woke)
     const picture: AnswerPicture = {
       fileId: showing.file,
       title: showing.image.title,
@@ -433,13 +432,13 @@ export class PanelApps {
       // here: the app draws by itself when the picture or the orientation changes.
       redraw: hello.reason === 'start' && !!hello.shown,
     }
-    const next = this.next(panel, hello, state, scheduler, showing, now)
+    const next = this.next(panel, hello, state, scheduler, timeline, now)
     this.save(panel.id, state)
     return toWire(next, picture, { code: CODE_VERSION, pollS: this.timings.answer.pollS })
   }
 
   /** What the app does next, and the state that goes with it (saved by `answer`). */
-  private next(panel: Panel, hello: Hello, state: AppState, scheduler: Scheduler, showing: Showing, now: number): Next {
+  private next(panel: Panel, hello: Hello, state: AppState, scheduler: Scheduler, timeline: Timeline, now: number): Next {
     const pkg = this.packageInfo(panel.id)
     if (pkg && hello.build && hello.build !== pkg.version && this.rebootDue(state, pkg.version, now)) {
       state.rebootTries = state.rebootFor === pkg.version ? state.rebootTries + 1 : 1
@@ -463,11 +462,8 @@ export class PanelApps {
       return { action: 'stay', alarms: spare }
     }
 
-    // An entry within the early window is skipped only when its picture is the one going up
-    // (a just woken panel, see showing): otherwise the panel waits or wakes for it.
-    const early = this.early(scheduler)
-    const tookEarly = showing.file === this.showingAt(panel, state, scheduler, now, early).file
-    const wake = this.nextWake(scheduler, now, tookEarly ? early : 0)
+    // It skips an entry within the early window only when its picture is the one going up (timeline.ts).
+    const wake = timeline.nextWake
     // A url entry's picture is still on its way: draw what there is, and ask again for it.
     if (this.downloading(panel.id)) return { action: 'wait', waitS: this.timings.answer.retryS }
     if (wake - now < this.timings.sleep.minMs) {
@@ -650,60 +646,31 @@ export class PanelApps {
 
   /**
    * The copy of the configured scheduler the panel follows from this
-   * question on. Its now entry counts from when the panel first took it,
-   * and is gone (here and in the configured scheduler) once an image entry
-   * has come after that.
+   * question on: its now entry counts from when the panel first took it.
    */
-  private take(panelId: string, previous: Scheduler | null, at: number, woke = false): Scheduler {
-    const config = this.scheduler(panelId)
+  private follow(previous: Scheduler | null, config: Scheduler, at: number): Scheduler {
     const now = nowEntry(config)
     if (!now) return config
     const before = previous && nowEntry(previous)
     // The same now entry (saving the whole scheduler gives it a new id, not a new picture or set time).
     const same = before && before.image === now.image && before.setAt === now.setAt
     const takenAt = same && before.takenAt ? before.takenAt : toIso(at)
-    const copy: Scheduler = { ...config, entries: config.entries.map((e) => (e.id === now.id ? { ...e, takenAt } : e)) }
-    if (!this.nowOver(copy, at, woke ? this.early(copy) : 0)) return copy
+    return { ...config, entries: config.entries.map((e) => (e.id === now.id ? { ...e, takenAt } : e)) }
+  }
+
+  /** The now entry is over (Timeline.nowExpired): gone here and in the configured scheduler, with its picture. */
+  private endNow(panelId: string, followed: Scheduler): Scheduler {
+    const now = nowEntry(followed)!
     this.db
       .delete(schedulerEntries)
       .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, now.id), eq(schedulerEntries.setAt, now.setAt!)))
       .run()
     this.log(panelId, 'the now picture gave way to the next image entry')
     // The panel follows it no longer either: its picture can go.
-    const taken: Scheduler = { ...config, entries: config.entries.filter((e) => e.id !== now.id) }
+    const taken: Scheduler = { ...followed, entries: followed.entries.filter((e) => e.id !== now.id) }
     this.db.update(panelState).set({ scheduler: taken }).where(eq(panelState.panelId, panelId)).run()
     this.pruneSchedulerImages(panelId)
     return taken
-  }
-
-  /**
-   * Whether an image entry has come since the panel took the now entry, by
-   * `ahead` (the early window for a panel just woken, else nothing: see
-   * showing). An entry due within the early window of the wake that took it
-   * is that wake's, not one after it.
-   */
-  private nowOver(scheduler: Scheduler, at: number, ahead: number): boolean {
-    const takenAt = nowEntry(scheduler)?.takenAt
-    if (!takenAt) return false
-    const last = lastOccurrence(scheduler, at + ahead, Date.parse(takenAt), PICTURE_TYPES)
-    return !!last && last.at > Date.parse(takenAt) + this.early(scheduler)
-  }
-
-  /**
-   * When the panel wakes next: its next entry after `skip`, at most MAX_AHEAD_MS
-   * away. A just woken panel shows an entry due within the early window at
-   * once (alarms ring early, and the panel's clock gains in a deep sleep), and
-   * so skips it here rather than waking again for it moments later. Any other
-   * question skips nothing: the entry has not been shown yet.
-   */
-  nextWake(scheduler: Scheduler, now: number, early = this.early(scheduler)): number {
-    const until = now + MAX_AHEAD_MS
-    return nextOccurrence(scheduler, now + early, until)?.at ?? until
-  }
-
-  /** How soon an entry counts as the current wake's. */
-  private early(scheduler: Scheduler): number {
-    return scheduler.standby === 'deep' ? this.timings.sleep.earlyDeepMs : this.timings.sleep.earlyMs
   }
 
   /**
@@ -734,7 +701,7 @@ export class PanelApps {
    * hour (2026-12-14: 19:45 shown at 20:00).
    */
   private spare(scheduler: Scheduler, now: number): number[] {
-    const wake = this.nextWake(scheduler, now)
+    const wake = wakeAfter(scheduler, now, earlyMs(scheduler.standby, this.timings.sleep))
     const next = wake - now >= this.timings.spare.leadMs ? [wake] : []
     if (scheduler.standby === 'deep') return next
     const step = this.timings.spare.everyMs / 1000
@@ -847,42 +814,29 @@ export class PanelApps {
   // -- pictures -------------------------------------------------------------
 
   /**
-   * What the panel shows by `scheduler` at `now` (see showingAt). An image or
-   * url entry comes at its time; only a panel just woken (or started) takes
-   * one due within the early window at once: its alarm rang a little early,
-   * and it would otherwise draw the old picture and wake again moments later
-   * (Frame's _change_early). Once on the screen, that picture stays at the
-   * panel's next questions.
+   * The scheduler evaluated for the panel at `now` (timeline.ts), and what
+   * it shows: the picture with its presentation and render name.
    */
-  showing(panel: Panel, state: AppState, scheduler: Scheduler, now: number, woke = false): Showing {
-    const ahead = this.showingAt(panel, state, scheduler, now, this.early(scheduler))
-    if (woke || ahead.file === state.shown) return ahead
-    return this.showingAt(panel, state, scheduler, now, 0)
-  }
-
-  /**
-   * What the panel shows by `scheduler` at `now`, counting entries due up to
-   * `early` ms ahead as come: the `now` entry's picture while there is one,
-   * else the picture of the latest image or url entry that has come (a url
-   * entry not downloaded yet does not count), else the default picture.
-   */
-  private showingAt(panel: Panel, state: AppState, scheduler: Scheduler, now: number, early: number): Showing {
+  private evaluate(panel: Panel, state: AppState, scheduler: Scheduler, now: number, fresh = false): { timeline: Timeline; showing: Showing } {
     const size = this.screen(panel, state)
-    const show = (image: ImageInfo, p: Presentation, from: Showing['from']): Showing => ({
-      image,
-      ...presentationOf(p),
-      from,
-      file: renderName(image.fileId, p, size, liftForLux(panel.roomLux)),
+    const lift = liftForLux(panel.roomLux)
+    const images = new Map(this.schedulerImages(panel.id).map((i) => [i.fileId, i]))
+    const fallback = DEFAULTS[size.width < size.height ? 'portrait' : 'landscape'].info
+    const imageOf = (pick: Pick): ImageInfo => (pick.from === 'default' ? fallback : images.get(pick.fileId)!)
+    const shownAs = (pick: Pick): Presentation => (pick.from === 'default' ? FILL : pick.entry)
+    const nameOf = (pick: Pick): string => renderName(imageOf(pick).fileId, shownAs(pick), size, lift)
+    const timeline = evaluate({
+      scheduler,
+      now,
+      fresh,
+      shown: state.shown,
+      nameOf,
+      hasPicture: (fileId) => images.has(fileId),
+      downloads: new Map(this.urlPictures(panel.id).map((p) => [p.url, p.fileId])),
+      sleep: this.timings.sleep,
     })
-    const current = nowEntry(scheduler)
-    const nowImage = current?.image && !this.nowOver(scheduler, now, early) && this.schedulerImage(panel.id, current.image)
-    if (nowImage) return show(nowImage, current, 'now')
-    const entries = this.withDownloads(panel.id, scheduler).filter((e) => (e.type === 'image' || e.type === 'url') && e.image)
-    const withImage: Scheduler = { ...scheduler, entries }
-    const last = lastOccurrence(withImage, now + early, now - 366 * 86_400_000, PICTURE_TYPES)
-    const image = last && this.schedulerImage(panel.id, last.entry.image!)
-    if (image) return show(image, last.entry, 'entry')
-    return show(DEFAULTS[size.width < size.height ? 'portrait' : 'landscape'].info, FILL, 'default')
+    const pick = timeline.current
+    return { timeline, showing: { image: imageOf(pick), ...presentationOf(shownAs(pick)), from: pick.from, file: nameOf(pick) } }
   }
 
   /** The screen's size: turned to portrait, or as the app's page says while the rotation is not known. */
@@ -932,7 +886,7 @@ export class PanelApps {
   /**
    * Downloads the url entries' pictures that are due: the one of the latest
    * picture entry that has come (for a panel just woken, `fresh`, within the
-   * early window too, see showing) when it is a url entry not downloaded for
+   * early window too, see timeline.ts) when it is a url entry not downloaded for
    * that time yet, and those of url entries never downloaded. So every time a
    * url entry comes its picture is downloaded anew, and may be a different one.
    * Waits `timings.fetch.waitMs` at most (a longer download goes on). Never throws: a
@@ -942,7 +896,7 @@ export class PanelApps {
     const scheduler = this.scheduler(panelId)
     const entries = scheduler.entries.filter((e) => e.type === 'url' && e.url && e.cron)
     if (!entries.length) return
-    const until = now + (fresh ? this.early(scheduler) : 0)
+    const until = now + (fresh ? earlyMs(scheduler.standby, this.timings.sleep) : 0)
     const since = now - 366 * 86_400_000
     const done = new Map(this.urlPictures(panelId).map((p) => [p.url, Date.parse(p.forAt)]))
     const due = new Map<string, number>()
