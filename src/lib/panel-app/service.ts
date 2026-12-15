@@ -32,6 +32,7 @@ import {
   type SchedulerEntry,
 } from './scheduler.js'
 import { BatteryLog } from './battery-log.js'
+import { type AnswerPicture, type Next, type NextAnswer, toWire } from './protocol/answer.js'
 import { formatGap, type Hello, isFreshWake } from './protocol/hello.js'
 import { type KnownReport, logChars, type Report, type ReportOf } from './protocol/report.js'
 import { type Timings, type TimingsChange, withTimings } from './timings.js'
@@ -83,28 +84,6 @@ const MAX_PREVIEW_WIDTH = 1280
 export class PanelAppError extends Error {}
 /** An entry id the panel's scheduler does not have. */
 export class NoSuchEntry extends PanelAppError {}
-
-/**
- * What the app does next. `sleep`: draw `image`, set the alarm to `wake_ms`
- * and sleep with network standby `standby`; `stay`: draw and ask again in
- * `wait_s`; `wait`: ask again in `wait_s`; `reboot`: restart the panel so the
- * launcher installs the package the server now offers.
- */
-export interface NextAnswer {
-  action: 'sleep' | 'stay' | 'wait' | 'reboot'
-  file_id: string
-  image: string
-  title: string
-  wait_s: number
-  wake_at?: string
-  wake_ms?: number
-  wakes_ms: number[]
-  standby: 'ON' | 'OFF'
-  /** app.js on the server: a different one is loaded at once. */
-  code: string
-  /** Draw `image` even when the app remembers it on the screen (a new page after a start). */
-  redraw: boolean
-}
 
 export type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, UrlPicture } from '../api-schemas.js'
 
@@ -444,24 +423,23 @@ export class PanelApps {
     const woke = isFreshWake(hello.reason)
     const scheduler = this.take(panel.id, state.scheduler, now, woke)
     state.scheduler = scheduler
-    const deep = scheduler.standby === 'deep'
 
     const showing = this.showing(panel, state, scheduler, now, woke)
-    const answer: NextAnswer = {
-      action: 'stay',
+    const picture: AnswerPicture = {
+      fileId: showing.file,
       title: showing.image.title,
-      wait_s: this.timings.answer.pollS,
-      wakes_ms: [],
-      standby: 'ON',
-      code: CODE_VERSION,
-      redraw: false,
-      file_id: showing.file,
-      image: `${this.serverUrl(panel.id)}/panel/images/${showing.file}.jpg`,
+      url: `${this.serverUrl(panel.id)}/panel/images/${showing.file}.jpg`,
+      // Any start is a new, white page: draw the picture again. A turned screen needs nothing
+      // here: the app draws by itself when the picture or the orientation changes.
+      redraw: hello.reason === 'start' && !!hello.shown,
     }
-    // Any start is a new, white page: draw the picture again. A turned screen needs nothing
-    // here: the app draws by itself when the picture or the orientation changes.
-    if (hello.reason === 'start' && hello.shown) answer.redraw = true
+    const next = this.next(panel, hello, state, scheduler, showing, now)
+    this.save(panel.id, state)
+    return toWire(next, picture, { code: CODE_VERSION, pollS: this.timings.answer.pollS })
+  }
 
+  /** What the app does next, and the state that goes with it (saved by `answer`). */
+  private next(panel: Panel, hello: Hello, state: AppState, scheduler: Scheduler, showing: Showing, now: number): Next {
     const pkg = this.packageInfo(panel.id)
     if (pkg && hello.build && hello.build !== pkg.version && this.rebootDue(state, pkg.version, now)) {
       state.rebootTries = state.rebootFor === pkg.version ? state.rebootTries + 1 : 1
@@ -473,22 +451,16 @@ export class PanelApps {
       state.wakeAt = toIso(now)
       state.wakes = [toIso(now)]
       state.shown = null // the boot and the install draw over it
-      this.save(panel.id, state)
       this.log(panel.id, `app ${hello.build} reboots the panel to install ${pkg.version}`)
-      return { ...answer, action: 'reboot' }
+      return { action: 'reboot' }
     }
 
     // Not said this time (the app could not read it): as it was last.
     if (state.charging === true) {
       const spare = this.spare(scheduler, now)
-      if (spare.length) {
-        answer.wake_ms = spare[0]!
-        answer.wakes_ms = spare.slice(1)
-      }
       // The alarms set should the panel go to sleep by itself (unplugged, or its auto sleep).
       state.wakes = spare.map((d) => toIso(d))
-      this.save(panel.id, state)
-      return answer
+      return { action: 'stay', alarms: spare }
     }
 
     // An entry within the early window is skipped only when its picture is the one going up
@@ -496,35 +468,22 @@ export class PanelApps {
     const early = this.early(scheduler)
     const tookEarly = showing.file === this.showingAt(panel, state, scheduler, now, early).file
     const wake = this.nextWake(scheduler, now, tookEarly ? early : 0)
-    if (this.downloading(panel.id)) {
-      // A url entry's picture is still on its way: draw what there is, and ask again for it.
-      this.save(panel.id, state)
-      return { ...answer, action: 'wait', wait_s: this.timings.answer.retryS }
-    }
+    // A url entry's picture is still on its way: draw what there is, and ask again for it.
+    if (this.downloading(panel.id)) return { action: 'wait', waitS: this.timings.answer.retryS }
     if (wake - now < this.timings.sleep.minMs) {
       // Too close to sleep for: stay up for it.
-      this.save(panel.id, state)
-      const wait = Math.min(60, Math.max(this.timings.answer.retryS, Math.floor((wake - now) / 1000)))
-      return { ...answer, action: 'wait', wait_s: wait }
+      return { action: 'wait', waitS: Math.min(60, Math.max(this.timings.answer.retryS, Math.floor((wake - now) / 1000))) }
     }
     // One alarm: the app starts itself at it (its Tizen alarm), so every wake runs the app.
-    const alarmMs = deep ? this.onPanel(state, [wake], now) : [wake]
+    const deep = scheduler.standby === 'deep'
+    const alarm = deep ? this.onPanel(state, [wake], now)[0]! : wake
     state.asleep = true
     state.wakeAt = toIso(wake)
     state.wakes = [toIso(wake)]
     state.standby = !deep
     state.sleptAt = toIso(now)
-    this.save(panel.id, state)
-    this.battery.track(panel.id, now, deep ? 'deep' : 'standby', onBattery)
-    return {
-      ...answer,
-      action: 'sleep',
-      wait_s: 0,
-      wake_at: state.wakeAt,
-      wake_ms: alarmMs[0],
-      wakes_ms: [],
-      standby: deep ? 'OFF' : 'ON',
-    }
+    this.battery.track(panel.id, now, deep ? 'deep' : 'standby', state.charging === false)
+    return { action: 'sleep', wakeAt: wake, alarm, standby: !deep }
   }
 
   // -- the scheduler --------------------------------------------------------

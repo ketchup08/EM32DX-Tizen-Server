@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { toWire } from '../../src/lib/panel-app/protocol/answer.js'
 import { HELLO_REASONS, HelloSchema, isFreshWake } from '../../src/lib/panel-app/protocol/hello.js'
 import { parseReport, toReport } from '../../src/lib/panel-app/protocol/report.js'
 
@@ -47,5 +48,30 @@ describe('a report', () => {
   it('logs a body that is not a JSON object as it came', () => {
     expect(parseReport('not json')).toEqual({ event: '', data: { body: 'not json' }, known: null, problem: null })
     expect(parseReport('[1]')).toEqual({ event: '', data: { body: [1] }, known: null, problem: null })
+  })
+})
+
+describe('the answer', () => {
+  const picture = { fileId: 'abc-fill-2560x1440', title: 'morning', url: 'https://server/p/1/panel/images/abc-fill-2560x1440.jpg', redraw: false }
+  const wire = { code: 'c0de', pollS: 10 }
+  const base = { file_id: picture.fileId, image: picture.url, title: 'morning', code: 'c0de', redraw: false, standby: 'ON', wakes_ms: [] }
+
+  it('sleeps: the wake by the server clock, the alarm by the panel clock, the standby', () => {
+    const wakeAt = Date.parse('2026-12-16T06:00:00Z')
+    expect(toWire({ action: 'sleep', wakeAt, alarm: wakeAt - 30_000, standby: false }, picture, wire)).toEqual({
+      ...base,
+      action: 'sleep',
+      wait_s: 0,
+      wake_at: '2026-12-16T06:00:00Z',
+      wake_ms: wakeAt - 30_000,
+      standby: 'OFF',
+    })
+  })
+
+  it('stays with the alarms for a sleep of its own, waits, reboots', () => {
+    expect(toWire({ action: 'stay', alarms: [1, 2, 3] }, picture, wire)).toEqual({ ...base, action: 'stay', wait_s: 10, wake_ms: 1, wakes_ms: [2, 3] })
+    expect(toWire({ action: 'stay', alarms: [] }, picture, wire)).toEqual({ ...base, action: 'stay', wait_s: 10 })
+    expect(toWire({ action: 'wait', waitS: 15 }, { ...picture, redraw: true }, wire)).toEqual({ ...base, action: 'wait', wait_s: 15, redraw: true })
+    expect(toWire({ action: 'reboot' }, picture, wire)).toEqual({ ...base, action: 'reboot', wait_s: 10 })
   })
 })
