@@ -14,6 +14,7 @@ import { PictureLibrary } from './panel-app/picture-library.js'
 import { PicturePruner } from './panel-app/picture-pruner.js'
 import { RenderCache } from './panel-app/render-cache.js'
 import { SchedulerEditor } from './panel-app/scheduler-editor.js'
+import { SchedulerRepo } from './panel-app/store/scheduler-repo.js'
 import { PanelStateStore } from './panel-app/state-store.js'
 import { PanelStatus } from './panel-app/status.js'
 import { Supervisor } from './panel-app/supervisor.js'
@@ -124,9 +125,10 @@ export function panelApp(db: Db, dataDir: string, settings: Settings, certs: Cer
   const pictures = new PictureLibrary(db, dataDir, clock, log)
   const renders = new RenderCache(dataDir, pictures)
   const prune = (panelId: string): void => pruner.prune(panelId)
-  const schedulers = new SchedulerEditor(db, pictures, clock, prune)
+  const schedulerRepo = new SchedulerRepo(db)
+  const schedulers = new SchedulerEditor(schedulerRepo, pictures, clock, prune)
   const urls = new UrlPictureFetcher(db, pictures, panelLog, clock, timings.fetch, log, { download: options.download, stored: prune })
-  const pruner = new PicturePruner(db, schedulers, states, urls, pictures, renders)
+  const pruner = new PicturePruner(db, schedulerRepo, states, urls, pictures, renders)
   const screen = new PanelScreen(pictures, urls, timings.sleep)
   const wol = new WakeOnLan(
     options.wake ?? wakePanel,
@@ -149,8 +151,8 @@ export function panelApp(db: Db, dataDir: string, settings: Settings, certs: Cer
     battery,
   )
   const device = new PanelDevice(db, packages, wol, clock, timings, log, options.mdc)
-  const conversation = new AppConversation({ db, packages, states, schedulers, screen, urls, device, battery, panelLog, pruner, clock, timings, log })
-  const status = new PanelStatus({ packages, states, schedulers, screen, pictures, urls, battery, clock })
+  const conversation = new AppConversation({ db, packages, states, schedulers: schedulerRepo, screen, urls, device, battery, panelLog, pruner, clock, timings, log })
+  const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, urls, battery, clock })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log })
   return { clock, timings, battery, packages, panelLog, states, pictures, renders, schedulers, urls, screen, wol, device, conversation, status, installer }
 }

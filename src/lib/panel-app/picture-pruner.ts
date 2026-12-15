@@ -5,7 +5,7 @@ import type { PictureLibrary } from './picture-library.js'
 import { presentationOf } from './presentation.js'
 import { liftForLux } from './render/index.js'
 import type { RenderCache } from './render-cache.js'
-import type { SchedulerEditor } from './scheduler-editor.js'
+import type { SchedulerRepo } from './store/scheduler-repo.js'
 import type { PanelStateStore } from './state-store.js'
 import type { UrlPictureFetcher } from './url-pictures.js'
 
@@ -18,7 +18,7 @@ import type { UrlPictureFetcher } from './url-pictures.js'
 export class PicturePruner {
   constructor(
     private readonly db: Db,
-    private readonly schedulers: SchedulerEditor,
+    private readonly schedulers: SchedulerRepo,
     private readonly states: PanelStateStore,
     private readonly urls: UrlPictureFetcher,
     private readonly pictures: PictureLibrary,

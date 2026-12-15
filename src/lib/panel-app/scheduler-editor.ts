@@ -1,19 +1,18 @@
-import { and, asc, eq } from 'drizzle-orm'
 import type { Clock } from '../clock.js'
-import type { Db } from '../db.js'
-import { panelSchedulers, schedulerEntries } from '../schema.js'
 import { toIso } from '../time.js'
 import { NoSuchEntry, PanelAppError } from './errors.js'
 import { checkImage } from './image-file.js'
 import type { NewPicture, PictureLibrary } from './picture-library.js'
 import { presentationKey, presentationOf, type PresentationType } from './presentation.js'
-import { entryColumns, MAX_ENTRIES, normalizeScheduler, nowEntry, type Scheduler, type SchedulerEntry } from './scheduler.js'
+import { MAX_ENTRIES, nowEntry, type Scheduler, type SchedulerEntry } from './scheduler.js'
+import type { SchedulerRepo } from './store/scheduler-repo.js'
 
 /*
- * The panel's configured scheduler (`panel_schedulers`, `scheduler_entries`)
- * as the web UI edits it, with the new pictures a change brings. The panel
- * takes it at its next question. Which pictures are left unused after a
- * change is the caller's to prune.
+ * The panel's configured scheduler as the web UI edits it, with the new
+ * pictures a change brings: what a change may be (at most MAX_ENTRIES, one
+ * now entry, a time and a picture or URL where the entry needs them). The
+ * panel takes it at its next question. Stored by SchedulerRepo; after each
+ * edit, `changed` prunes the pictures left unused.
  */
 
 /** A picture as it is saved: a stored one (`image`) or a new one (`upload`), and how it is shown. */
@@ -40,7 +39,7 @@ export interface SchedulerChange {
 
 export class SchedulerEditor {
   constructor(
-    private readonly db: Db,
+    private readonly repo: SchedulerRepo,
     private readonly pictures: PictureLibrary,
     /** When an edit happens: a now entry's `setAt`. */
     private readonly clock: Clock,
@@ -48,26 +47,9 @@ export class SchedulerEditor {
     private readonly changed: (panelId: string) => void = () => {},
   ) {}
 
-  /** The panel's configured scheduler; every panel gets the default one when it is added (PanelRegistry.add). */
+  /** The panel's configured scheduler. */
   get(panelId: string): Scheduler {
-    const row = this.db.select().from(panelSchedulers).where(eq(panelSchedulers.panelId, panelId)).get()
-    if (!row) throw new PanelAppError(`no panel ${panelId}`)
-    const entries = this.db
-      .select({
-        id: schedulerEntries.id,
-        type: schedulerEntries.type,
-        cron: schedulerEntries.cron,
-        image: schedulerEntries.image,
-        url: schedulerEntries.url,
-        presentationType: schedulerEntries.presentationType,
-        presentationConfig: schedulerEntries.presentationConfig,
-        setAt: schedulerEntries.setAt,
-      })
-      .from(schedulerEntries)
-      .where(eq(schedulerEntries.panelId, panelId))
-      .orderBy(asc(schedulerEntries.position))
-      .all()
-    return normalizeScheduler({ standby: row.standby, entries: entries.map((e) => ({ ...e, takenAt: null })) })
+    return this.repo.get(panelId)
   }
 
   /**
@@ -80,12 +62,12 @@ export class SchedulerEditor {
     if (input.entries.length > MAX_ENTRIES) throw new PanelAppError(`at most ${MAX_ENTRIES} entries`)
     if (input.entries.filter((e) => e.type === 'now').length > 1) throw new PanelAppError('at most one now entry')
     const resolve = this.intake(panelId, pictures)
-    const oldNow = nowEntry(this.get(panelId))
+    const oldNow = nowEntry(this.repo.get(panelId))
     const entries = input.entries.map((e, i) => this.entryOf(`entry ${i + 1}`, e, resolve, oldNow, at))
     resolve.store()
-    this.store(panelId, { standby: input.standby, entries })
+    this.repo.replace(panelId, { standby: input.standby, entries })
     this.changed(panelId)
-    return this.get(panelId)
+    return this.repo.get(panelId)
   }
 
   /**
@@ -93,19 +75,14 @@ export class SchedulerEditor {
    * now entry takes the place of the one there was.
    */
   add(panelId: string, input: EntryChange, pictures: NewPicture[] = [], at = this.clock.now()): SchedulerEntry {
-    const scheduler = this.get(panelId)
+    const scheduler = this.repo.get(panelId)
     const oldNow = nowEntry(scheduler)
     if (input.type === 'now' && oldNow) return this.update(panelId, oldNow.id, input, pictures, at)
     if (scheduler.entries.length >= MAX_ENTRIES) throw new PanelAppError(`at most ${MAX_ENTRIES} entries`)
     const resolve = this.intake(panelId, pictures)
     const entry = this.entryOf('the entry', input, resolve, null, at)
     resolve.store()
-    const position = scheduler.entries.length
-    const { id } = this.db
-      .insert(schedulerEntries)
-      .values({ panelId, position, ...entryColumns(entry) })
-      .returning({ id: schedulerEntries.id })
-      .get()
+    const id = this.repo.append(panelId, entry)
     this.changed(panelId)
     return { ...entry, id }
   }
@@ -115,56 +92,22 @@ export class SchedulerEditor {
    * one). Turned into a now entry, it takes the place of the one there was.
    */
   update(panelId: string, entryId: number, input: EntryChange, pictures: NewPicture[] = [], at = this.clock.now()): SchedulerEntry {
-    const scheduler = this.get(panelId)
+    const scheduler = this.repo.get(panelId)
     const old = scheduler.entries.find((e) => e.id === entryId)
     if (!old) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
     const resolve = this.intake(panelId, pictures)
     const entry = this.entryOf('the entry', input, resolve, old.type === 'now' ? old : null, at)
+    const other = nowEntry(scheduler)
     resolve.store()
-    this.db.transaction((tx) => {
-      const other = nowEntry(scheduler)
-      if (entry.type === 'now' && other && other.id !== entryId) tx.delete(schedulerEntries).where(eq(schedulerEntries.id, other.id)).run()
-      tx.update(schedulerEntries)
-        .set(entryColumns(entry))
-        .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, entryId)))
-        .run()
-    })
+    this.repo.update(panelId, entryId, entry, { replacingNow: entry.type === 'now' && other && other.id !== entryId ? other.id : undefined })
     this.changed(panelId)
     return { ...entry, id: entryId }
   }
 
   /** Removes one entry. */
   remove(panelId: string, entryId: number): void {
-    const removed = this.db
-      .delete(schedulerEntries)
-      .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, entryId)))
-      .run()
-    if (!removed.changes) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
+    if (!this.repo.remove(panelId, entryId)) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
     this.changed(panelId)
-  }
-
-  /** Removes the now entry the panel took once an image entry came after it (`setAt`: only that one, not a newer one set meanwhile). */
-  removeNow(panelId: string, now: SchedulerEntry): void {
-    this.db
-      .delete(schedulerEntries)
-      .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, now.id), eq(schedulerEntries.setAt, now.setAt!)))
-      .run()
-  }
-
-  /** Standby and entries, in this order, replacing what there was. */
-  private store(panelId: string, scheduler: Scheduler): void {
-    this.db.transaction((tx) => {
-      tx.insert(panelSchedulers)
-        .values({ panelId, standby: scheduler.standby })
-        .onConflictDoUpdate({ target: panelSchedulers.panelId, set: { standby: scheduler.standby } })
-        .run()
-      tx.delete(schedulerEntries).where(eq(schedulerEntries.panelId, panelId)).run()
-      if (scheduler.entries.length) {
-        tx.insert(schedulerEntries)
-          .values(scheduler.entries.map((e, position) => ({ panelId, position, ...entryColumns(e) })))
-          .run()
-      }
-    })
   }
 
   /**

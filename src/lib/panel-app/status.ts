@@ -7,14 +7,14 @@ import { CODE_VERSION, type AppPackages } from './packages.js'
 import type { PanelScreen } from './panel-screen.js'
 import type { PictureLibrary } from './picture-library.js'
 import { sameScheduler } from './scheduler.js'
-import type { SchedulerEditor } from './scheduler-editor.js'
+import type { SchedulerRepo } from './store/scheduler-repo.js'
 import type { PanelStateStore } from './state-store.js'
 import type { UrlPictureFetcher } from './url-pictures.js'
 
 export interface StatusParts {
   packages: AppPackages
   states: PanelStateStore
-  schedulers: SchedulerEditor
+  schedulers: SchedulerRepo
   screen: PanelScreen
   pictures: PictureLibrary
   urls: UrlPictureFetcher

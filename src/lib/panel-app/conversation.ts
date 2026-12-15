@@ -15,7 +15,7 @@ import { type AnswerPicture, type NextAnswer, toWire } from './protocol/answer.j
 import { formatGap, type Hello, isFreshWake } from './protocol/hello.js'
 import { type KnownReport, logChars, type Report, type ReportOf } from './protocol/report.js'
 import { nowEntry, type Scheduler, type SchedulerEntry } from './scheduler.js'
-import type { SchedulerEditor } from './scheduler-editor.js'
+import type { SchedulerRepo } from './store/scheduler-repo.js'
 import type { PanelStateStore } from './state-store.js'
 import { dueDownloads } from './timeline.js'
 import type { Timings } from './timings.js'
@@ -31,7 +31,7 @@ export interface ConversationParts {
   db: Db
   packages: AppPackages
   states: PanelStateStore
-  schedulers: SchedulerEditor
+  schedulers: SchedulerRepo
   screen: PanelScreen
   urls: UrlPictureFetcher
   device: PanelDevice
@@ -145,7 +145,7 @@ export class AppConversation {
    */
   private commit(panelId: string, state: AppState, ended: SchedulerEntry | null): void {
     this.p.db.transaction(() => {
-      if (ended) this.p.schedulers.removeNow(panelId, ended)
+      if (ended) this.p.schedulers.removeNowIf(panelId, ended)
       this.p.states.save(panelId, state)
     })
     if (!ended) return

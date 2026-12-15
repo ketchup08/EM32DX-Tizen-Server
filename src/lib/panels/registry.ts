@@ -3,8 +3,9 @@ import { asc, eq, sql } from 'drizzle-orm'
 import type { PanelInput, PanelView } from '../api-schemas.js'
 import type { Db } from '../db.js'
 import { nowIso } from '../time.js'
-import { defaultScheduler, entryColumns } from '../panel-app/scheduler.js'
-import { panels, panelSchedulers, panelState, schedulerEntries } from '../schema.js'
+import { defaultScheduler } from '../panel-app/scheduler.js'
+import { SchedulerRepo } from '../panel-app/store/scheduler-repo.js'
+import { panels, panelState } from '../schema.js'
 
 /** A panel as stored, PIN included: never send this to a client (see `PanelView`). */
 export type Panel = typeof panels.$inferSelect
@@ -30,11 +31,7 @@ export class PanelRegistry {
       tx.insert(panels).values(panel).run()
       tx.insert(panelState).values({ panelId: panel.id }).run()
       // The default scheduler, stored so that its entries have ids.
-      const scheduler = defaultScheduler()
-      tx.insert(panelSchedulers).values({ panelId: panel.id, standby: scheduler.standby }).run()
-      tx.insert(schedulerEntries)
-        .values(scheduler.entries.map((e, position) => ({ panelId: panel.id, position, ...entryColumns(e) })))
-        .run()
+      new SchedulerRepo(this.db).replace(panel.id, defaultScheduler())
     })
     return panel
   }
