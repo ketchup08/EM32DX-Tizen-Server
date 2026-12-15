@@ -231,7 +231,7 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     const next = await app.request(`/p/${panel.id}/panel/next?reason=start&build=2.0.0&charging=true&battery=80&now=1765706400000&shown=`)
     expect(next.headers.get('Access-Control-Allow-Origin')).toBe('*')
     expect(await next.json()).toMatchObject({ action: 'stay', wait_s: 10, code: CODE_VERSION })
-    expect(ctx.apps.state(panel.id)).toMatchObject({ active: true, battery: 80, charging: true, build: '2.0.0' })
+    expect(ctx.states.get(panel.id)).toMatchObject({ active: true, battery: 80, charging: true, build: '2.0.0' })
   })
 
   it('serves the picture the answer names', async () => {
@@ -288,7 +288,7 @@ describe('/p/<id>/panel (the panel’s app)', () => {
       body: JSON.stringify({ event: 'shown', file_id: 'abc', build: '2.0.0' }),
     })
     expect(res.status).toBe(200)
-    expect(ctx.apps.state(panel.id).shown).toBe('abc')
+    expect(ctx.states.get(panel.id).shown).toBe('abc')
     const events = (await (await app.request(`/api/panels/${panel.id}/events`)).json()) as { event: string }[]
     expect(events[0]).toMatchObject({ event: 'shown', data: { file_id: 'abc' } })
   })

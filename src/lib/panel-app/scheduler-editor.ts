@@ -1,4 +1,5 @@
 import { and, asc, eq } from 'drizzle-orm'
+import type { Clock } from '../clock.js'
 import type { Db } from '../db.js'
 import { panelSchedulers, schedulerEntries } from '../schema.js'
 import { toIso } from '../time.js'
@@ -41,6 +42,8 @@ export class SchedulerEditor {
   constructor(
     private readonly db: Db,
     private readonly pictures: PictureLibrary,
+    /** When an edit happens: a now entry's `setAt`. */
+    private readonly clock: Clock,
     /** After each edit: the pictures left unused are pruned (PicturePruner). */
     private readonly changed: (panelId: string) => void = () => {},
   ) {}
@@ -73,7 +76,7 @@ export class SchedulerEditor {
    * time it was set while its picture stays the same. Every new picture is
    * checked before anything is stored.
    */
-  replace(panelId: string, input: SchedulerChange, pictures: NewPicture[], at: number): Scheduler {
+  replace(panelId: string, input: SchedulerChange, pictures: NewPicture[] = [], at = this.clock.now()): Scheduler {
     if (input.entries.length > MAX_ENTRIES) throw new PanelAppError(`at most ${MAX_ENTRIES} entries`)
     if (input.entries.filter((e) => e.type === 'now').length > 1) throw new PanelAppError('at most one now entry')
     const resolve = this.intake(panelId, pictures)
@@ -89,7 +92,7 @@ export class SchedulerEditor {
    * Adds one entry at the end (with its new picture, if it brings one). A
    * now entry takes the place of the one there was.
    */
-  add(panelId: string, input: EntryChange, pictures: NewPicture[], at: number): SchedulerEntry {
+  add(panelId: string, input: EntryChange, pictures: NewPicture[] = [], at = this.clock.now()): SchedulerEntry {
     const scheduler = this.get(panelId)
     const oldNow = nowEntry(scheduler)
     if (input.type === 'now' && oldNow) return this.update(panelId, oldNow.id, input, pictures, at)
@@ -111,7 +114,7 @@ export class SchedulerEditor {
    * Changes one entry, in its place (with its new picture, if it brings
    * one). Turned into a now entry, it takes the place of the one there was.
    */
-  update(panelId: string, entryId: number, input: EntryChange, pictures: NewPicture[], at: number): SchedulerEntry {
+  update(panelId: string, entryId: number, input: EntryChange, pictures: NewPicture[] = [], at = this.clock.now()): SchedulerEntry {
     const scheduler = this.get(panelId)
     const old = scheduler.entries.find((e) => e.id === entryId)
     if (!old) throw new NoSuchEntry(`no scheduler entry ${entryId}`)

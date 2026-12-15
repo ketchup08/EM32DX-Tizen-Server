@@ -14,7 +14,6 @@ import { PictureLibrary } from './panel-app/picture-library.js'
 import { PicturePruner } from './panel-app/picture-pruner.js'
 import { RenderCache } from './panel-app/render-cache.js'
 import { SchedulerEditor } from './panel-app/scheduler-editor.js'
-import { PanelApps } from './panel-app/service.js'
 import { PanelStateStore } from './panel-app/state-store.js'
 import { PanelStatus } from './panel-app/status.js'
 import { Supervisor } from './panel-app/supervisor.js'
@@ -66,8 +65,6 @@ export interface Context extends PanelApp {
   settings: Settings
   panels: PanelRegistry
   certs: CertificateStore
-  /** Temporary (proposal 01, step 7): the old single door, left for the tests until they move to the services. */
-  apps: PanelApps
   /** Keeps the panels' apps running; started by the server (src/app.ts), not here. */
   supervisor: Supervisor
 }
@@ -111,7 +108,6 @@ export function createContext(options: ContextOptions = {}): Context {
     panels,
     certs,
     ...app,
-    apps: new PanelApps(app, dataDir),
     supervisor: new Supervisor(panels, app, { log: options.apps?.log }),
   }
 }
@@ -128,7 +124,7 @@ export function panelApp(db: Db, dataDir: string, settings: Settings, certs: Cer
   const pictures = new PictureLibrary(db, dataDir, clock, log)
   const renders = new RenderCache(dataDir, pictures)
   const prune = (panelId: string): void => pruner.prune(panelId)
-  const schedulers = new SchedulerEditor(db, pictures, prune)
+  const schedulers = new SchedulerEditor(db, pictures, clock, prune)
   const urls = new UrlPictureFetcher(db, pictures, panelLog, clock, timings.fetch, log, { download: options.download, stored: prune })
   const pruner = new PicturePruner(db, schedulers, states, urls, pictures, renders)
   const screen = new PanelScreen(pictures, urls, timings.sleep)

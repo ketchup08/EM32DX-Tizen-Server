@@ -9,7 +9,7 @@ import type { Timings } from './timings.js'
  * What the app does next when it asks: Frame's rules (reboot for a new
  * package, stay on the charger with spare alarms, wait for a download or an
  * entry too close to sleep for, else sleep until the next wake), decided from
- * plain facts. Pure: no database, no clock. PanelApps.answer gathers the
+ * plain facts. Pure: no database, no clock. AppConversation.answer gathers the
  * facts and applies the decision.
  */
 

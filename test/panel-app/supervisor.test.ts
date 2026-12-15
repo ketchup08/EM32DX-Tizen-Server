@@ -49,14 +49,14 @@ async function setup({ answers = true } = {}) {
   const added = ctx.panels.add({ name: 'P', host: '127.0.0.1', pin: '0000' })
   ctx.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run()
   panel = ctx.panels.get(added.id)!
-  ctx.apps.ensurePackage(panel)
+  ctx.packages.ensure(panel)
   supervisor = new Supervisor(ctx.panels, ctx, { log })
 }
 
 /** The app's state as a test needs it, times relative to now. */
 function given(change: Partial<AppState>, ago: { seen?: number; installed?: number } = {}) {
   const now = Date.now()
-  ctx.apps.updateState(panel.id, (s) => {
+  ctx.states.update(panel.id, (s) => {
     s.active = true
     s.installedAt = iso(now - (ago.installed ?? 60 * MIN))
     s.seenAt = iso(now - (ago.seen ?? 60 * MIN))
@@ -84,7 +84,7 @@ describe('an app awake', () => {
     given({ asleep: false }, { seen: TIMINGS.supervisor.silentAfterMs + 10_000 })
     await tick()
     expect(sent()).toEqual(START)
-    expect(ctx.apps.runtime(panel.id).unanswered).toBe(1)
+    expect(ctx.states.runtime(panel.id).unanswered).toBe(1)
     // Not again within KICK_EVERY.
     await tick()
     expect(sent()).toEqual(START)
@@ -95,7 +95,7 @@ describe('an app awake', () => {
     const spare = iso(Date.now() + 20 * MIN)
     given({ asleep: false, charging: true, wakes: [iso(Date.now() - 40 * MIN), spare] }, { seen: 5 * MIN })
     await tick()
-    expect(ctx.apps.state(panel.id)).toMatchObject({ asleep: true, standby: false, wakes: [spare], wakeAt: spare, sleptAt: null })
+    expect(ctx.states.get(panel.id)).toMatchObject({ asleep: true, standby: false, wakes: [spare], wakeAt: spare, sleptAt: null })
     expect(woken).toBe(0) // no Wake-on-LAN for a panel with the Wi-Fi off
   })
 })
@@ -115,8 +115,8 @@ describe('after an alarm', () => {
     await setup()
     const alarm = Date.now() - 5 * MIN
     given({ asleep: true, standby: false, wakes: [iso(alarm)], sleptAt: iso(alarm - 8 * 60 * MIN) })
-    ctx.apps.report(panel.id, toReport({ event: 'sleep', launch: { ok: true, set: ['07:04:18'] } }), alarm - 8 * 60 * MIN)
-    ctx.apps.report(panel.id, toReport({ event: 'launch', boot: { ok: true, value: 1 } }), alarm + 20_000)
+    ctx.conversation.report(panel.id, toReport({ event: 'sleep', launch: { ok: true, set: ['07:04:18'] } }), alarm - 8 * 60 * MIN)
+    ctx.conversation.report(panel.id, toReport({ event: 'launch', boot: { ok: true, value: 1 } }), alarm + 20_000)
     await tick()
     expect(sent()).toEqual([])
   })
@@ -137,12 +137,12 @@ describe('after an alarm', () => {
 
   it('installs the app afresh after two starts without an answer', async () => {
     await setup()
-    const before = ctx.apps.packageInfo(panel.id)!.version
+    const before = ctx.packages.info(panel.id)!.version
     given({ asleep: false }, { seen: 10 * MIN })
-    ctx.apps.runtime(panel.id).unanswered = 2
+    ctx.states.runtime(panel.id).unanswered = 2
     await tick()
-    expect(ctx.apps.packageInfo(panel.id)!.version).not.toBe(before)
-    expect(ctx.apps.runtime(panel.id)).toMatchObject({ unanswered: 0, reinstallPending: true })
+    expect(ctx.packages.info(panel.id)!.version).not.toBe(before)
+    expect(ctx.states.runtime(panel.id)).toMatchObject({ unanswered: 0, reinstallPending: true })
     expect(sent()).toEqual(['c7 82', 'c7 8101'])
   })
 })
@@ -152,11 +152,11 @@ describe('the launcher asking', () => {
     await setup()
     const alarm = Date.now() + 60_000 // rings early: the launcher asks before the alarm's time
     given({ asleep: true, standby: false, wakes: [iso(alarm)], sleptAt: iso(alarm - 8 * 60 * MIN) })
-    ctx.apps.report(panel.id, toReport({ event: 'sleep', launch: { ok: true, set: ['07:04:18'] } }), alarm - 8 * 60 * MIN)
+    ctx.conversation.report(panel.id, toReport({ event: 'sleep', launch: { ok: true, set: ['07:04:18'] } }), alarm - 8 * 60 * MIN)
     await supervisor.launcherAsked(panel)
     expect(sent()).toEqual([]) // its Tizen alarm starts it
 
-    ctx.apps.runtime(panel.id).selfStart = false
+    ctx.states.runtime(panel.id).selfStart = false
     await supervisor.launcherAsked(panel)
     expect(sent()).toEqual(START)
   })
@@ -164,7 +164,7 @@ describe('the launcher asking', () => {
   it('does not start the app again right after an install', async () => {
     await setup()
     given({ asleep: false }, { seen: 10 * MIN })
-    await ctx.apps.install(panel)
+    await ctx.installer.install(panel)
     const installed = sent().length
     await supervisor.launcherAsked(panel)
     expect(sent().length).toBe(installed)
@@ -178,7 +178,7 @@ describe('the launcher asking', () => {
     expect(sent()).toEqual(START)
     await supervisor.launcherAsked(panel)
     expect(sent()).toEqual(START)
-    expect(ctx.apps.runtime(panel.id).unanswered).toBe(1)
+    expect(ctx.states.runtime(panel.id).unanswered).toBe(1)
   })
 })
 
@@ -189,10 +189,10 @@ describe('going down', () => {
     given({ asleep: true, standby: true, wakes: [iso(Date.now() + 60 * MIN)], sleptAt: iso(Date.now() - MIN) })
     await tick()
     expect(sent()).toEqual([])
-    expect(await ctx.apps.wakeForChange(panel, 'a test')).toBe(true)
+    expect(await ctx.wol.wakeForChange(panel, 'a test')).toBe(true)
     expect(woken).toBe(0)
-    expect(ctx.apps.waking(panel.id)).toBe(true)
-    expect(ctx.apps.downIn(panel.id)).toBeGreaterThan(MIN)
+    expect(ctx.wol.waking(panel.id)).toBe(true)
+    expect(ctx.states.downIn(panel.id, ctx.clock.now())).toBeGreaterThan(MIN)
   })
 })
 
@@ -200,13 +200,13 @@ describe('MDC sessions', () => {
   it('never overlap with the same panel', async () => {
     await setup()
     given({ asleep: false })
-    await Promise.all([ctx.apps.readRotation(panel), ctx.apps.readRotation(panel), ctx.apps.install(panel)])
+    await Promise.all([ctx.device.readRotation(panel), ctx.device.readRotation(panel), ctx.installer.install(panel)])
     expect(fake!.maxConcurrentSessions).toBe(1)
   })
 
   it('wake a panel that does not answer and try again until it does, for the waking window', async () => {
     await setup({ answers: false })
-    await expect(ctx.apps.readRotation(panel)).rejects.toThrow()
+    await expect(ctx.device.readRotation(panel)).rejects.toThrow()
     expect(woken).toBeGreaterThan(0)
   })
 })
