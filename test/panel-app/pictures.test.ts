@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -20,22 +20,12 @@ const previewOf = (panel: Panel, picture: string | Uint8Array, presentation: Pre
   ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, presentation, width)
 
 describe('pictures', () => {
-  it('are served as uploaded; one set by hand before the now entry moves over at start', () => {
+  it('are served as uploaded', () => {
     const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 2])
     ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'now', upload: 0 }] }, [{ data: JPEG, title: 'evening' }])
     const info = ctx.pictures.list(panel.id)[0]!
     expect(ctx.pictures.file(panel.id, info.fileName)).toEqual({ data: JPEG, mime: 'image/jpeg' })
     expect(ctx.pictures.file(panel.id, 'other.jpg')).toBeNull()
-
-    // As migration 0008 leaves it: the row is there, the file still in images/.
-    const dir = panelDir(ctx.dataDir, panel.id)
-    mkdirSync(join(dir, 'images'))
-    renameSync(join(dir, 'scheduler-images', info.fileName), join(dir, 'images', info.fileName))
-    expect(ctx.pictures.file(panel.id, info.fileName)).toBeNull()
-    ctx.pictures.moveLegacy()
-    expect(ctx.pictures.file(panel.id, info.fileName)).toEqual({ data: JPEG, mime: 'image/jpeg' })
-    expect(existsSync(join(dir, 'scheduler-images', info.fileName))).toBe(true)
-    expect(existsSync(join(dir, 'images', info.fileName))).toBe(false)
   })
 
   it('are rendered for the screen when the panel asks, kept, and previewed', async () => {

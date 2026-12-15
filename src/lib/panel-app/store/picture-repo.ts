@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { ImageInfo } from '../../api-schemas.js'
@@ -63,30 +63,6 @@ export class PictureRepo {
       .where(and(eq(schedulerImages.panelId, panelId), inArray(schedulerImages.fileId, pictures.map((p) => p.fileId))))
       .run()
     for (const p of pictures) rmSync(join(this.dir(panelId), p.fileName), { force: true })
-  }
-
-  /**
-   * A picture set by hand before it became the scheduler's `now` entry
-   * (migration 0008) may still be in images/: moved to scheduler-images/,
-   * once at start (createContext). Files in images/ that are no scheduler
-   * picture are left where they are. `moved`: each one moved.
-   */
-  moveLegacy(moved: (panelId: string, fileName: string) => void): void {
-    const root = join(this.dataDir, 'panels')
-    if (!existsSync(root)) return
-    for (const panelId of readdirSync(root)) {
-      const legacy = join(root, panelId, 'images')
-      if (!existsSync(legacy)) continue
-      const dir = this.dir(panelId)
-      for (const info of this.list(panelId)) {
-        const from = join(legacy, info.fileName)
-        const to = join(dir, info.fileName)
-        if (!existsSync(from) || existsSync(to)) continue
-        mkdirSync(dir, { recursive: true })
-        renameSync(from, to)
-        moved(panelId, info.fileName)
-      }
-    }
   }
 
   private dir(panelId: string): string {

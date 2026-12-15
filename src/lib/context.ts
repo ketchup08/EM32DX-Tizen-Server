@@ -104,7 +104,6 @@ export function createContext(options: ContextOptions = {}): Context {
   const certs = new CertificateStore(db, dataDir)
   const panels = new PanelRegistry(db)
   const app = panelApp(db, dataDir, settings, certs, options.app)
-  app.pictures.moveLegacy()
   return {
     dataDir,
     db,
@@ -126,7 +125,7 @@ export function panelApp(db: Db, dataDir: string, settings: Settings, certs: Cer
   const panelLog = new PanelLog(db, clock)
   const states = new PanelStateStore(db, timings.wake)
   const transaction = transactionOf(db)
-  const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock, log)
+  const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock)
   const renders = new RenderCache(dataDir, pictures)
   const prune = (panelId: string): void => pruner.prune(panelId)
   const schedulerRepo = new SchedulerRepo(db)

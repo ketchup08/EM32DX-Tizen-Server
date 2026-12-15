@@ -33,7 +33,6 @@ export class PictureLibrary {
   constructor(
     private readonly repo: PictureRepo,
     private readonly clock: Clock,
-    private readonly log: (panelId: string, message: string) => void,
   ) {}
 
   /** The default picture for a screen standing upright or not. */
@@ -75,11 +74,6 @@ export class PictureLibrary {
   /** The pictures not in `used` go, rows and files. */
   prune(panelId: string, used: ReadonlySet<string>): void {
     this.repo.delete(panelId, this.repo.list(panelId).filter((p) => !used.has(p.fileId)))
-  }
-
-  /** Pictures left in images/ from before migration 0008 move to scheduler-images/, once at start (createContext). */
-  moveLegacy(): void {
-    this.repo.moveLegacy((panelId, fileName) => this.log(panelId, `moved picture ${fileName} from images/ to scheduler-images/`))
   }
 }
 
