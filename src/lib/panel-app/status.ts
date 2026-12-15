@@ -9,7 +9,7 @@ import type { PictureLibrary } from './picture-library.js'
 import { sameScheduler } from './scheduler.js'
 import type { SchedulerRepo } from './store/scheduler-repo.js'
 import type { PanelStateStore } from './state-store.js'
-import type { UrlPictureFetcher } from './url-pictures.js'
+import type { UrlPictureRepo } from './store/url-picture-repo.js'
 
 export interface StatusParts {
   packages: AppPackages
@@ -17,7 +17,7 @@ export interface StatusParts {
   schedulers: SchedulerRepo
   screen: PanelScreen
   pictures: PictureLibrary
-  urls: UrlPictureFetcher
+  downloads: UrlPictureRepo
   battery: BatteryLog
   clock: Clock
 }
@@ -47,7 +47,7 @@ export class PanelStatus {
       schedulerPending: state.scheduler !== null && !sameScheduler(state.scheduler, scheduler),
       nextImageAt: timeline.nextPictureAt === null ? null : toIso(timeline.nextPictureAt),
       schedulerImages: this.p.pictures.list(panel.id),
-      urlPictures: this.p.urls.list(panel.id),
+      urlPictures: this.p.downloads.list(panel.id),
       showing,
       battery: state.battery === null ? null : this.p.battery.estimate(panel.id, state.battery, state.charging === false, scheduler, now),
       appUrl,

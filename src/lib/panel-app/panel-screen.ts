@@ -7,7 +7,7 @@ import { renderName, SCREEN, type ScreenSize } from './render-cache.js'
 import type { Scheduler } from './scheduler.js'
 import { type Current, evaluate, type Timeline } from './timeline.js'
 import type { Timings } from './timings.js'
-import type { UrlPictureFetcher } from './url-pictures.js'
+import type { UrlPictureRepo } from './store/url-picture-repo.js'
 
 /*
  * What a panel's screen shows: its size (turned or not), and the scheduler
@@ -18,7 +18,7 @@ import type { UrlPictureFetcher } from './url-pictures.js'
 export class PanelScreen {
   constructor(
     private readonly pictures: PictureLibrary,
-    private readonly urls: UrlPictureFetcher,
+    private readonly downloads: UrlPictureRepo,
     private readonly timings: Timings['sleep'],
   ) {}
 
@@ -46,7 +46,7 @@ export class PanelScreen {
       shown: state.shown,
       nameOf,
       hasPicture: (fileId) => images.has(fileId),
-      downloads: this.urls.downloaded(panel.id),
+      downloads: this.downloads.downloaded(panel.id),
       sleep: this.timings,
     })
     const pick = timeline.current

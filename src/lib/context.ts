@@ -14,7 +14,10 @@ import { PictureLibrary } from './panel-app/picture-library.js'
 import { PicturePruner } from './panel-app/picture-pruner.js'
 import { RenderCache } from './panel-app/render-cache.js'
 import { SchedulerEditor } from './panel-app/scheduler-editor.js'
+import { PictureRepo } from './panel-app/store/picture-repo.js'
 import { SchedulerRepo } from './panel-app/store/scheduler-repo.js'
+import { transactionOf } from './panel-app/store/transaction.js'
+import { UrlPictureRepo } from './panel-app/store/url-picture-repo.js'
 import { PanelStateStore } from './panel-app/state-store.js'
 import { PanelStatus } from './panel-app/status.js'
 import { Supervisor } from './panel-app/supervisor.js'
@@ -43,7 +46,7 @@ export interface PanelApp {
   renders: RenderCache
   /** The configured scheduler; each edit prunes the pictures left unused. */
   schedulers: SchedulerEditor
-  /** The url entries' downloads. */
+  /** The url entries' downloads going on (what they gave: PanelStatus, the screen). */
   urls: UrlPictureFetcher
   /** What the panel shows and when, and its screen size. */
   screen: PanelScreen
@@ -122,14 +125,16 @@ export function panelApp(db: Db, dataDir: string, settings: Settings, certs: Cer
   const packages = new AppPackages(db, dataDir, settings, certs, clock, log)
   const panelLog = new PanelLog(db, clock)
   const states = new PanelStateStore(db, timings.wake)
-  const pictures = new PictureLibrary(db, dataDir, clock, log)
+  const transaction = transactionOf(db)
+  const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock, log)
   const renders = new RenderCache(dataDir, pictures)
   const prune = (panelId: string): void => pruner.prune(panelId)
   const schedulerRepo = new SchedulerRepo(db)
   const schedulers = new SchedulerEditor(schedulerRepo, pictures, clock, prune)
-  const urls = new UrlPictureFetcher(db, pictures, panelLog, clock, timings.fetch, log, { download: options.download, stored: prune })
-  const pruner = new PicturePruner(db, schedulerRepo, states, urls, pictures, renders)
-  const screen = new PanelScreen(pictures, urls, timings.sleep)
+  const downloads = new UrlPictureRepo(db)
+  const urls = new UrlPictureFetcher(downloads, transaction, pictures, panelLog, clock, timings.fetch, log, { download: options.download, stored: prune })
+  const pruner = new PicturePruner(db, schedulerRepo, states, downloads, pictures, renders)
+  const screen = new PanelScreen(pictures, downloads, timings.sleep)
   const wol = new WakeOnLan(
     options.wake ?? wakePanel,
     {
@@ -151,8 +156,8 @@ export function panelApp(db: Db, dataDir: string, settings: Settings, certs: Cer
     battery,
   )
   const device = new PanelDevice(db, packages, wol, clock, timings, log, options.mdc)
-  const conversation = new AppConversation({ db, packages, states, schedulers: schedulerRepo, screen, urls, device, battery, panelLog, pruner, clock, timings, log })
-  const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, urls, battery, clock })
+  const conversation = new AppConversation({ db, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, battery, panelLog, pruner, clock, timings, log })
+  const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log })
   return { clock, timings, battery, packages, panelLog, states, pictures, renders, schedulers, urls, screen, wol, device, conversation, status, installer }
 }

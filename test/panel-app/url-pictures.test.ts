@@ -100,12 +100,11 @@ describe('url entries', () => {
     expect(ctx.pictures.list(panel.id)).toMatchObject([{ mime: 'image/png', title: 'https://pictures.example/other.webp' }])
     // Gone with its entry, once the panel no longer follows it either.
     wifi()
-    expect(ctx.urls.list(panel.id)).toHaveLength(1)
+    expect(ctx.status.of(panel).urlPictures).toHaveLength(1)
     await ask('2026-10-28T12:02')
     wifi() // pictures go at the next change, as an image entry's
     expect(ctx.pictures.list(panel.id)).toEqual([])
-    expect(ctx.urls.list(panel.id)).toEqual([])
-    expect(ctx.urls.list(panel.id)).toEqual([])
+    expect(ctx.status.of(panel).urlPictures).toEqual([])
   })
 
   it('has the panel ask again rather than sleep while a download takes long', async () => {

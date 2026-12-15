@@ -1,19 +1,17 @@
-import { and, eq } from 'drizzle-orm'
-import type { UrlPicture } from '../api-schemas.js'
 import type { Clock } from '../clock.js'
-import type { Db } from '../db.js'
-import { urlPictures } from '../schema.js'
 import { toIso } from '../time.js'
 import { asPicture, checkImage } from './image-file.js'
 import type { PanelLog } from './panel-log.js'
 import type { PictureLibrary } from './picture-library.js'
-import type { Downloads } from './timeline.js'
+import type { Transaction } from './store/transaction.js'
+import type { UrlPictureRepo } from './store/url-picture-repo.js'
 import type { Timings } from './timings.js'
 
 /*
  * The url entries' pictures: downloaded when they are due (which ones, the
  * timeline says: dueDownloads), kept as the panel's pictures, and the last
- * one per url remembered (`url_pictures`) with the entry time it was for.
+ * one per url remembered (UrlPictureRepo) with the entry time it was for.
+ * One download at a time per url; a failed one is tried again later.
  */
 
 export interface UrlPictureFetcherOptions {
@@ -31,7 +29,8 @@ export class UrlPictureFetcher {
   private readonly download: (url: string, signal: AbortSignal) => Promise<Uint8Array>
 
   constructor(
-    private readonly db: Db,
+    private readonly repo: UrlPictureRepo,
+    private readonly transaction: Transaction,
     private readonly pictures: PictureLibrary,
     private readonly panelLog: PanelLog,
     private readonly clock: Clock,
@@ -40,20 +39,6 @@ export class UrlPictureFetcher {
     private readonly options: UrlPictureFetcherOptions,
   ) {
     this.download = options.download ?? ((url, signal) => downloadPicture(url, signal, timings.maxBytes))
-  }
-
-  /** The pictures last downloaded for the url entries. */
-  list(panelId: string): UrlPicture[] {
-    return this.db
-      .select({ url: urlPictures.url, fileId: urlPictures.fileId, forAt: urlPictures.forAt, fetchedAt: urlPictures.fetchedAt })
-      .from(urlPictures)
-      .where(eq(urlPictures.panelId, panelId))
-      .all()
-  }
-
-  /** The last downloads, by url. */
-  downloaded(panelId: string): Downloads {
-    return new Map(this.list(panelId).map((p) => [p.url, { fileId: p.fileId, forAt: Date.parse(p.forAt) }]))
   }
 
   /** Whether a url entry's picture is being downloaded for the panel. */
@@ -74,13 +59,6 @@ export class UrlPictureFetcher {
     stop?.()
   }
 
-  /** The downloads of urls no entry has any more go (their pictures are pruned with the others). */
-  forget(panelId: string, urls: ReadonlySet<string>): void {
-    for (const p of this.list(panelId)) {
-      if (!urls.has(p.url)) this.db.delete(urlPictures).where(and(eq(urlPictures.panelId, panelId), eq(urlPictures.url, p.url))).run()
-    }
-  }
-
   /**
    * Downloads a url entry's picture and keeps it as the url's, once at a
    * time per url. One going on for an earlier time of the entry is not this
@@ -96,14 +74,9 @@ export class UrlPictureFetcher {
       .then(asPicture)
       .then((data) => {
         const picture = { data, title: url, ...checkImage(data) }
-        const row = { fileId: picture.fileId, forAt: toIso(forAt), fetchedAt: toIso(this.clock.now()) }
-        this.db.transaction(() => {
+        this.transaction(() => {
           this.pictures.store(panelId, picture)
-          this.db
-            .insert(urlPictures)
-            .values({ panelId, url, ...row })
-            .onConflictDoUpdate({ target: [urlPictures.panelId, urlPictures.url], set: row })
-            .run()
+          this.repo.put(panelId, { url, fileId: picture.fileId, forAt: toIso(forAt), fetchedAt: toIso(this.clock.now()) })
         })
         this.failedAt.delete(panelId, url)
         this.log(panelId, `downloaded ${url} (${data.length} bytes, picture ${picture.fileId})`)

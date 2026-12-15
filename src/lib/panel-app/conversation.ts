@@ -19,6 +19,7 @@ import type { SchedulerRepo } from './store/scheduler-repo.js'
 import type { PanelStateStore } from './state-store.js'
 import { dueDownloads } from './timeline.js'
 import type { Timings } from './timings.js'
+import type { UrlPictureRepo } from './store/url-picture-repo.js'
 import type { UrlPictureFetcher } from './url-pictures.js'
 
 /*
@@ -34,6 +35,7 @@ export interface ConversationParts {
   schedulers: SchedulerRepo
   screen: PanelScreen
   urls: UrlPictureFetcher
+  downloads: UrlPictureRepo
   device: PanelDevice
   battery: BatteryLog
   panelLog: PanelLog
@@ -52,8 +54,8 @@ export class AppConversation {
    * this answer.
    */
   fetchDue(panelId: string, { now = this.p.clock.now(), fresh = false }: { now?: number; fresh?: boolean } = {}): Promise<void> {
-    const { urls, schedulers, timings } = this.p
-    return urls.fetch(panelId, dueDownloads(schedulers.get(panelId), urls.downloaded(panelId), now, fresh, timings.sleep))
+    const { urls, downloads, schedulers, timings } = this.p
+    return urls.fetch(panelId, dueDownloads(schedulers.get(panelId), downloads.downloaded(panelId), now, fresh, timings.sleep))
   }
 
   /** What the app shows and does next; it asked, so it is awake. */
