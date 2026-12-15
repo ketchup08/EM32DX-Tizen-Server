@@ -7,14 +7,14 @@ import configXml from '../../../panel-app/config.xml?raw'
 import indexHtml from '../../../panel-app/index.html?raw'
 import welcomePortraitPng from '../../../panel-app/welcome-portrait.png?inline'
 import welcomePng from '../../../panel-app/welcome.png?inline'
-import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, Showing } from '../api-schemas.js'
+import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, Showing, UrlPicture } from '../api-schemas.js'
 import type { CertificateStore } from '../certificates/store.js'
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { type Db, now as isoNow } from '../db.js'
 import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcConnectionError, MdcError, wakePanel } from '../mdc/index.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
 import type { Panel } from '../panels/registry.js'
-import { panelLog, panelPackages, panels, panelSchedulers, panelState, schedulerEntries, schedulerImages } from '../schema.js'
+import { panelLog, panelPackages, panels, panelSchedulers, panelState, schedulerEntries, schedulerImages, urlPictures } from '../schema.js'
 import type { Settings } from '../settings.js'
 import {
   defaultScheduler,
@@ -23,6 +23,7 @@ import {
   nextOccurrence,
   normalizeScheduler,
   nowEntry,
+  PICTURE_TYPES,
   sameScheduler,
   type Scheduler,
   type SchedulerEntry,
@@ -84,6 +85,17 @@ export const ALARM_LEAD_MS = 30_000
 export const REBOOT_RETRY_MS = 10 * 60_000
 export const REBOOT_TRIES = 3
 export const KEEP_LOG = 200
+/**
+ * A url entry's picture is downloaded when the panel asks for it: the answer
+ * waits this long for it at most (the app gives up on an answer after 15 s).
+ * A slower download goes on, up to FETCH_TIMEOUT, and the panel is told to
+ * ask again meanwhile rather than sleep. One that failed is tried again
+ * FETCH_RETRY later at the earliest.
+ */
+export const FETCH_WAIT_MS = 10_000
+export const FETCH_TIMEOUT_MS = 60_000
+export const FETCH_RETRY_MS = 60_000
+export const FETCH_MAX_BYTES = 40 * 1024 * 1024
 // The panel needs an icon; any small PNG will do (1x1 white).
 const ICON = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC', 'base64')
 const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg' }
@@ -147,7 +159,7 @@ export interface NextAnswer {
   redraw: boolean
 }
 
-export type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo } from '../api-schemas.js'
+export type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, UrlPicture } from '../api-schemas.js'
 
 /**
  * A panel asleep in Wi-Fi standby on battery answered 60 s to 2.5 min into a
@@ -230,6 +242,8 @@ export interface PanelAppsOptions {
   /** For tests: how soon a session that failed is tried again, and how long with magic packets. */
   mdcRetryMs?: number
   mdcWakeWindowMs?: number
+  /** For tests: how a url entry's picture is downloaded. */
+  download?: (url: string, signal: AbortSignal) => Promise<Uint8Array>
   log?: (panelId: string, message: string) => void
 }
 
@@ -241,6 +255,9 @@ export class PanelApps {
   private readonly runtimes = new Map<string, AppRuntime>()
   /** The MDC session going on, per panel: a panel takes one at a time, and holds a dead one up to a minute. */
   private readonly sessions = new Map<string, Promise<unknown>>()
+  /** The url entries' downloads going on, and the time of the last one that failed, per panel and url. */
+  private readonly downloads = new Map<string, { run: Promise<void>; forAt: number }>()
+  private readonly downloadFailedAt = new Map<string, number>()
 
   constructor(
     private readonly db: Db,
@@ -422,7 +439,7 @@ export class PanelApps {
     }
     const state = this.state(panel.id)
     const scheduler = this.scheduler(panel.id)
-    const next = nextOccurrence(state.scheduler ?? scheduler, now, new Date(now.getTime() + MAX_AHEAD_MS), ['image'])
+    const next = nextOccurrence(state.scheduler ?? scheduler, now, new Date(now.getTime() + MAX_AHEAD_MS), PICTURE_TYPES)
     return {
       state,
       package: pkg,
@@ -431,6 +448,7 @@ export class PanelApps {
       schedulerPending: state.scheduler !== null && !sameScheduler(state.scheduler, scheduler),
       nextImageAt: next ? iso(next.at) : null,
       schedulerImages: this.schedulerImages(panel.id),
+      urlPictures: this.urlPictures(panel.id),
       showing: this.showing(panel, state, state.scheduler ?? scheduler, now),
       appUrl,
       code: CODE_VERSION,
@@ -529,6 +547,11 @@ export class PanelApps {
     const early = this.early(scheduler)
     const tookEarly = showing.file === this.showingAt(panel, state, scheduler, now, early).file
     const wake = this.nextWake(scheduler, now, tookEarly ? early : 0)
+    if (this.downloading(panel.id)) {
+      // A url entry's picture is still on its way: draw what there is, and ask again for it.
+      this.save(panel.id, state)
+      return { ...answer, action: 'wait', wait_s: RETRY_S }
+    }
     if (wake.getTime() - now.getTime() < MIN_SLEEP_MS) {
       // Too close to sleep for: stay up for it.
       this.save(panel.id, state)
@@ -569,6 +592,7 @@ export class PanelApps {
         type: schedulerEntries.type,
         cron: schedulerEntries.cron,
         image: schedulerEntries.image,
+        url: schedulerEntries.url,
         presentationType: schedulerEntries.presentationType,
         presentationConfig: schedulerEntries.presentationConfig,
         setAt: schedulerEntries.setAt,
@@ -710,11 +734,12 @@ export class PanelApps {
       const image = resolve.picture(what, e)
       const same = oldNow && oldNow.image === image && presentationKey(presentationOf(oldNow)) === presentationKey(shown)
       const setAt = same && oldNow.setAt ? oldNow.setAt : iso(at)
-      return { id: 0, type: 'now', cron: null, image, ...shown, setAt, takenAt: null }
+      return { id: 0, type: 'now', cron: null, image, url: null, ...shown, setAt, takenAt: null }
     }
-    if (!e.cron) throw new PanelAppError(`${what}: ${e.type === 'image' ? 'an image' : 'a wake'} entry needs a time (cron)`)
+    if (!e.cron) throw new PanelAppError(`${what}: ${e.type === 'wake' ? 'a wake' : `an ${e.type}`} entry needs a time (cron)`)
     const image = e.type === 'image' ? resolve.picture(what, e) : null
-    return { id: 0, type: e.type, cron: e.cron, image, ...shown, setAt: null, takenAt: null }
+    const url = e.type === 'url' ? checkUrl(what, e.url) : null
+    return { id: 0, type: e.type, cron: e.cron, image, url, ...shown, setAt: null, takenAt: null }
   }
 
   /**
@@ -754,7 +779,7 @@ export class PanelApps {
   private nowOver(scheduler: Scheduler, at: Date, ahead: number): boolean {
     const takenAt = nowEntry(scheduler)?.takenAt
     if (!takenAt) return false
-    const last = lastOccurrence(scheduler, new Date(at.getTime() + ahead), new Date(takenAt), ['image'])
+    const last = lastOccurrence(scheduler, new Date(at.getTime() + ahead), new Date(takenAt), PICTURE_TYPES)
     return !!last && last.at.getTime() > Date.parse(takenAt) + this.early(scheduler)
   }
 
@@ -932,8 +957,9 @@ export class PanelApps {
     const current = nowEntry(scheduler)
     const nowImage = current?.image && !this.nowOver(scheduler, now, early) && this.schedulerImage(panel.id, current.image)
     if (nowImage) return show(nowImage, current, 'now')
-    const withImage: Scheduler = { ...scheduler, entries: scheduler.entries.filter((e) => e.type === 'image' && e.image) }
-    const last = lastOccurrence(withImage, new Date(now.getTime() + early), new Date(now.getTime() - 366 * 86_400_000), ['image'])
+    const entries = this.withDownloads(panel.id, scheduler).filter((e) => (e.type === 'image' || e.type === 'url') && e.image)
+    const withImage: Scheduler = { ...scheduler, entries }
+    const last = lastOccurrence(withImage, new Date(now.getTime() + early), new Date(now.getTime() - 366 * 86_400_000), PICTURE_TYPES)
     const image = last && this.schedulerImage(panel.id, last.entry.image!)
     if (image) return show(image, last.entry, 'entry')
     return show(DEFAULTS[size.width < size.height ? 'portrait' : 'landscape'].info, FILL, 'default')
@@ -963,6 +989,108 @@ export class PanelApps {
     return this.schedulerImages(panelId).find((i) => i.fileId === fileId) ?? null
   }
 
+  /** The pictures last downloaded for the url entries. */
+  urlPictures(panelId: string): UrlPicture[] {
+    return this.db
+      .select({ url: urlPictures.url, fileId: urlPictures.fileId, forAt: urlPictures.forAt, fetchedAt: urlPictures.fetchedAt })
+      .from(urlPictures)
+      .where(eq(urlPictures.panelId, panelId))
+      .all()
+  }
+
+  /** The scheduler's entries, url entries with their last download as their `image` (null before the first). */
+  private withDownloads(panelId: string, scheduler: Scheduler): SchedulerEntry[] {
+    const downloaded = new Map(this.urlPictures(panelId).map((p) => [p.url, p.fileId]))
+    return scheduler.entries.map((e) => (e.type === 'url' ? { ...e, image: (e.url && downloaded.get(e.url)) || null } : e))
+  }
+
+  /** Whether a url entry's picture is being downloaded for the panel. */
+  downloading(panelId: string): boolean {
+    for (const key of this.downloads.keys()) if (key.startsWith(`${panelId} `)) return true
+    return false
+  }
+
+  /**
+   * Downloads the url entries' pictures that are due: the one of the latest
+   * picture entry that has come (for a panel just woken, within the early
+   * window too, see showing) when it is a url entry not downloaded for that
+   * time yet, and those of url entries never downloaded. So every time a url
+   * entry comes its picture is downloaded anew, and may be a different one.
+   * Waits FETCH_WAIT at most (a longer download goes on). Never throws: a
+   * download that fails is logged, and the picture before it stays.
+   */
+  async fetchDue(panelId: string, now = new Date(), woke = false): Promise<void> {
+    const scheduler = this.scheduler(panelId)
+    const entries = scheduler.entries.filter((e) => e.type === 'url' && e.url && e.cron)
+    if (!entries.length) return
+    const until = new Date(now.getTime() + (woke ? this.early(scheduler) : 0))
+    const since = new Date(now.getTime() - 366 * 86_400_000)
+    const done = new Map(this.urlPictures(panelId).map((p) => [p.url, Date.parse(p.forAt)]))
+    const due = new Map<string, Date>()
+    for (const e of entries) {
+      if (done.has(e.url!)) continue
+      // Never downloaded: for the last time it came, so that the next time downloads it again.
+      due.set(e.url!, lastOccurrence({ ...scheduler, entries: [e] }, until, since, ['url'])?.at ?? new Date(0))
+    }
+    const last = lastOccurrence(scheduler, until, since, PICTURE_TYPES)
+    if (last?.entry.type === 'url' && last.entry.url && (done.get(last.entry.url) ?? -Infinity) < last.at.getTime()) due.set(last.entry.url, last.at)
+    if (!due.size) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const waited = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, FETCH_WAIT_MS)
+      timer.unref?.()
+    })
+    await Promise.race([Promise.all([...due].map(([url, forAt]) => this.fetchUrl(panelId, url, forAt))), waited])
+    clearTimeout(timer)
+  }
+
+  /**
+   * Downloads a url entry's picture and keeps it as the url's, once at a
+   * time per url. One going on for an earlier time of the entry is not this
+   * one's: another follows it.
+   */
+  private fetchUrl(panelId: string, url: string, forAt: Date): Promise<void> {
+    const key = `${panelId} ${url}`
+    const going = this.downloads.get(key)
+    if (going && going.forAt >= forAt.getTime()) return going.run
+    if (going) return going.run.then(() => this.fetchUrl(panelId, url, forAt))
+    const failed = this.downloadFailedAt.get(key)
+    if (failed !== undefined && Date.now() - failed < FETCH_RETRY_MS) return Promise.resolve()
+    const download = this.options.download ?? downloadPicture
+    const run = download(url, AbortSignal.timeout(FETCH_TIMEOUT_MS))
+      .then(asPicture)
+      .then((data) => {
+        const picture = { data, title: url, ...checkImage(data) }
+        const fetchedAt = isoNow()
+        const row = { fileId: picture.fileId, forAt: iso(forAt), fetchedAt }
+        this.db.transaction(() => {
+          this.storeSchedulerImage(panelId, picture)
+          this.db
+            .insert(urlPictures)
+            .values({ panelId, url, ...row })
+            .onConflictDoUpdate({ target: [urlPictures.panelId, urlPictures.url], set: row })
+            .run()
+        })
+        this.downloadFailedAt.delete(key)
+        this.log(panelId, `downloaded ${url} (${data.length} bytes, picture ${picture.fileId})`)
+        this.pruneSchedulerImages(panelId)
+      })
+      .catch((err: Error) => {
+        this.downloadFailedAt.set(key, Date.now())
+        this.log(panelId, `downloading ${url} failed: ${err.message}`)
+        try {
+          this.addLog(panelId, 'download', JSON.stringify({ url, error: err.message }))
+        } catch {
+          // the panel is gone
+        }
+      })
+      .finally(() => {
+        if (this.downloads.get(key)?.run === run) this.downloads.delete(key)
+      })
+    this.downloads.set(key, { run, forAt: forAt.getTime() })
+    return run
+  }
+
   /** A checked picture for an image entry. */
   private storeSchedulerImage(panelId: string, { data, title = '', fileId, ext, mime }: NewPicture & CheckedImage): ImageInfo {
     const dir = join(this.panelDir(panelId), 'scheduler-images')
@@ -982,8 +1110,14 @@ export class PanelApps {
     const used = new Set<string>()
     const rendered = new Set<string>()
     const lift = liftForLux(this.db.select({ roomLux: panels.roomLux }).from(panels).where(eq(panels.id, panelId)).get()?.roomLux)
-    for (const s of [this.scheduler(panelId), this.state(panelId).scheduler]) {
-      for (const entry of s?.entries ?? []) {
+    const schedulers = [this.scheduler(panelId), this.state(panelId).scheduler]
+    // Downloads for urls no entry has any more go first; their pictures with them.
+    const urls = new Set(schedulers.flatMap((s) => s?.entries ?? []).flatMap((e) => (e.type === 'url' && e.url ? [e.url] : [])))
+    for (const p of this.urlPictures(panelId)) {
+      if (!urls.has(p.url)) this.db.delete(urlPictures).where(and(eq(urlPictures.panelId, panelId), eq(urlPictures.url, p.url))).run()
+    }
+    for (const s of schedulers) {
+      for (const entry of s ? this.withDownloads(panelId, s) : []) {
         if (!entry.image) continue
         used.add(entry.image)
         for (const size of Object.values(SCREEN)) {
@@ -1276,10 +1410,11 @@ interface PictureChange {
   presentationConfig?: Record<string, unknown>
 }
 
-/** One entry as it is saved: a time for image and wake entries, a picture for image and now entries. */
+/** One entry as it is saved: a time for image, url and wake entries, a picture for image and now entries, a URL for url entries. */
 export interface EntryChange extends PictureChange {
   type: SchedulerEntry['type']
   cron?: string | null
+  url?: string | null
 }
 
 /** A scheduler as it is saved. */
@@ -1304,7 +1439,7 @@ function renderFile(name: string, target: Target): string {
 
 /** An entry's columns in scheduler_entries. */
 function entryColumns(e: SchedulerEntry) {
-  return { type: e.type, cron: e.cron, image: e.image, presentationType: e.presentationType, presentationConfig: e.presentationConfig, setAt: e.setAt }
+  return { type: e.type, cron: e.cron, image: e.image, url: e.url, presentationType: e.presentationType, presentationConfig: e.presentationConfig, setAt: e.setAt }
 }
 
 function defaultPicture(data: Buffer): { data: Buffer; info: ImageInfo } {
@@ -1337,6 +1472,45 @@ function checkImage(data: Uint8Array): CheckedImage {
   const mime = sniff(data)
   if (!mime) throw new PanelAppError('only PNG and JPEG pictures are supported')
   return { fileId: fileIdOf(data), ext: IMAGE_TYPES[mime]!, mime }
+}
+
+/** A url entry's URL: http or https. */
+function checkUrl(what: string, url: string | null | undefined): string {
+  const text = (url ?? '').trim()
+  let parsed: URL
+  try {
+    parsed = new URL(text)
+  } catch {
+    throw new PanelAppError(`${what}: a url entry needs a URL to download its picture from`)
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new PanelAppError(`${what}: only http and https URLs`)
+  return text
+}
+
+/**
+ * A picture from a URL, never from a cache on the way: the same URL may give
+ * a different picture every time.
+ */
+async function downloadPicture(url: string, signal: AbortSignal): Promise<Uint8Array> {
+  const res = await fetch(url, { signal, headers: { Accept: 'image/*', 'Cache-Control': 'no-cache', Pragma: 'no-cache' } })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  if (Number(res.headers.get('content-length') ?? 0) > FETCH_MAX_BYTES) throw new Error('the picture is too large')
+  const data = new Uint8Array(await res.arrayBuffer())
+  if (data.length > FETCH_MAX_BYTES) throw new Error('the picture is too large')
+  return data
+}
+
+/** A downloaded picture as PNG or JPEG: any other kind sharp reads (WebP, GIF, ...) becomes a PNG. */
+async function asPicture(data: Uint8Array): Promise<Uint8Array> {
+  try {
+    if (sniff(data)) {
+      await sharp(data).metadata()
+      return data
+    }
+    return new Uint8Array(await sharp(data).png().toBuffer())
+  } catch {
+    throw new Error('not a picture')
+  }
 }
 
 function dataUrlBytes(url: string): Buffer {

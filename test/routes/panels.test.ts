@@ -1,5 +1,7 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
 import { CODE_VERSION } from '../../src/lib/panel-app/service.js'
 import { createApp } from '../../src/server.js'
@@ -63,7 +65,7 @@ describe('/api/panels', () => {
 
   it('sets the scheduler, in order, and refuses an impossible one', async () => {
     const panel = await addPanel()
-    const plain = { image: null, presentationType: 'mat', presentationConfig: { colour: 'white', margin: 20 }, setAt: null, takenAt: null }
+    const plain = { image: null, url: null, presentationType: 'mat', presentationConfig: { colour: 'white', margin: 20 }, setAt: null, takenAt: null }
     const scheduler = {
       standby: 'wifi',
       entries: [
@@ -236,6 +238,43 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     expect(res.headers.get('Content-Type')).toBe('image/jpeg')
     expect(await sharp(Buffer.from(await res.arrayBuffer())).metadata()).toMatchObject({ width: 2560, height: 1440 })
     expect((await app.request(`/p/${panel.id}/panel/images/other.jpg`)).status).toBe(404)
+  })
+
+  it("downloads a url entry's picture when the panel asks, a different one every time it comes", async () => {
+    // A server giving a new picture at every request.
+    let served = 0
+    const server = createServer(async (req, res) => {
+      served++
+      const png = await sharp({ create: { width: 16, height: 9, channels: 3, background: { r: served * 40, g: 0, b: 0 } } }).png().toBuffer()
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=86400' }).end(png)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/picture`
+      const panel = await addPanel()
+      const put = await app.request(`/api/panels/${panel.id}/scheduler`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ standby: 'wifi', entries: [{ type: 'url', cron: '* * * * *', url }] }),
+      })
+      expect(put.status).toBe(200)
+      const ask = async () => (await (await app.request(`/p/${panel.id}/panel/next?reason=wake&charging=false`)).json()) as { file_id: string; title: string }
+      const first = await ask()
+      expect(first.title).toBe(url)
+      expect((await app.request(`/p/${panel.id}/panel/images/${first.file_id}.jpg`)).status).toBe(200)
+      // Asked again in the same minute: nothing downloaded.
+      const before = served
+      expect((await ask()).file_id).toBe(first.file_id)
+      expect(served).toBe(before)
+      // The entry comes again the next minute: downloaded again, despite the server's max-age.
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 })
+      const second = await ask()
+      expect(served).toBe(before + 1)
+      expect(second.file_id.slice(0, 16)).not.toBe(first.file_id.slice(0, 16))
+    } finally {
+      vi.useRealTimers()
+      server.close()
+    }
   })
 
   it('takes reports sent as text/plain and keeps them per panel', async () => {

@@ -13,6 +13,10 @@ import { DEFAULT_PRESENTATION, type Presentation, presentationOf } from './prese
  * - `image`: at the times its cron expression names (in the server's time
  *   zone) the picture changes, to the entry's own picture (`image`, its file
  *   id), which it must have.
+ * - `url`: like an image entry, but its picture is downloaded from `url`
+ *   anew each time the entry comes (at the panel's first question for it),
+ *   so it can be a different one every time. Until the first download it
+ *   shows nothing; a download that fails keeps the picture of the one before.
  * - `wake`: at its times the panel only wakes, to take a new scheduler or
  *   picture.
  * - `now`: no time; a picture to show from the panel's next wake (`takenAt`,
@@ -21,16 +25,16 @@ import { DEFAULT_PRESENTATION, type Presentation, presentationOf } from './prese
  *   changes.
  *
  * The panel shows the now entry's picture while there is one, else the
- * picture of the latest image entry that has come, as the entry's
+ * picture of the latest image or url entry that has come, as the entry's
  * presentation says (fill the screen, or in a passe-partout).
- * New types (say, `url`: fetch a picture before showing it) are new entries
- * of the same shape.
  */
 
 export const STANDBY = ['deep', 'wifi'] as const
-export const ENTRY_TYPES = ['image', 'wake', 'now'] as const
+export const ENTRY_TYPES = ['image', 'url', 'wake', 'now'] as const
 /** The entries that come at times (cron). */
-export const TIMED_TYPES = ['image', 'wake'] as const satisfies readonly EntryType[]
+export const TIMED_TYPES = ['image', 'url', 'wake'] as const satisfies readonly EntryType[]
+/** The timed entries that change the picture. */
+export const PICTURE_TYPES = ['image', 'url'] as const satisfies readonly EntryType[]
 export const MAX_ENTRIES = 24
 
 export type Standby = (typeof STANDBY)[number]
@@ -43,10 +47,12 @@ interface EntryFields {
   /** The entry's own, while it is stored (0 in a scheduler not stored yet). */
   id: number
   type: EntryType
-  /** When an image or wake entry comes; null for a now entry. */
+  /** When an image, url or wake entry comes; null for a now entry. */
   cron: string | null
-  /** The picture of an image or now entry (its file id); null for a wake entry. */
+  /** The picture of an image or now entry (its file id); null for the others. */
   image: string | null
+  /** Where a url entry downloads its picture from; null for the others. */
+  url: string | null
   /** When a now entry was set; null for the others. */
   setAt: string | null
   /** When the panel took a now entry (in the copy the panel follows; null in the configured scheduler). */
@@ -60,11 +66,11 @@ export interface Scheduler {
 
 /** A new panel: deep sleep, waking every morning at 07:00 (a picture entry needs a picture). */
 export function defaultScheduler(): Scheduler {
-  return { standby: 'deep', entries: [{ id: 0, type: 'wake', cron: '0 7 * * *', image: null, ...DEFAULT_PRESENTATION, setAt: null, takenAt: null }] }
+  return { standby: 'deep', entries: [{ id: 0, type: 'wake', cron: '0 7 * * *', image: null, url: null, ...DEFAULT_PRESENTATION, setAt: null, takenAt: null }] }
 }
 
 /** An entry as stored: an older copy may lack fields, its presentation may be loose. */
-type StoredEntry = EntryFields & { presentationType?: string | null; presentationConfig?: unknown }
+type StoredEntry = Omit<EntryFields, 'url'> & { url?: string | null } & { presentationType?: string | null; presentationConfig?: unknown }
 
 /** A scheduler as stored, filled in where an older copy lacks a field. */
 export function normalizeScheduler(s: { standby: Standby; entries: StoredEntry[] }): Scheduler {
@@ -75,6 +81,7 @@ export function normalizeScheduler(s: { standby: Standby; entries: StoredEntry[]
       type: e.type,
       cron: e.cron ?? null,
       image: e.image ?? null,
+      url: e.url ?? null,
       ...presentationOf(e),
       setAt: e.setAt ?? null,
       takenAt: e.takenAt ?? null,

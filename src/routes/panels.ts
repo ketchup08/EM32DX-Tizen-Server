@@ -266,6 +266,7 @@ export function panelsRoutes(ctx: Context) {
       const input = SchedulerInput.safeParse(body.raw)
       if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
       ctx.apps.setScheduler(id, input.data, body.pictures)
+      void ctx.apps.fetchDue(id) // a new url entry's first picture, for the web UI
       await ctx.apps.wakeForChange(panel, 'its new scheduler')
       return c.json(withStatus(id)!, 200)
     })
@@ -278,6 +279,7 @@ export function panelsRoutes(ctx: Context) {
       const input = EntryInput.safeParse(oneUpload(body.raw, body.pictures))
       if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
       const entry = ctx.apps.addEntry(id, input.data, body.pictures)
+      void ctx.apps.fetchDue(id)
       await ctx.apps.wakeForChange(panel, 'a new scheduler entry')
       return c.json(entry, 201)
     })
@@ -290,6 +292,7 @@ export function panelsRoutes(ctx: Context) {
       const input = EntryInput.safeParse(oneUpload(body.raw, body.pictures))
       if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
       const entry = ctx.apps.updateEntry(id, entryId, input.data, body.pictures)
+      void ctx.apps.fetchDue(id)
       await ctx.apps.wakeForChange(panel, 'a changed scheduler entry')
       return c.json(entry, 200)
     })

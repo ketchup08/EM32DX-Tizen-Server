@@ -19,6 +19,7 @@ const entry = (e: Partial<SchedulerEntry> & Pick<SchedulerEntry, 'type'>): Sched
   id: 0,
   cron: null,
   image: null,
+  url: null,
   ...DEFAULT_PRESENTATION,
   setAt: null,
   takenAt: null,
@@ -139,5 +140,14 @@ describe('scheduler', () => {
     expect(parse({ type: 'now', image: 'abc', cron: '0 7 * * *' })).toBe(false)
     expect(parse({ type: 'now', image: 'abc' }, { type: 'now', upload: 0 })).toBe(false)
     expect(parse({ type: 'wake' })).toBe(false) // an image or wake entry needs a time
+  })
+
+  it('takes a url entry with an http or https URL and a time, and no picture', () => {
+    const parse = (e: object) => SchedulerInputSchema.safeParse({ standby: 'deep', entries: [{ type: 'url', ...e }] })
+    expect(parse({ cron: '0 7 * * *', url: ' https://example.com/a.jpg ' }).data?.entries[0]!.url).toBe('https://example.com/a.jpg')
+    expect(parse({ cron: '0 7 * * *', url: 'http://10.0.0.5/today' }).success).toBe(true)
+    expect(parse({ cron: '0 7 * * *', url: 'ftp://example.com/a.jpg' }).success).toBe(false)
+    expect(parse({ cron: '0 7 * * *', url: 'not a url' }).success).toBe(false)
+    expect(parse({ url: 'https://example.com/a.jpg' }).success).toBe(false)
   })
 })

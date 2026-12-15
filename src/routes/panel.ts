@@ -60,11 +60,14 @@ export function panelRoutes(ctx: Context) {
   // The app's logic, loaded by the signed package at every start.
   routes.get('/app/app.js', (c) => c.body(ctx.apps.appCode(), 200, { 'Content-Type': 'application/javascript', 'Cache-Control': 'no-store' }))
 
-  routes.get('/next', (c) => {
+  routes.get('/next', async (c) => {
     const parsed = HelloQuery.safeParse(c.req.query())
     if (!parsed.success) return c.json({ error: 'Invalid input', issues: parsed.error.issues }, 422)
     const hello: AppHello = parsed.data
-    return c.json(ctx.apps.answer(c.get('panel'), hello))
+    const panel = c.get('panel')
+    // A url entry that has come gets its picture downloaded now, to be shown in this answer.
+    await ctx.apps.fetchDue(panel.id, new Date(), hello.reason === 'start' || hello.reason === 'wake')
+    return c.json(ctx.apps.answer(panel, hello))
   })
 
   // Sent as text/plain (a simple request from the file:// page): JSON with `event`.

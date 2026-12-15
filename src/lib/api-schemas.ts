@@ -4,7 +4,7 @@ import { ROTATIONS, SETTABLE_ROTATIONS } from './rotation.js'
 import { isCron } from './panel-app/cron.js'
 import { DEFAULT_PRESENTATION, MARGIN_MM, MAT_COLOURS, PRESENTATION_TYPES, type PresentationType } from './panel-app/presentation.js'
 import { ENTRY_TYPES, MAX_ENTRIES, STANDBY } from './panel-app/scheduler.js'
-import { certificates, panelPackages, panels, panelState, schedulerEntries, schedulerImages } from './schema.js'
+import { certificates, panelPackages, panels, panelState, schedulerEntries, schedulerImages, urlPictures } from './schema.js'
 
 /*
  * The API's shapes. The ones that mirror a table are derived from it
@@ -82,10 +82,13 @@ export const SchedulerEntrySchema = z
   .object({
     id: entryRow.shape.id.openapi({ description: 'The entry, for changing or removing it alone' }),
     type: entryRow.shape.type.openapi({
-      description: 'image: the picture changes, to its own; wake: the panel only wakes; now: its picture shows from the next wake until the next image entry',
+      description:
+        'image: the picture changes, to its own; url: the picture changes, to one downloaded from its URL anew each time it comes; ' +
+        'wake: the panel only wakes; now: its picture shows from the next wake until the next image or url entry',
     }),
-    cron: entryRow.shape.cron.openapi({ description: 'When an image or wake entry comes; null for a now entry', example: '0 7 * * *' }),
-    image: entryRow.shape.image.openapi({ description: "An image or now entry's picture (a file id, see schedulerImages); null for a wake entry" }),
+    cron: entryRow.shape.cron.openapi({ description: 'When an image, url or wake entry comes; null for a now entry', example: '0 7 * * *' }),
+    image: entryRow.shape.image.openapi({ description: "An image or now entry's picture (a file id, see schedulerImages); null for the others" }),
+    url: entryRow.shape.url.openapi({ description: "Where a url entry's picture is downloaded from (see urlPictures); null for the others" }),
     setAt: entryRow.shape.setAt.openapi({ description: 'When a now entry was set' }),
     takenAt: z.string().nullable().openapi({ description: 'When the panel took a now entry (only in the copy the panel follows)' }),
   })
@@ -110,11 +113,17 @@ export const PackageInfoSchema = createSelectSchema(panelPackages).omit({ panelI
 
 export const ImageInfoSchema = createSelectSchema(schedulerImages).omit({ panelId: true }).openapi('ImageInfo')
 
+/** The picture last downloaded for a url entry's URL. */
+export const UrlPictureSchema = createSelectSchema(urlPictures)
+  .omit({ panelId: true })
+  .extend({ forAt: z.string().openapi({ description: 'The time of the entry it was downloaded for' }) })
+  .openapi('UrlPicture')
+
 /** What the panel shows: which picture, and why. */
 export const ShowingSchema = z
   .object({
     image: ImageInfoSchema,
-    from: z.enum(['now', 'entry', 'default']).openapi({ description: "now: the scheduler's now entry; entry: the latest image entry; default: nothing yet" }),
+    from: z.enum(['now', 'entry', 'default']).openapi({ description: "now: the scheduler's now entry; entry: the latest image or url entry; default: nothing yet" }),
     /** The rendered picture: the file id the panel reports as shown. */
     file: z.string(),
   })
@@ -130,8 +139,10 @@ export const AppStatusSchema = z
     schedulerPending: z.boolean(),
     /** The next picture change by the scheduler the panel follows. */
     nextImageAt: z.string().nullable(),
-    /** The pictures uploaded for image entries. */
+    /** The pictures uploaded for image entries, and downloaded for url entries. */
     schedulerImages: z.array(ImageInfoSchema),
+    /** The picture last downloaded for each url entry's URL (its file id is among schedulerImages). */
+    urlPictures: z.array(UrlPictureSchema),
     package: PackageInfoSchema.nullable(),
     /** The package for the current files, address and certificates is not built yet. */
     packageOutdated: z.boolean(),
@@ -217,7 +228,7 @@ export const EntryInputSchema = z
       .refine(isCron, 'not a five-field cron expression (minute hour day month weekday)')
       .nullable()
       .optional()
-      .openapi({ description: 'When an image or wake entry comes; left out for a now entry', example: '0 7 * * *' }),
+      .openapi({ description: 'When an image, url or wake entry comes; left out for a now entry', example: '0 7 * * *' }),
     image: z.string().nullable().optional().openapi({ description: "Keep a stored picture (its file id, from the status's schedulerImages)" }),
     upload: z
       .number()
@@ -226,14 +237,23 @@ export const EntryInputSchema = z
       .nullable()
       .optional()
       .openapi({ description: 'Show a new picture sent along (its index among the `pictures` files)' }),
+    url: z
+      .string()
+      .trim()
+      .url()
+      .refine((v) => /^https?:/i.test(v), 'only http and https URLs')
+      .nullable()
+      .optional()
+      .openapi({ description: "A url entry's URL: its picture (PNG, JPEG or any other kind, made a PNG) is downloaded from it anew each time the entry comes", example: 'https://example.com/today.jpg' }),
     ...presentationInput,
   })
   .superRefine(checkConfig)
-  .refine((e) => e.type === 'wake' || hasPicture(e), {
+  .refine((e) => e.type === 'wake' || e.type === 'url' || hasPicture(e), {
     message: 'a picture entry needs a picture: a stored one (image) or a new one (upload)',
     path: ['image'],
   })
-  .refine((e) => e.type === 'now' || !!e.cron, { message: 'an image or wake entry needs a time (cron)', path: ['cron'] })
+  .refine((e) => e.type !== 'url' || !!e.url, { message: 'a url entry needs a URL to download its picture from', path: ['url'] })
+  .refine((e) => e.type === 'now' || !!e.cron, { message: 'an image, url or wake entry needs a time (cron)', path: ['cron'] })
   .refine((e) => e.type !== 'now' || !e.cron, { message: 'a now entry has no time', path: ['cron'] })
   .openapi('EntryInput')
 
@@ -252,6 +272,7 @@ export type PanelView = z.infer<typeof PanelSchema>
 export type AppState = z.infer<typeof AppStateSchema>
 export type PackageInfo = z.infer<typeof PackageInfoSchema>
 export type ImageInfo = z.infer<typeof ImageInfoSchema>
+export type UrlPicture = z.infer<typeof UrlPictureSchema>
 export type AppStatus = z.infer<typeof AppStatusSchema>
 export type PanelWithStatus = z.infer<typeof PanelWithStatusSchema>
 export type LogEntry = z.infer<typeof LogEntrySchema>

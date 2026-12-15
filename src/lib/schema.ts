@@ -87,6 +87,8 @@ export const schedulerEntries = sqliteTable(
     cron: text('cron'),
     /** An image or now entry's picture: a file id in scheduler_images. */
     image: text('image'),
+    /** Where a url entry downloads its picture from (each time it comes; see url_pictures). */
+    url: text('url'),
     /** How the picture is shown (panel-app/presentation.ts): the type, and its settings as JSON. */
     presentationType: text('presentation_type', { enum: PRESENTATION_TYPES }).notNull().default(DEFAULT_PRESENTATION.presentationType),
     presentationConfig: text('presentation_config', { mode: 'json' })
@@ -113,6 +115,26 @@ export const schedulerImages = sqliteTable(
     uploadedAt: text('uploaded_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.panelId, t.fileId] })],
+)
+
+/**
+ * The picture last downloaded for each url of a panel's url entries (the
+ * picture itself is in scheduler_images), and the time of the entry it was
+ * downloaded for: an entry that comes later downloads it anew.
+ */
+export const urlPictures = sqliteTable(
+  'url_pictures',
+  {
+    panelId: text('panel_id')
+      .notNull()
+      .references(() => panels.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    fileId: text('file_id').notNull(),
+    /** The time the entry came (or comes, for a panel woken a little early) that it was downloaded for. */
+    forAt: text('for_at').notNull(),
+    fetchedAt: text('fetched_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.panelId, t.url] })],
 )
 
 /** The signed package built for each panel (the .wgt itself is a file). */
