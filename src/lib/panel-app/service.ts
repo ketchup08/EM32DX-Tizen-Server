@@ -560,7 +560,7 @@ export class PanelApps {
         answer.wakes_ms = spare.slice(1).map((a) => a.getTime())
       }
       // The alarms set should the panel go to sleep by itself (unplugged, or its auto sleep).
-      state.wakes = spare.map(iso)
+      state.wakes = spare.map((d) => toIso(d))
       this.save(panel.id, state)
       return answer
     }
