@@ -2,10 +2,9 @@ import { readFileSync } from 'node:fs'
 import { Hono } from 'hono'
 import type { Context } from '../lib/context.js'
 import { HelloSchema, isFreshWake } from '../lib/panel-app/protocol/hello.js'
+import { parseReport, REPORT_BYTES } from '../lib/panel-app/protocol/report.js'
 import { WIDGET } from '../lib/panel-app/service.js'
 import type { Panel } from '../lib/panels/registry.js'
-
-const REPORT_BYTES = 64 * 1024
 
 /**
  * What the panel's app and its launcher call, below /p/<panel id>/panel.
@@ -54,17 +53,7 @@ export function panelRoutes(ctx: Context) {
 
   // Sent as text/plain (a simple request from the file:// page): JSON with `event`.
   routes.post('/report', async (c) => {
-    const body = (await c.req.text()).slice(0, REPORT_BYTES)
-    let data: Record<string, unknown>
-    try {
-      const parsed: unknown = JSON.parse(body)
-      data = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : { body: parsed }
-    } catch {
-      data = { body }
-    }
-    const event = typeof data.event === 'string' ? data.event : ''
-    delete data.event
-    ctx.apps.report(c.get('panel').id, event, data)
+    ctx.apps.report(c.get('panel').id, parseReport((await c.req.text()).slice(0, REPORT_BYTES)))
     return c.json({})
   })
 

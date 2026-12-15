@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
 import type { AppState } from '../../src/lib/panel-app/service.js'
 import { Supervisor } from '../../src/lib/panel-app/supervisor.js'
+import { toReport } from '../../src/lib/panel-app/protocol/report.js'
 import { TIMINGS } from '../../src/lib/panel-app/timings.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { panels } from '../../src/lib/schema.js'
@@ -114,8 +115,8 @@ describe('after an alarm', () => {
     await setup()
     const alarm = Date.now() - 5 * MIN
     given({ asleep: true, standby: false, wakes: [iso(alarm)], sleptAt: iso(alarm - 8 * 60 * MIN) })
-    ctx.apps.report(panel.id, 'sleep', { launch: { ok: true, set: ['07:04:18'] } }, alarm - 8 * 60 * MIN)
-    ctx.apps.report(panel.id, 'launch', { boot: { ok: true, value: 1 } }, alarm + 20_000)
+    ctx.apps.report(panel.id, toReport({ event: 'sleep', launch: { ok: true, set: ['07:04:18'] } }), alarm - 8 * 60 * MIN)
+    ctx.apps.report(panel.id, toReport({ event: 'launch', boot: { ok: true, value: 1 } }), alarm + 20_000)
     await tick()
     expect(sent()).toEqual([])
   })
@@ -151,7 +152,7 @@ describe('the launcher asking', () => {
     await setup()
     const alarm = Date.now() + 60_000 // rings early: the launcher asks before the alarm's time
     given({ asleep: true, standby: false, wakes: [iso(alarm)], sleptAt: iso(alarm - 8 * 60 * MIN) })
-    ctx.apps.report(panel.id, 'sleep', { launch: { ok: true, set: ['07:04:18'] } }, alarm - 8 * 60 * MIN)
+    ctx.apps.report(panel.id, toReport({ event: 'sleep', launch: { ok: true, set: ['07:04:18'] } }), alarm - 8 * 60 * MIN)
     await supervisor.launcherAsked(panel)
     expect(sent()).toEqual([]) // its Tizen alarm starts it
 

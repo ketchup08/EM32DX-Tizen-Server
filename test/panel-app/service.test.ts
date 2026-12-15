@@ -15,6 +15,7 @@ import {
   type SchedulerChange,
 } from '../../src/lib/panel-app/service.js'
 import { type Hello, type HelloReason, isFreshWake } from '../../src/lib/panel-app/protocol/hello.js'
+import { toReport } from '../../src/lib/panel-app/protocol/report.js'
 import { TIMINGS } from '../../src/lib/panel-app/timings.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { panels } from '../../src/lib/schema.js'
@@ -488,18 +489,18 @@ describe('the scheduler', () => {
 
   it('learns the panel clock rate from the app', () => {
     const first = at('2026-11-15T20:52')
-    ctx.apps.report(panel.id, 'clock', { ok: true, value: null, before_s: 400, after_s: 0 }, first)
+    ctx.apps.report(panel.id, toReport({ event: 'clock', ok: true, value: null, before_s: 400, after_s: 0 }), first)
     expect(Date.parse(ctx.apps.state(panel.id).clockSetAt!)).toBe(first)
     expect(ctx.apps.state(panel.id).clockGain).toBeNull() // nothing to count from
     const second = first + 86_400_000
-    ctx.apps.report(panel.id, 'clock', { ok: true, value: null, before_s: 864, after_s: 0 }, second)
+    ctx.apps.report(panel.id, toReport({ event: 'clock', ok: true, value: null, before_s: 864, after_s: 0 }), second)
     expect(ctx.apps.state(panel.id).clockGain).toBeCloseTo(0.01)
     const third = second + 86_400_000
-    ctx.apps.report(panel.id, 'clock', { ok: true, value: null, before_s: 432, after_s: 1 }, third)
+    ctx.apps.report(panel.id, toReport({ event: 'clock', ok: true, value: null, before_s: 432, after_s: 1 }), third)
     expect(ctx.apps.state(panel.id).clockGain).toBeCloseTo(0.0075)
     // Too short to count, or no rate at all: kept.
-    ctx.apps.report(panel.id, 'clock', { ok: true, before_s: 200, after_s: 0 }, third + 3_600_000)
-    ctx.apps.report(panel.id, 'clock', { ok: true, before_s: 99999, after_s: 0 }, third + 9 * 3_600_000)
+    ctx.apps.report(panel.id, toReport({ event: 'clock', ok: true, before_s: 200, after_s: 0 }), third + 3_600_000)
+    ctx.apps.report(panel.id, toReport({ event: 'clock', ok: true, before_s: 99999, after_s: 0 }), third + 9 * 3_600_000)
     expect(ctx.apps.state(panel.id).clockGain).toBeCloseTo(0.0075)
   })
 })
@@ -634,7 +635,7 @@ describe('url entries', () => {
     expect(asked).toHaveLength(2)
     expect(pictureIn(evening)).not.toBe(pictureIn(first))
     // Asking again for the same time downloads nothing.
-    ctx.apps.report(panel.id, 'shown', { file_id: evening.file_id })
+    ctx.apps.report(panel.id, toReport({ event: 'shown', file_id: evening.file_id }))
     expect(pictureIn(await ask('2026-10-28T19:05', { reason: 'poll', charging: true }))).toBe(pictureIn(evening))
     expect(asked).toHaveLength(2)
 
@@ -859,7 +860,7 @@ describe('the battery estimate', () => {
     // The morning's wake: a wake, a picture drawn, a second reading of the run.
     const morning = at('2026-10-29T07:00')
     const answer = ctx.apps.answer(panel, { ...BATTERY, battery: 70 }, morning)
-    ctx.apps.report(panel.id, 'shown', { file_id: answer.file_id }, morning)
+    ctx.apps.report(panel.id, toReport({ event: 'shown', file_id: answer.file_id }), morning)
     const rec = ctx.apps.battery.record(panel.id)
     expect(rec.runs).toHaveLength(1)
     expect(rec.runs[0]!.map((r) => r[1])).toEqual([80, 70])

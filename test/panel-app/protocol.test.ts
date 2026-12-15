@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { HELLO_REASONS, HelloSchema, isFreshWake } from '../../src/lib/panel-app/protocol/hello.js'
+import { parseReport, toReport } from '../../src/lib/panel-app/protocol/report.js'
 
 describe('the hello', () => {
   it('reads the query string, a missing reason as a start', () => {
@@ -18,5 +19,33 @@ describe('the hello', () => {
 
   it('counts a start and an alarm wake as fresh', () => {
     expect(HELLO_REASONS.filter(isFreshWake)).toEqual(['start', 'wake'])
+  })
+})
+
+describe('a report', () => {
+  it('reads the events the server acts on, the body without the event as logged', () => {
+    const sleep = parseReport(JSON.stringify({ event: 'sleep', build: '1.0.3', launch: { ok: true, set: ['07:04'] }, refreshFor: 1_765_000_000_000 }))
+    expect(sleep).toEqual({
+      event: 'sleep',
+      data: { build: '1.0.3', launch: { ok: true, set: ['07:04'] }, refreshFor: 1_765_000_000_000 },
+      known: { event: 'sleep', launch: { ok: true, set: ['07:04'] }, refreshFor: 1_765_000_000_000 },
+      problem: null,
+    })
+    expect(toReport({ event: 'clock', ok: true, value: null, before_s: 400, after_s: 0 }).known).toEqual({ event: 'clock', ok: true, before_s: 400, after_s: 0 })
+  })
+
+  it('never refuses a sleep: what it does not understand there is left out', () => {
+    expect(toReport({ event: 'sleep', launch: 'no alarm API', refreshFor: 'soon' })).toMatchObject({ known: { event: 'sleep' }, problem: null })
+  })
+
+  it('logs other events only, and a known one in a shape not understood with the reason', () => {
+    expect(toReport({ event: 'wifi', ssid: 'x' })).toEqual({ event: 'wifi', data: { ssid: 'x' }, known: null, problem: null })
+    expect(toReport({ event: 'shown', file_id: '' })).toMatchObject({ known: null, problem: expect.stringContaining('file_id') })
+    expect(toReport({ event: 'clock', before_s: '400' })).toMatchObject({ known: null, problem: expect.stringContaining('before_s') })
+  })
+
+  it('logs a body that is not a JSON object as it came', () => {
+    expect(parseReport('not json')).toEqual({ event: '', data: { body: 'not json' }, known: null, problem: null })
+    expect(parseReport('[1]')).toEqual({ event: '', data: { body: [1] }, known: null, problem: null })
   })
 })

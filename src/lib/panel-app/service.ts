@@ -33,6 +33,7 @@ import {
 } from './scheduler.js'
 import { BatteryLog } from './battery-log.js'
 import { formatGap, type Hello, isFreshWake } from './protocol/hello.js'
+import { type KnownReport, logChars, type Report, type ReportOf } from './protocol/report.js'
 import { type Timings, type TimingsChange, withTimings } from './timings.js'
 import { FILL, parsePresentationKey, type Presentation, presentationKey, presentationOf, type PresentationType } from './presentation.js'
 import { LIFT_MOST, liftForLux, renderPicture, type Target } from './render/index.js'
@@ -788,11 +789,8 @@ export class PanelApps {
    * set right (`after_s` ~0). Off since the last time it was set: what it
    * gains per second, the next alarms made up for it.
    */
-  private noteClock(panelId: string, data: Record<string, unknown>, now: number): void {
+  private noteClock(panelId: string, { ok, before_s: before, after_s: after }: ReportOf<'clock'>, now: number): void {
     const state = this.state(panelId)
-    const before = data.before_s
-    const after = data.after_s
-    if (typeof before !== 'number') return
     if (state.clockSetAt !== null) {
       const spent = now - Date.parse(state.clockSetAt)
       if (spent >= this.timings.clock.learnAfterMs) {
@@ -803,7 +801,7 @@ export class PanelApps {
         }
       }
     }
-    if (data.ok === true && typeof after === 'number' && Math.abs(after) < this.timings.clock.setOffMs / 1000) state.clockSetAt = toIso(now)
+    if (ok === true && after !== undefined && Math.abs(after) < this.timings.clock.setOffMs / 1000) state.clockSetAt = toIso(now)
     this.save(panelId, state)
   }
 
@@ -819,28 +817,44 @@ export class PanelApps {
   }
 
   /** What the app did: drew a picture, set its alarm, fell asleep, failed. */
-  report(panelId: string, event: string, data: Record<string, unknown>, now = this.clock.now()): void {
-    const text = JSON.stringify(data).slice(0, event === 'probe' ? 12_000 : 2_000)
+  report(panelId: string, report: Report, now = this.clock.now()): void {
+    const { event, known } = report
+    const text = JSON.stringify(report.data).slice(0, logChars(event))
     this.addLog(panelId, event || 'unknown', text)
     if (event === 'error') this.log(panelId, `app error: ${text.slice(0, 600)}`)
     else if (event !== 'probe') this.log(panelId, `app ${event}: ${text.slice(0, 600)}`)
+    if (report.problem) this.log(panelId, `app ${event} not understood, ignored: ${report.problem}`)
     const runtime = this.runtime(panelId)
-    if (event === 'sleep' || event === 'reboot') runtime.wentDownAt = now
+    if (known?.event === 'sleep' || known?.event === 'reboot') runtime.wentDownAt = now
     else runtime.heardAt = now
-    if (event === 'sleep') {
-      // Down within `timings.wake.downAfterReportMs`; with the Wi-Fi off, Tizen's alarm starts the app at its wake.
-      runtime.sleepReportedAt = now
-      const launch = data.launch as { ok?: unknown; set?: unknown } | undefined
-      runtime.selfStart = launch?.ok === true && Array.isArray(launch.set) && launch.set.length > 0
-      runtime.refreshFor = typeof data.refreshFor === 'number' ? data.refreshFor : null
-    }
-    if (event === 'shown' && typeof data.file_id === 'string' && data.file_id) {
-      const state = this.state(panelId)
-      state.shown = data.file_id
-      this.save(panelId, state)
-      this.battery.drew(panelId)
-    } else if (event === 'clock') {
-      this.noteClock(panelId, data, now)
+    if (known) this.onReport(panelId, known, now)
+  }
+
+  /** What a report the server understands changes. */
+  private onReport(panelId: string, report: KnownReport, now: number): void {
+    switch (report.event) {
+      case 'sleep': {
+        // Down within `timings.wake.downAfterReportMs`; with the Wi-Fi off, Tizen's alarm starts the app at its wake.
+        const runtime = this.runtime(panelId)
+        runtime.sleepReportedAt = now
+        runtime.selfStart = report.launch?.ok === true && (report.launch.set?.length ?? 0) > 0
+        runtime.refreshFor = report.refreshFor ?? null
+        return
+      }
+      case 'reboot':
+        return
+      case 'shown': {
+        const state = this.state(panelId)
+        state.shown = report.file_id
+        this.save(panelId, state)
+        this.battery.drew(panelId)
+        return
+      }
+      case 'clock':
+        this.noteClock(panelId, report, now)
+        return
+      default:
+        report satisfies never
     }
   }
 
