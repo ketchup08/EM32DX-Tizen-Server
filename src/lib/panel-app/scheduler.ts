@@ -36,6 +36,8 @@ export const TIMED_TYPES = ['image', 'url', 'wake'] as const satisfies readonly 
 /** The timed entries that change the picture. */
 export const PICTURE_TYPES = ['image', 'url'] as const satisfies readonly EntryType[]
 export const MAX_ENTRIES = 24
+/** The panel's alarm reaches a week ahead at most (604800 s). */
+export const MAX_AHEAD_MS = 7 * 86_400_000 - 3_600_000
 
 export type Standby = (typeof STANDBY)[number]
 export type EntryType = (typeof ENTRY_TYPES)[number]

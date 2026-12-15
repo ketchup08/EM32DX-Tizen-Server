@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import type { Activity, Reading, Run } from './panel-app/battery.js'
 import type { Rotation } from './rotation.js'
 import { DEFAULT_PRESENTATION, PRESENTATION_TYPES, type PresentationConfigs, type PresentationType } from './panel-app/presentation.js'
 import { ENTRY_TYPES, type Scheduler, STANDBY } from './panel-app/scheduler.js'
@@ -63,6 +64,23 @@ export const panelState = sqliteTable('panel_state', {
   /** What the panel's clock gains per second asleep with the Wi-Fi off, learnt from its "clock" reports. */
   clockGain: real('clock_gain'),
   clockSetAt: text('clock_set_at'),
+})
+
+/**
+ * What each panel does and its battery readings on battery, from which the
+ * cost of each is learnt (panel-app/battery.ts).
+ */
+export const panelBattery = sqliteTable('panel_battery', {
+  panelId: text('panel_id')
+    .primaryKey()
+    .references(() => panels.id, { onDelete: 'cascade' }),
+  activity: text('activity', { mode: 'json' }).$type<Activity>().notNull(),
+  /** Each stretch on battery: `[seconds, level, ...totals]` readings. */
+  runs: text('runs', { mode: 'json' }).$type<Run[]>().notNull().default(sql`'[]'`),
+  /** The last run goes on. */
+  open: integer('open', { mode: 'boolean' }).notNull().default(false),
+  /** The last reading on battery, also when the run did not keep it. */
+  last: text('last', { mode: 'json' }).$type<Reading>(),
 })
 
 /** How each panel sleeps (panel-app/scheduler.ts); its entries are below. */

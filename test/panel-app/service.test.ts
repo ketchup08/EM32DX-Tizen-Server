@@ -838,3 +838,55 @@ describe('PUBLIC_URL', () => {
     expect(() => createContext({ dbPath: ':memory:', env: { PUBLIC_URL: '10.0.0.2:37291' } })).toThrow('PUBLIC_URL')
   })
 })
+
+describe('the battery estimate', () => {
+  it('follows the wakes, sleeps and pictures, and learns from the readings on battery', () => {
+    expect(ctx.apps.status(panel).battery).toBeNull() // no level read yet
+    ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'wake', cron: '0 7 * * *' }] })
+    const evening = at('2026-10-28T20:00')
+    expect(ctx.apps.answer(panel, { ...BATTERY, battery: 80 }, evening).action).toBe('sleep')
+    expect(ctx.apps.battery.record(panel.id).activity).toMatchObject({ mode: 'standby' })
+
+    // Asleep in the network: the level goes down by the hours since the reading.
+    const night = ctx.apps.status(panel, at('2026-10-29T04:00')).battery!
+    expect(night).toMatchObject({ readLevel: 80, readAt: evening.toISOString().replace('.000', '') })
+    expect(night.level!).toBeLessThan(80)
+    expect(night.days).toBeCloseTo(night.level! / night.perDay, 1)
+    expect(night.day.lines[0]!.kind).toBe('standby')
+
+    // The morning's wake: a wake, a picture drawn, a second reading of the run.
+    const morning = at('2026-10-29T07:00')
+    const answer = ctx.apps.answer(panel, { ...BATTERY, battery: 70 }, morning)
+    ctx.apps.report(panel.id, 'shown', { file_id: answer.file_id }, morning)
+    const rec = ctx.apps.battery.record(panel.id)
+    expect(rec.runs).toHaveLength(1)
+    expect(rec.runs[0]!.map((r) => r[1])).toEqual([80, 70])
+    expect(rec.activity.totals[0]).toBeCloseTo(11)
+    expect(rec.activity.totals.slice(3)).toEqual([1, 1])
+    expect(ctx.apps.status(panel, morning).battery).toMatchObject({ readings: 2, level: null, days: expect.any(Number) })
+
+    // On the charger the run ends: days left are not said, a full battery's are.
+    ctx.apps.answer(panel, { reason: 'poll', charging: true, battery: 75 }, at('2026-10-29T12:00'))
+    expect(ctx.apps.battery.record(panel.id).open).toBe(false)
+    expect(ctx.apps.status(panel, at('2026-10-29T12:00')).battery).toMatchObject({ days: null, fullDays: expect.any(Number) })
+  })
+
+  it('counts the wakes over the network for a changed scheduler, not the ones for a missed alarm', async () => {
+    const apps = createContext({
+      dataDir: ctx.apps.panelDir('x').replace(/panels.x$/, ''),
+      dbPath: ':memory:',
+      env: { PUBLIC_URL: URL_ },
+      apps: { log: () => {}, wake: async () => {}, wakeBurst: { everyMs: 5, forMs: 20 } },
+    })
+    const added = apps.panels.add({ name: 'P', host: '10.0.0.9' })
+    apps.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run()
+    const p = apps.panels.get(added.id)!
+    apps.apps.setScheduler(p.id, { standby: 'wifi', entries: [{ type: 'wake', cron: '0 7 * * *' }] })
+    apps.apps.answer(p, { reason: 'wake', charging: false, battery: 80 }, at('2026-10-28T12:00'))
+    expect(await apps.apps.wakeForChange(p, 'its alarm', { extra: false })).toBe(true)
+    expect(apps.apps.battery.record(p.id).activity.sent).toEqual([])
+    expect(await apps.apps.wakeForChange(p, 'a test')).toBe(true)
+    expect(apps.apps.battery.record(p.id).activity.sent).toHaveLength(1)
+    await new Promise((r) => setTimeout(r, 40))
+  })
+})

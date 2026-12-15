@@ -19,6 +19,7 @@ import type { Settings } from '../settings.js'
 import {
   defaultScheduler,
   lastOccurrence,
+  MAX_AHEAD_MS,
   MAX_ENTRIES,
   nextOccurrence,
   normalizeScheduler,
@@ -28,6 +29,7 @@ import {
   type Scheduler,
   type SchedulerEntry,
 } from './scheduler.js'
+import { BatteryLog } from './battery-log.js'
 import { FILL, parsePresentationKey, type Presentation, presentationKey, presentationOf, type PresentationType } from './presentation.js'
 import { LIFT_MOST, liftForLux, renderPicture, type Target } from './render/index.js'
 import { nextVersion, signPackage } from './signing.js'
@@ -54,8 +56,7 @@ export const POLL_S = 10
 // The sleep timings below are Frame's (panel_app.py, power.py), with its reasons.
 /** The next wake is too close to sleep for: ask again after this at least. */
 export const RETRY_S = 15
-/** The panel's alarm reaches a week ahead at most (604800 s). */
-export const MAX_AHEAD_MS = 7 * 86_400_000 - 3_600_000
+export { MAX_AHEAD_MS }
 /** JS keeps running up to ~130 s after goToSleep(), and an alarm due before the panel is really down is lost: never sleep for less. */
 export const MIN_SLEEP_MS = 5 * 60_000
 /** An entry due this soon is this wake's (alarms ring early, the clock runs fast): no new wake for it. */
@@ -258,6 +259,8 @@ export class PanelApps {
   /** The url entries' downloads going on, and the time of the last one that failed, per panel and url. */
   private readonly downloads = new Map<string, { run: Promise<void>; forAt: number }>()
   private readonly downloadFailedAt = new Map<string, number>()
+  /** What each panel does and its battery readings, for the battery estimate. */
+  readonly battery: BatteryLog
 
   constructor(
     private readonly db: Db,
@@ -268,6 +271,7 @@ export class PanelApps {
   ) {
     this.log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`))
     this.wake = options.wake ?? wakePanel
+    this.battery = new BatteryLog(db)
   }
 
   // -- URLs and files -------------------------------------------------------
@@ -450,6 +454,7 @@ export class PanelApps {
       schedulerImages: this.schedulerImages(panel.id),
       urlPictures: this.urlPictures(panel.id),
       showing: this.showing(panel, state, state.scheduler ?? scheduler, now),
+      battery: state.battery === null ? null : this.battery.estimate(panel.id, state.battery, state.charging === false, scheduler, now),
       appUrl,
       code: CODE_VERSION,
     }
@@ -489,6 +494,10 @@ export class PanelApps {
     runtime.sleepReportedAt = null
     runtime.selfStart = false
     runtime.refreshFor = null
+    // Awake (a wake, after a sleep), and the level it read; on the charger the run on battery ends.
+    const onBattery = state.charging === false
+    this.battery.track(panel.id, now, 'awake', onBattery)
+    if (hello.battery !== undefined) this.battery.note(panel.id, now, hello.battery, onBattery)
 
     // From this question on the panel follows the configured scheduler: a copy goes into its state.
     // Just woken (or started): an entry due within the early window is this wake's (see showing).
@@ -566,6 +575,7 @@ export class PanelApps {
     state.standby = !deep
     state.sleptAt = iso(now)
     this.save(panel.id, state)
+    this.battery.track(panel.id, now, deep ? 'deep' : 'standby', onBattery)
     return {
       ...answer,
       action: 'sleep',
@@ -893,6 +903,7 @@ export class PanelApps {
       const state = this.state(panelId)
       state.shown = data.file_id
       this.save(panelId, state)
+      this.battery.drew(panelId)
     } else if (event === 'clock') {
       this.noteClock(panelId, data, now)
     }
@@ -1211,15 +1222,19 @@ export class PanelApps {
    * A panel told to sleep moments ago is still going down: the packets wait
    * until it is (downIn), as packets that came seconds after it went down
    * woke it too soon for the app to notice, and it never asked again (Frame,
-   * 2026-11-01). Whether the packets went out or wait for it.
+   * 2026-11-01). Whether the packets went out or wait for it. `extra`: a wake
+   * the scheduler did not set, counted for the battery estimate (not an alarm
+   * the panel missed).
    */
-  async wakeForChange(panel: Panel, what: string): Promise<boolean> {
+  async wakeForChange(panel: Panel, what: string, { extra = true } = {}): Promise<boolean> {
     const state = this.state(panel.id)
     if (!panel.mac || !state.asleep || !state.standby) return false
     // It asked meanwhile, and took the change then (or the change is undone).
-    return this.sendWake(panel, panel.mac, what, () => {
-      if (this.pending(panel.id)) void this.wakeForChange(panel, what)
+    const sent = await this.sendWake(panel, panel.mac, what, () => {
+      if (this.pending(panel.id)) void this.wakeForChange(panel, what, { extra })
     })
+    if (sent && extra) this.battery.sent(panel.id, new Date())
+    return sent
   }
 
   /**

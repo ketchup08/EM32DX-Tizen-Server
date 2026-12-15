@@ -130,6 +130,53 @@ export const ShowingSchema = z
   .and(PresentationSchema)
   .openapi('Showing')
 
+/** How long the battery lasts (panel-app/battery.ts): the costs learnt from the readings on battery, and a day at the scheduler. */
+export const BatteryEstimateSchema = z
+  .object({
+    perDay: z.number().openapi({ description: 'Percent a day at the scheduler set' }),
+    days: z.number().nullable().openapi({ description: 'Days left on battery; null on the charger' }),
+    daysLow: z.number().nullable(),
+    daysHigh: z.number().nullable(),
+    fullDays: z.number().openapi({ description: 'Days on a full battery' }),
+    fullDaysLow: z.number(),
+    fullDaysHigh: z.number(),
+    hoursMeasured: z.number().openapi({ description: 'Hours on battery behind the costs' }),
+    readings: z.number().int(),
+    costs: z.object({
+      standbyPerDay: z.number().openapi({ description: 'Percent for a day asleep in the network' }),
+      deepPerDay: z.number().openapi({ description: 'Percent for a day asleep with the Wi-Fi off' }),
+      perWake: z.number().openapi({ description: 'Percent for a wake, with the time it keeps the panel up' }),
+      perChange: z.number().openapi({ description: 'Percent for drawing a picture, on top of its wake' }),
+      perChangeWake: z.number(),
+      learnt: z.array(z.number()).openapi({ description: '0 (assumed) to 1 (measured): standby, deep sleep, a wake, a change' }),
+      appAwakeMinutes: z.number(),
+    }),
+    day: z.object({
+      standbyHours: z.number(),
+      deepHours: z.number(),
+      wakes: z.number(),
+      changes: z.number(),
+      sends: z.number().openapi({ description: 'Wakes over the network for a changed scheduler, a day' }),
+      lines: z.array(
+        z.object({
+          kind: z.enum(['standby', 'deep', 'changes', 'wakes', 'sends']),
+          count: z.number().openapi({ description: 'Hours for standby and deep, else times a day' }),
+          each: z.number(),
+          cost: z.number().openapi({ description: 'Percent a day' }),
+        }),
+      ),
+    }),
+    level: z.number().int().nullable().openapi({ description: 'Asleep: the level now as estimated from the last reading on battery' }),
+    readLevel: z.number().int().nullable(),
+    readAt: z.string().nullable(),
+    recent: z.array(z.object({ at: z.string(), level: z.number().int() })).openapi({ description: 'The readings on battery of the last week' }),
+    check: z
+      .object({ hours: z.number(), used: z.number(), expected: z.number() })
+      .nullable()
+      .openapi({ description: 'The last day on battery: percent used against what the costs expected' }),
+  })
+  .openapi('BatteryEstimate')
+
 export const AppStatusSchema = z
   .object({
     state: AppStateSchema,
@@ -148,6 +195,8 @@ export const AppStatusSchema = z
     packageOutdated: z.boolean(),
     /** What the panel shows by the scheduler it follows. */
     showing: ShowingSchema,
+    /** How long the battery lasts; null until the app read its level. */
+    battery: BatteryEstimateSchema.nullable(),
     /** The address set as the launcher's Custom app URL. */
     appUrl: z.string().nullable(),
     /** The version of app.js the server serves. */
@@ -284,3 +333,4 @@ export type SchedulerView = z.infer<typeof SchedulerSchema>
 export type SchedulerInput = z.input<typeof SchedulerInputSchema>
 export type EntryInput = z.input<typeof EntryInputSchema>
 export type Showing = z.infer<typeof ShowingSchema>
+export type BatteryEstimateView = z.infer<typeof BatteryEstimateSchema>

@@ -171,7 +171,7 @@ export class Supervisor {
         // (Frame 2026-11-02). Wake-on-LAN, once for each alarm.
         r.wokenFor = wakeIso
         this.log(panel.id, `the panel did not wake at its alarm at ${wakeIso}: waking it over the network`)
-        await this.apps.wakeForChange(panel, `its alarm at ${wakeIso}`)
+        await this.apps.wakeForChange(panel, `its alarm at ${wakeIso}`, { extra: false })
       }
     }
   }
@@ -324,6 +324,7 @@ export class Supervisor {
       s.wakeAt = s.wakes[0] ?? null
       s.sleptAt = iso(t)
     })
+    this.apps.battery.track(panel.id, new Date(t), 'deep', state.charging === false)
     this.log(panel.id, `the app stays stuck after a reinstall: the panel sleeps deeply now and boots afresh at its next alarm (${state.wakeAt}) or the button`)
   }
 
@@ -342,6 +343,9 @@ export class Supervisor {
       s.wakeAt = s.wakes[0] ?? null
       s.sleptAt = null // down already: the panel did not answer
     })
+    // Since it was last heard from, at the latest: when exactly it went down is not known.
+    const heard = this.apps.runtime(panel.id).heardAt
+    this.apps.battery.track(panel.id, new Date(heard !== null && heard <= t ? heard : t), 'deep', state.charging === false)
     this.log(panel.id, `the app fell silent and the panel does not answer: asleep by itself with the Wi-Fi off, until ${state.wakeAt ?? 'the button'}`)
   }
 
