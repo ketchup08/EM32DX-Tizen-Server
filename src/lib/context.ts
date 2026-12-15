@@ -8,12 +8,15 @@ import { AppConversation } from './panel-app/conversation.js'
 import { AppInstaller } from './panel-app/installer.js'
 import { AppPackages } from './panel-app/packages.js'
 import { PanelDevice } from './panel-app/panel-device.js'
-import { PanelLog } from './panel-app/panel-log.js'
 import { PanelScreen } from './panel-app/panel-screen.js'
 import { PictureLibrary } from './panel-app/picture-library.js'
 import { PicturePruner } from './panel-app/picture-pruner.js'
 import { RenderCache } from './panel-app/render-cache.js'
 import { SchedulerEditor } from './panel-app/scheduler-editor.js'
+import { BatteryRepo } from './panel-app/store/battery-repo.js'
+import { PackageRepo } from './panel-app/store/package-repo.js'
+import { PanelLog } from './panel-app/store/panel-log.js'
+import { PanelStateRepo } from './panel-app/store/panel-state-repo.js'
 import { PictureRepo } from './panel-app/store/picture-repo.js'
 import { SchedulerRepo } from './panel-app/store/scheduler-repo.js'
 import { transactionOf } from './panel-app/store/transaction.js'
@@ -103,7 +106,7 @@ export function createContext(options: ContextOptions = {}): Context {
   const settings = new Settings(env)
   const certs = new CertificateStore(db, dataDir)
   const panels = new PanelRegistry(db)
-  const app = panelApp(db, dataDir, settings, certs, options.app)
+  const app = panelApp(db, dataDir, settings, certs, panels, options.app)
   return {
     dataDir,
     db,
@@ -116,14 +119,21 @@ export function createContext(options: ContextOptions = {}): Context {
 }
 
 /** Wires the panel app's services (the callbacks break the cycles: pruning needs the scheduler and the downloads, which prune after a change). */
-export function panelApp(db: Db, dataDir: string, settings: Settings, certs: CertificateStore, options: PanelAppOptions = {}): PanelApp {
+export function panelApp(
+  db: Db,
+  dataDir: string,
+  settings: Settings,
+  certs: CertificateStore,
+  panels: PanelRegistry,
+  options: PanelAppOptions = {},
+): PanelApp {
   const log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`))
   const clock = options.clock ?? systemClock
   const timings = withTimings(options.timings)
-  const battery = new BatteryLog(db)
-  const packages = new AppPackages(db, dataDir, settings, certs, clock, log)
+  const battery = new BatteryLog(new BatteryRepo(db))
+  const packages = new AppPackages(new PackageRepo(db, dataDir), settings, certs, clock, log)
   const panelLog = new PanelLog(db, clock)
-  const states = new PanelStateStore(db, timings.wake)
+  const states = new PanelStateStore(new PanelStateRepo(db), timings.wake)
   const transaction = transactionOf(db)
   const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock)
   const renders = new RenderCache(dataDir, pictures)
@@ -132,7 +142,7 @@ export function panelApp(db: Db, dataDir: string, settings: Settings, certs: Cer
   const schedulers = new SchedulerEditor(schedulerRepo, pictures, clock, prune)
   const downloads = new UrlPictureRepo(db)
   const urls = new UrlPictureFetcher(downloads, transaction, pictures, panelLog, clock, timings.fetch, log, { download: options.download, stored: prune })
-  const pruner = new PicturePruner(db, schedulerRepo, states, downloads, pictures, renders)
+  const pruner = new PicturePruner(panels, schedulerRepo, states, downloads, pictures, renders)
   const screen = new PanelScreen(pictures, downloads, timings.sleep)
   const wol = new WakeOnLan(
     options.wake ?? wakePanel,
@@ -154,7 +164,7 @@ export function panelApp(db: Db, dataDir: string, settings: Settings, certs: Cer
     log,
     battery,
   )
-  const device = new PanelDevice(db, packages, wol, clock, timings, log, options.mdc)
+  const device = new PanelDevice(panels, packages, wol, clock, timings, log, options.mdc)
   const conversation = new AppConversation({ db, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, battery, panelLog, pruner, clock, timings, log })
   const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log })

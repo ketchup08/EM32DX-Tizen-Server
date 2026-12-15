@@ -20,7 +20,7 @@ describe('install', () => {
   })
 
   /** The panel's apps, talking MDC to the fake panel. */
-  const apps = () => panelApp(ctx.db, ctx.dataDir, ctx.settings, ctx.certs, { mdc: { port: fake!.port, commandIntervalMs: 0, timeoutMs: 1000 }, log: () => {} })
+  const apps = () => panelApp(ctx.db, ctx.dataDir, ctx.settings, ctx.certs, ctx.panels, { mdc: { port: fake!.port, commandIntervalMs: 0, timeoutMs: 1000 }, log: () => {} })
 
   it('reads the MAC, points the launcher at the panel’s app and selects the Custom source', async () => {
     fake = await startFakePanel({

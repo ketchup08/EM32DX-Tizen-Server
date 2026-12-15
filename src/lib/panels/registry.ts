@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { asc, eq, sql } from 'drizzle-orm'
 import type { PanelInput, PanelView } from '../api-schemas.js'
 import type { Db } from '../db.js'
+import type { Rotation } from '../rotation.js'
 import { nowIso } from '../time.js'
 import { defaultScheduler } from '../panel-app/scheduler.js'
 import { SchedulerRepo } from '../panel-app/store/scheduler-repo.js'
@@ -41,6 +42,16 @@ export class PanelRegistry {
     if (!old) throw new PanelError(`no panel ${id}`)
     const { createdAt: _, id: __, ...changes } = { ...old, ...clean(input, old) }
     return this.db.update(panels).set(changes).where(eq(panels.id, id)).returning().get()!
+  }
+
+  /** The screen's rotation, as read over MDC or by the app. */
+  setRotation(id: string, rotation: Rotation): void {
+    this.db.update(panels).set({ rotation }).where(eq(panels.id, id)).run()
+  }
+
+  /** The MAC, as read over MDC: Wake-on-LAN needs it. */
+  setMac(id: string, mac: string): void {
+    this.db.update(panels).set({ mac }).where(eq(panels.id, id)).run()
   }
 
   remove(id: string): boolean {

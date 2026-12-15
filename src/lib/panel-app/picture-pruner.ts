@@ -1,6 +1,4 @@
-import { eq } from 'drizzle-orm'
-import type { Db } from '../db.js'
-import { panels } from '../schema.js'
+import type { PanelRegistry } from '../panels/registry.js'
 import type { PictureLibrary } from './picture-library.js'
 import { presentationOf } from './presentation.js'
 import { liftForLux } from './render/index.js'
@@ -17,7 +15,7 @@ import type { UrlPictureRepo } from './store/url-picture-repo.js'
  */
 export class PicturePruner {
   constructor(
-    private readonly db: Db,
+    private readonly panels: PanelRegistry,
     private readonly schedulers: SchedulerRepo,
     private readonly states: PanelStateStore,
     private readonly downloads: UrlPictureRepo,
@@ -28,7 +26,7 @@ export class PicturePruner {
   prune(panelId: string): void {
     const used = new Set<string>()
     const rendered = new Set<string>()
-    const lift = liftForLux(this.db.select({ roomLux: panels.roomLux }).from(panels).where(eq(panels.id, panelId)).get()?.roomLux)
+    const lift = liftForLux(this.panels.get(panelId)?.roomLux)
     const schedulers = [this.schedulers.get(panelId), this.states.get(panelId).scheduler]
     // Downloads for urls no entry has any more go first; their pictures with them.
     const urls = new Set(schedulers.flatMap((s) => s?.entries ?? []).flatMap((e) => (e.type === 'url' && e.url ? [e.url] : [])))

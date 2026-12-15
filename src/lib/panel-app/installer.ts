@@ -7,7 +7,7 @@ import { toIso } from '../time.js'
 import { PanelAppError } from './errors.js'
 import type { AppPackages } from './packages.js'
 import type { PanelDevice } from './panel-device.js'
-import type { PanelLog } from './panel-log.js'
+import type { PanelLog } from './store/panel-log.js'
 import type { PanelStateStore } from './state-store.js'
 import type { PanelStatus } from './status.js'
 

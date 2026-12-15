@@ -1,15 +1,10 @@
-import { eq } from 'drizzle-orm'
 import type { AppState } from '../api-schemas.js'
-import type { Db } from '../db.js'
-import { panelState } from '../schema.js'
-import { PanelAppError } from './errors.js'
-import { normalizeScheduler } from './scheduler.js'
+import type { PanelStateRepo } from './store/panel-state-repo.js'
 import type { Timings } from './timings.js'
 
 /*
- * What the server knows of a panel's app: its state in the database
- * (`panel_state`, kept across restarts) and its runtime in memory (for the
- * supervisor).
+ * What the server knows of a panel's app: its state (PanelStateRepo, kept
+ * across restarts) and its runtime in memory (for the supervisor).
  */
 
 /**
@@ -67,20 +62,17 @@ export class PanelStateStore {
   private readonly runtimes = new Map<string, AppRuntime>()
 
   constructor(
-    private readonly db: Db,
+    private readonly repo: PanelStateRepo,
     private readonly timings: Timings['wake'],
   ) {}
 
-  /** The app's state; every panel gets its row when it is added (PanelRegistry.add). */
+  /** The app's state. */
   get(panelId: string): AppState {
-    const row = this.db.select().from(panelState).where(eq(panelState.panelId, panelId)).get()
-    if (!row) throw new PanelAppError(`no panel ${panelId}`)
-    const { panelId: _, ...state } = row
-    return { ...state, scheduler: state.scheduler && normalizeScheduler(state.scheduler) }
+    return this.repo.get(panelId)
   }
 
   save(panelId: string, state: AppState): void {
-    this.db.insert(panelState).values({ panelId, ...state }).onConflictDoUpdate({ target: panelState.panelId, set: state }).run()
+    this.repo.put(panelId, state)
   }
 
   /** Changes the panel's stored state (the supervisor's notes: asleep by itself, put down). */

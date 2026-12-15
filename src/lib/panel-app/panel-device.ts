@@ -1,10 +1,7 @@
-import { eq } from 'drizzle-orm'
 import type { Clock } from '../clock.js'
-import type { Db } from '../db.js'
 import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcConnectionError } from '../mdc/index.js'
-import type { Panel } from '../panels/registry.js'
+import type { Panel, PanelRegistry } from '../panels/registry.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
-import { panels } from '../schema.js'
 import { PanelAppError } from './errors.js'
 import type { AppPackages } from './packages.js'
 import type { Timings } from './timings.js'
@@ -21,7 +18,7 @@ export class PanelDevice {
   private readonly sessions = new Map<string, Promise<unknown>>()
 
   constructor(
-    private readonly db: Db,
+    private readonly panels: PanelRegistry,
     private readonly packages: AppPackages,
     private readonly wol: WakeOnLan,
     private readonly clock: Clock,
@@ -84,12 +81,12 @@ export class PanelDevice {
 
   /** Keeps the screen's rotation as read over MDC or by the app. */
   storeRotation(panelId: string, rotation: Rotation): void {
-    this.db.update(panels).set({ rotation }).where(eq(panels.id, panelId)).run()
+    this.panels.setRotation(panelId, rotation)
   }
 
   /** Keeps the panel's MAC as read over MDC: Wake-on-LAN needs it. */
   storeMac(panelId: string, mac: string): void {
-    this.db.update(panels).set({ mac }).where(eq(panels.id, panelId)).run()
+    this.panels.setMac(panelId, mac)
   }
 
   private async open<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, waking: boolean): Promise<T> {

@@ -1,6 +1,3 @@
-import { eq } from 'drizzle-orm'
-import type { Db } from '../db.js'
-import { panelBattery } from '../schema.js'
 import {
   awakePerWake,
   type BatteryEstimate,
@@ -11,30 +8,27 @@ import {
   estimate,
   fit,
   type Mode,
-  newActivity,
-  newRecord,
   noteLevel,
   noteSent,
   sendsPerDay,
 } from './battery.js'
 import type { Scheduler } from './scheduler.js'
+import type { BatteryRepo } from './store/battery-repo.js'
 
 /**
- * Each panel's activity and battery readings (battery.ts), kept in the
- * database. The fit is made anew for each estimate: at most MAX_RUNS runs of
+ * Each panel's activity and battery readings (battery.ts), kept by
+ * BatteryRepo. The fit is made anew for each estimate: at most MAX_RUNS runs of
  * a reading per wake or half hour, and a 5×5 inverse.
  */
 export class BatteryLog {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly repo: BatteryRepo) {}
 
   record(panelId: string): BatteryRecord {
-    const row = this.db.select().from(panelBattery).where(eq(panelBattery.panelId, panelId)).get()
-    if (!row) return newRecord()
-    return { activity: { ...newActivity(), ...row.activity }, runs: row.runs, open: row.open, last: row.last }
+    return this.repo.get(panelId)
   }
 
   private save(panelId: string, rec: BatteryRecord): void {
-    this.db.insert(panelBattery).values({ panelId, ...rec }).onConflictDoUpdate({ target: panelBattery.panelId, set: rec }).run()
+    this.repo.put(panelId, rec)
   }
 
   /** The panel is now `mode` (awake, or asleep in the network or with the Wi-Fi off). */

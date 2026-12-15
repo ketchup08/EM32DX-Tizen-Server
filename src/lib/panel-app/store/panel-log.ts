@@ -1,9 +1,9 @@
 import { and, desc, eq, sql } from 'drizzle-orm'
-import type { LogEntry } from '../api-schemas.js'
-import type { Clock } from '../clock.js'
-import type { Db } from '../db.js'
-import { panelLog } from '../schema.js'
-import { toIso } from '../time.js'
+import type { LogEntry } from '../../api-schemas.js'
+import type { Clock } from '../../clock.js'
+import type { Db } from '../../db.js'
+import { panelLog } from '../../schema.js'
+import { toIso } from '../../time.js'
 
 /** The app's reports (and a few server events: downloads, installs) kept per panel. */
 export const KEEP_LOG = 200

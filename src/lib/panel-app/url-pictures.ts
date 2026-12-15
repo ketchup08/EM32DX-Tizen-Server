@@ -1,7 +1,7 @@
 import type { Clock } from '../clock.js'
 import { toIso } from '../time.js'
 import { asPicture, checkImage } from './image-file.js'
-import type { PanelLog } from './panel-log.js'
+import type { PanelLog } from './store/panel-log.js'
 import type { PictureLibrary } from './picture-library.js'
 import type { Transaction } from './store/transaction.js'
 import type { UrlPictureRepo } from './store/url-picture-repo.js'

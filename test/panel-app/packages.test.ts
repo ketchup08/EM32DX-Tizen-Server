@@ -1,5 +1,4 @@
 import { strFromU8, unzipSync } from 'fflate'
-import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context } from '../../src/lib/context.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
@@ -25,7 +24,7 @@ describe('the package', () => {
     expect(first.version).toBe('2.0.0')
     expect(ctx.packages.ensure(panel)!.version).toBe('2.0.0')
 
-    const zip = unzipSync(readFileSync(ctx.packages.path(panel.id)))
+    const zip = unzipSync(ctx.packages.file(panel.id)!)
     expect(strFromU8(zip['config.js']!)).toContain(`window.FRAME_SERVER = "${URL_}/p/${panel.id}"`)
     expect(strFromU8(zip['config.js']!)).toContain('window.FRAME_BUILD = "2.0.0"')
     expect(strFromU8(zip['config.xml']!)).toContain('version="2.0.0" viewmodes')

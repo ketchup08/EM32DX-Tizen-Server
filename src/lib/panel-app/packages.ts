@@ -1,20 +1,15 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { eq } from 'drizzle-orm'
 import appJs from '../../../panel-app/app.js?raw'
 import configXml from '../../../panel-app/config.xml?raw'
 import indexHtml from '../../../panel-app/index.html?raw'
 import type { PackageInfo } from '../api-schemas.js'
 import type { CertificateStore } from '../certificates/store.js'
 import type { Clock } from '../clock.js'
-import type { Db } from '../db.js'
 import type { Panel } from '../panels/registry.js'
-import { panelPackages } from '../schema.js'
 import type { Settings } from '../settings.js'
 import { toIso } from '../time.js'
-import { panelDir } from './paths.js'
 import { nextVersion, signPackage } from './signing.js'
+import { type PackageRepo, WIDGET } from './store/package-repo.js'
 
 /*
  * The panel's app package and where it is served. The server builds and
@@ -24,7 +19,7 @@ import { nextVersion, signPackage } from './signing.js'
  * need no new package.
  */
 
-export const WIDGET = 'EM32DX'
+export { WIDGET }
 /** The app.js the server serves: a different one makes a running app load it at once. */
 export const CODE_VERSION = createHash('sha256').update(appJs).digest('hex').slice(0, 10)
 
@@ -33,8 +28,7 @@ const ICON = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQV
 
 export class AppPackages {
   constructor(
-    private readonly db: Db,
-    private readonly dataDir: string,
+    private readonly repo: PackageRepo,
     private readonly settings: Settings,
     private readonly certs: CertificateStore,
     private readonly clock: Clock,
@@ -51,8 +45,9 @@ export class AppPackages {
     return `${this.serverUrl(panelId)}/panel/app`
   }
 
-  path(panelId: string): string {
-    return join(panelDir(this.dataDir, panelId), `${WIDGET}.wgt`)
+  /** The package file the launcher downloads; null while there is none. */
+  file(panelId: string): Buffer | null {
+    return this.repo.read(panelId)
   }
 
   /** The app's logic as the server serves it, with its version in front. */
@@ -61,10 +56,7 @@ export class AppPackages {
   }
 
   info(panelId: string): PackageInfo | null {
-    const row = this.db.select().from(panelPackages).where(eq(panelPackages.panelId, panelId)).get()
-    if (!row || !existsSync(this.path(panelId))) return null
-    const { panelId: _, ...info } = row
-    return info
+    return this.repo.get(panelId)
   }
 
   /** What goes into the package: the page, the fallback copy of the logic, config.xml with `version` and where the server is. */
@@ -128,16 +120,8 @@ export class AppPackages {
   private build(panel: Panel, source: string, previous: string | null): PackageInfo {
     const version = nextVersion(previous)
     const data = signPackage(this.files(panel, version), this.certs.identity('author'), this.certs.identity('distributor'))
-    mkdirSync(panelDir(this.dataDir, panel.id), { recursive: true })
-    const tmp = `${this.path(panel.id)}.part`
-    writeFileSync(tmp, data)
-    renameSync(tmp, this.path(panel.id))
     const info: PackageInfo = { version, size: data.length, source, builtAt: toIso(this.clock.now()) }
-    this.db
-      .insert(panelPackages)
-      .values({ panelId: panel.id, ...info })
-      .onConflictDoUpdate({ target: panelPackages.panelId, set: info })
-      .run()
+    this.repo.save(panel.id, info, data)
     this.log(panel.id, `app package ${version} (${data.length} bytes) built and signed`)
     return info
   }

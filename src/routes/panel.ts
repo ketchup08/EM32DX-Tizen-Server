@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { Hono } from 'hono'
 import type { Context } from '../lib/context.js'
 import { HelloSchema, isFreshWake } from '../lib/panel-app/protocol/hello.js'
@@ -34,8 +33,9 @@ export function panelRoutes(ctx: Context) {
 
   routes.get(`/app/${WIDGET}.wgt`, (c) => {
     const panel = c.get('panel')
-    if (!ctx.packages.info(panel.id)) return c.text('no app package yet', 404)
-    return c.body(readFileSync(ctx.packages.path(panel.id)), 200, { 'Content-Type': 'application/widget' })
+    const wgt = ctx.packages.file(panel.id)
+    if (!wgt) return c.text('no app package yet', 404)
+    return c.body(new Uint8Array(wgt), 200, { 'Content-Type': 'application/widget' })
   })
 
   // The app's logic, loaded by the signed package at every start.
