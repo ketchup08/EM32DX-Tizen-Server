@@ -268,9 +268,10 @@ export class PanelApps {
   private readonly runtimes = new Map<string, AppRuntime>()
   /** The MDC session going on, per panel: a panel takes one at a time, and holds a dead one up to a minute. */
   private readonly sessions = new Map<string, Promise<unknown>>()
-  /** The url entries' downloads going on, and the time of the last one that failed, per panel and url. */
-  private readonly downloads = new Map<string, { run: Promise<void>; forAt: number }>()
-  private readonly downloadFailedAt = new Map<string, number>()
+  /** The url entries' downloads going on (and the entry time each is for), per panel and url. */
+  private readonly downloads = new PerPanelUrl<{ run: Promise<void>; forAt: number }>()
+  /** When the last download of each url failed (ms), per panel: tried again FETCH_RETRY_MS later at the earliest. */
+  private readonly downloadFailedAt = new PerPanelUrl<number>()
   /** What each panel does and its battery readings, for the battery estimate. */
   readonly battery: BatteryLog
 
@@ -1029,8 +1030,7 @@ export class PanelApps {
 
   /** Whether a url entry's picture is being downloaded for the panel. */
   downloading(panelId: string): boolean {
-    for (const key of this.downloads.keys()) if (key.startsWith(`${panelId} `)) return true
-    return false
+    return this.downloads.has(panelId)
   }
 
   /**
@@ -1073,11 +1073,10 @@ export class PanelApps {
    * one's: another follows it.
    */
   private fetchUrl(panelId: string, url: string, forAt: Date): Promise<void> {
-    const key = `${panelId} ${url}`
-    const going = this.downloads.get(key)
+    const going = this.downloads.get(panelId, url)
     if (going && going.forAt >= forAt.getTime()) return going.run
     if (going) return going.run.then(() => this.fetchUrl(panelId, url, forAt))
-    const failed = this.downloadFailedAt.get(key)
+    const failed = this.downloadFailedAt.get(panelId, url)
     if (failed !== undefined && Date.now() - failed < FETCH_RETRY_MS) return Promise.resolve()
     const download = this.options.download ?? downloadPicture
     const run = download(url, AbortSignal.timeout(FETCH_TIMEOUT_MS))
@@ -1094,12 +1093,12 @@ export class PanelApps {
             .onConflictDoUpdate({ target: [urlPictures.panelId, urlPictures.url], set: row })
             .run()
         })
-        this.downloadFailedAt.delete(key)
+        this.downloadFailedAt.delete(panelId, url)
         this.log(panelId, `downloaded ${url} (${data.length} bytes, picture ${picture.fileId})`)
         this.pruneSchedulerImages(panelId)
       })
       .catch((err: Error) => {
-        this.downloadFailedAt.set(key, Date.now())
+        this.downloadFailedAt.set(panelId, url, Date.now())
         this.log(panelId, `downloading ${url} failed: ${err.message}`)
         try {
           this.addLog(panelId, 'download', JSON.stringify({ url, error: err.message }))
@@ -1108,9 +1107,9 @@ export class PanelApps {
         }
       })
       .finally(() => {
-        if (this.downloads.get(key)?.run === run) this.downloads.delete(key)
+        if (this.downloads.get(panelId, url)?.run === run) this.downloads.delete(panelId, url)
       })
-    this.downloads.set(key, { run, forAt: forAt.getTime() })
+    this.downloads.set(panelId, url, { run, forAt: forAt.getTime() })
     return run
   }
 
@@ -1486,6 +1485,33 @@ export class PanelApps {
 }
 
 export { MdcError }
+
+/** Values per panel and url (the url entries' downloads). */
+class PerPanelUrl<V> {
+  private readonly byPanel = new Map<string, Map<string, V>>()
+
+  get(panelId: string, url: string): V | undefined {
+    return this.byPanel.get(panelId)?.get(url)
+  }
+
+  set(panelId: string, url: string, value: V): void {
+    let urls = this.byPanel.get(panelId)
+    if (!urls) this.byPanel.set(panelId, (urls = new Map()))
+    urls.set(url, value)
+  }
+
+  delete(panelId: string, url: string): void {
+    const urls = this.byPanel.get(panelId)
+    if (!urls) return
+    urls.delete(url)
+    if (!urls.size) this.byPanel.delete(panelId)
+  }
+
+  /** Whether the panel has any. */
+  has(panelId: string): boolean {
+    return this.byPanel.has(panelId)
+  }
+}
 
 /** A wake under way: waiting until the panel is down (a timeout), or sending magic packets (an interval). */
 interface WakeTimer {
