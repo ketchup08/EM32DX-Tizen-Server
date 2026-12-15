@@ -11,7 +11,8 @@ import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, Showing, Ur
 import type { CertificateStore } from '../certificates/store.js'
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import type { Db } from '../db.js'
-import { nowIso, toIso } from '../time.js'
+import { toIso } from '../time.js'
+import { type Clock, systemClock } from '../clock.js'
 import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcConnectionError, MdcError, wakePanel } from '../mdc/index.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
 import type { Panel } from '../panels/registry.js'
@@ -191,6 +192,8 @@ export interface PanelAppsOptions {
   wake?: (mac: string, host: string) => Promise<void>
   /** For tests: timings other than TIMINGS (the wake bursts' pacing, MDC retries, ...). */
   timings?: TimingsChange
+  /** For tests: the time and timers (default: the system's). */
+  clock?: Clock
   /** For tests: how a url entry's picture is downloaded. */
   download?: (url: string, signal: AbortSignal) => Promise<Uint8Array>
   log?: (panelId: string, message: string) => void
@@ -211,6 +214,8 @@ export class PanelApps {
   /** What each panel does and its battery readings, for the battery estimate. */
   readonly battery: BatteryLog
   readonly timings: Timings
+  /** Where the time and the timers come from. */
+  readonly clock: Clock
 
   constructor(
     private readonly db: Db,
@@ -223,6 +228,12 @@ export class PanelApps {
     this.wake = options.wake ?? wakePanel
     this.battery = new BatteryLog(db)
     this.timings = withTimings(options.timings)
+    this.clock = options.clock ?? systemClock
+  }
+
+  /** Now, as stored. */
+  private nowIso(): string {
+    return toIso(this.clock.now())
   }
 
   // -- URLs and files -------------------------------------------------------
@@ -313,7 +324,7 @@ export class PanelApps {
     const tmp = `${this.packagePath(panel.id)}.part`
     writeFileSync(tmp, data)
     renameSync(tmp, this.packagePath(panel.id))
-    const info: PackageInfo = { version, size: data.length, source, builtAt: nowIso() }
+    const info: PackageInfo = { version, size: data.length, source, builtAt: this.nowIso() }
     this.db
       .insert(panelPackages)
       .values({ panelId: panel.id, ...info })
@@ -356,7 +367,7 @@ export class PanelApps {
    * after the sleep answer, `timings.wake.downAfterReportMs` after the app's sleep
    * report); 0 when it is not going down.
    */
-  downIn(panelId: string, now = Date.now()): number {
+  downIn(panelId: string, now = this.clock.now()): number {
     const state = this.state(panelId)
     const runtime = this.runtime(panelId)
     const ends = [
@@ -384,7 +395,7 @@ export class PanelApps {
     this.db.insert(panelState).values({ panelId, ...state }).onConflictDoUpdate({ target: panelState.panelId, set: state }).run()
   }
 
-  status(panel: Panel, now = new Date()): AppStatus {
+  status(panel: Panel, now = new Date(this.clock.now())): AppStatus {
     const pkg = this.packageInfo(panel.id)
     const source = this.source(panel)
     let appUrl: string | null = null
@@ -415,7 +426,7 @@ export class PanelApps {
   // -- the app's questions --------------------------------------------------
 
   /** What the app shows and does next; it asked, so it is awake. */
-  answer(panel: Panel, hello: AppHello, now = new Date()): NextAnswer {
+  answer(panel: Panel, hello: AppHello, now = new Date(this.clock.now())): NextAnswer {
     this.ensurePackage(panel)
     // The app reads the screen's rotation itself: pictures are laid out for it.
     const rotation = rotationOf(hello.orientation)
@@ -573,7 +584,7 @@ export class PanelApps {
    * uses any more (neither here nor in the scheduler the panel still
    * follows) are removed.
    */
-  setScheduler(panelId: string, input: SchedulerChange, pictures: NewPicture[] = [], at = new Date()): Scheduler {
+  setScheduler(panelId: string, input: SchedulerChange, pictures: NewPicture[] = [], at = new Date(this.clock.now())): Scheduler {
     if (input.entries.length > MAX_ENTRIES) throw new PanelAppError(`at most ${MAX_ENTRIES} entries`)
     if (input.entries.filter((e) => e.type === 'now').length > 1) throw new PanelAppError('at most one now entry')
     const resolve = this.pictures(panelId, pictures)
@@ -589,7 +600,7 @@ export class PanelApps {
    * Adds one entry at the end (with its new picture, if it brings one). A
    * now entry takes the place of the one there was.
    */
-  addEntry(panelId: string, input: EntryChange, pictures: NewPicture[] = [], at = new Date()): SchedulerEntry {
+  addEntry(panelId: string, input: EntryChange, pictures: NewPicture[] = [], at = new Date(this.clock.now())): SchedulerEntry {
     const scheduler = this.scheduler(panelId)
     const oldNow = nowEntry(scheduler)
     if (input.type === 'now' && oldNow) return this.updateEntry(panelId, oldNow.id, input, pictures, at)
@@ -611,7 +622,7 @@ export class PanelApps {
    * Changes one entry, in its place (with its new picture, if it brings
    * one). Turned into a now entry, it takes the place of the one there was.
    */
-  updateEntry(panelId: string, entryId: number, input: EntryChange, pictures: NewPicture[] = [], at = new Date()): SchedulerEntry {
+  updateEntry(panelId: string, entryId: number, input: EntryChange, pictures: NewPicture[] = [], at = new Date(this.clock.now())): SchedulerEntry {
     const scheduler = this.scheduler(panelId)
     const old = scheduler.entries.find((e) => e.id === entryId)
     if (!old) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
@@ -744,7 +755,7 @@ export class PanelApps {
   }
 
   /**
-   * When the panel wakes next: its next entry after `skip`, at most MAX_AHEAD
+   * When the panel wakes next: its next entry after `skip`, at most MAX_AHEAD_MS
    * away. A just woken panel shows an entry due within the early window at
    * once (alarms ring early, and the panel's clock gains in a deep sleep), and
    * so skips it here rather than waking again for it moments later. Any other
@@ -762,8 +773,8 @@ export class PanelApps {
 
   /**
    * Alarms of a sleep with the Wi-Fi off as the app sets them (ms): by the
-   * panel's clock, which gains in that sleep, each ALARM_LEAD early. The app
-   * sets the clock right as it goes to sleep when it is CLOCK_SET_OFF off by
+   * panel's clock, which gains in that sleep, each `timings.clock.alarmLeadMs` early. The app
+   * sets the clock right as it goes to sleep when it is `timings.clock.setOffMs` off by
    * then; else it keeps gaining from the last time it was set.
    */
   private onPanel(state: AppState, alarms: Date[], now: Date): number[] {
@@ -780,7 +791,7 @@ export class PanelApps {
   /**
    * The spare alarms the app on the charger keeps set, so that unplugged
    * (it then sleeps at once, with the Wi-Fi off) it still wakes: its next
-   * wake at least SPARE_LEAD ahead, and in Wi-Fi sleep also the next
+   * wake at least `timings.spare.leadMs` ahead, and in Wi-Fi sleep also the next
    * `timings.spare.count` half hours. Charging is no reason for the panel to stay up
    * either: woken by an alarm or Samsung's screen refresh, it goes back to
    * sleep (Wi-Fi off) after its auto sleep time on the charger too, and
@@ -834,7 +845,7 @@ export class PanelApps {
   }
 
   /** What the app did: drew a picture, set its alarm, fell asleep, failed. */
-  report(panelId: string, event: string, data: Record<string, unknown>, now = new Date()): void {
+  report(panelId: string, event: string, data: Record<string, unknown>, now = new Date(this.clock.now())): void {
     const text = JSON.stringify(data).slice(0, event === 'probe' ? 12_000 : 2_000)
     this.addLog(panelId, event || 'unknown', text)
     if (event === 'error') this.log(panelId, `app error: ${text.slice(0, 600)}`)
@@ -871,7 +882,7 @@ export class PanelApps {
   }
 
   private addLog(panelId: string, event: string, data: string): void {
-    this.db.insert(panelLog).values({ panelId, at: nowIso(), event, data }).run()
+    this.db.insert(panelLog).values({ panelId, at: this.nowIso(), event, data }).run()
     // Keep the latest KEEP_LOG reports per panel.
     const oldest = this.db
       .select({ id: panelLog.id })
@@ -973,18 +984,18 @@ export class PanelApps {
 
   /**
    * Downloads the url entries' pictures that are due: the one of the latest
-   * picture entry that has come (for a panel just woken, within the early
-   * window too, see showing) when it is a url entry not downloaded for that
-   * time yet, and those of url entries never downloaded. So every time a url
-   * entry comes its picture is downloaded anew, and may be a different one.
-   * Waits FETCH_WAIT at most (a longer download goes on). Never throws: a
+   * picture entry that has come (for a panel just woken, `fresh`, within the
+   * early window too, see showing) when it is a url entry not downloaded for
+   * that time yet, and those of url entries never downloaded. So every time a
+   * url entry comes its picture is downloaded anew, and may be a different one.
+   * Waits `timings.fetch.waitMs` at most (a longer download goes on). Never throws: a
    * download that fails is logged, and the picture before it stays.
    */
-  async fetchDue(panelId: string, now = new Date(), woke = false): Promise<void> {
+  async fetchDue(panelId: string, { now = new Date(this.clock.now()), fresh = false }: { now?: Date; fresh?: boolean } = {}): Promise<void> {
     const scheduler = this.scheduler(panelId)
     const entries = scheduler.entries.filter((e) => e.type === 'url' && e.url && e.cron)
     if (!entries.length) return
-    const until = new Date(now.getTime() + (woke ? this.early(scheduler) : 0))
+    const until = new Date(now.getTime() + (fresh ? this.early(scheduler) : 0))
     const since = new Date(now.getTime() - 366 * 86_400_000)
     const done = new Map(this.urlPictures(panelId).map((p) => [p.url, Date.parse(p.forAt)]))
     const due = new Map<string, Date>()
@@ -996,13 +1007,10 @@ export class PanelApps {
     const last = lastOccurrence(scheduler, until, since, PICTURE_TYPES)
     if (last?.entry.type === 'url' && last.entry.url && (done.get(last.entry.url) ?? -Infinity) < last.at.getTime()) due.set(last.entry.url, last.at)
     if (!due.size) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const waited = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, this.timings.fetch.waitMs)
-      timer.unref?.()
-    })
+    let stop: (() => void) | undefined
+    const waited = new Promise<void>((resolve) => (stop = this.clock.setTimeout(resolve, this.timings.fetch.waitMs)))
     await Promise.race([Promise.all([...due].map(([url, forAt]) => this.fetchUrl(panelId, url, forAt))), waited])
-    clearTimeout(timer)
+    stop?.()
   }
 
   /**
@@ -1015,13 +1023,13 @@ export class PanelApps {
     if (going && going.forAt >= forAt.getTime()) return going.run
     if (going) return going.run.then(() => this.fetchUrl(panelId, url, forAt))
     const failed = this.downloadFailedAt.get(panelId, url)
-    if (failed !== undefined && Date.now() - failed < this.timings.fetch.retryMs) return Promise.resolve()
+    if (failed !== undefined && this.clock.now() - failed < this.timings.fetch.retryMs) return Promise.resolve()
     const download = this.options.download ?? ((url: string, signal: AbortSignal) => downloadPicture(url, signal, this.timings.fetch.maxBytes))
     const run = download(url, AbortSignal.timeout(this.timings.fetch.timeoutMs))
       .then(asPicture)
       .then((data) => {
         const picture = { data, title: url, ...checkImage(data) }
-        const fetchedAt = nowIso()
+        const fetchedAt = this.nowIso()
         const row = { fileId: picture.fileId, forAt: toIso(forAt), fetchedAt }
         this.db.transaction(() => {
           this.storeSchedulerImage(panelId, picture)
@@ -1036,7 +1044,7 @@ export class PanelApps {
         this.pruneSchedulerImages(panelId)
       })
       .catch((err: Error) => {
-        this.downloadFailedAt.set(panelId, url, Date.now())
+        this.downloadFailedAt.set(panelId, url, this.clock.now())
         this.log(panelId, `downloading ${url} failed: ${err.message}`)
         try {
           this.addLog(panelId, 'download', JSON.stringify({ url, error: err.message }))
@@ -1055,7 +1063,7 @@ export class PanelApps {
   private storeSchedulerImage(panelId: string, { data, title = '', fileId, ext, mime }: NewPicture & CheckedImage): ImageInfo {
     const dir = join(this.panelDir(panelId), 'scheduler-images')
     mkdirSync(dir, { recursive: true })
-    const info: ImageInfo = { fileId, fileName: `${fileId}.${ext}`, mime, title: title.trim(), uploadedAt: nowIso() }
+    const info: ImageInfo = { fileId, fileName: `${fileId}.${ext}`, mime, title: title.trim(), uploadedAt: this.nowIso() }
     writeFileSync(join(dir, info.fileName), data)
     this.db.insert(schedulerImages).values({ panelId, ...info }).onConflictDoUpdate({ target: [schedulerImages.panelId, schedulerImages.fileId], set: info }).run()
     return info
@@ -1196,7 +1204,7 @@ export class PanelApps {
     const sent = await this.sendWake(panel, panel.mac, what, () => {
       if (this.pending(panel.id)) void this.wakeForChange(panel, what, { extra })
     })
-    if (sent && extra) this.battery.sent(panel.id, new Date())
+    if (sent && extra) this.battery.sent(panel.id, new Date(this.clock.now()))
     return sent
   }
 
@@ -1218,12 +1226,13 @@ export class PanelApps {
     const down = this.downIn(panel.id)
     if (down > 0) {
       const contacts = this.runtime(panel.id).contacts
-      const handle = setTimeout(() => {
-        this.endWakeTimer(panel.id, waiting)
-        if (this.runtime(panel.id).contacts === contacts) again()
-      }, down)
-      handle.unref?.()
-      const waiting: WakeTimer = { kind: 'waiting', cancel: () => clearTimeout(handle) }
+      const waiting: WakeTimer = {
+        kind: 'waiting',
+        cancel: this.clock.setTimeout(() => {
+          this.endWakeTimer(panel.id, waiting)
+          if (this.runtime(panel.id).contacts === contacts) again()
+        }, down),
+      }
       this.startWakeTimer(panel.id, waiting)
       this.log(panel.id, `waking it for ${what} once it is down, in ${Math.ceil(down / 1000)} s`)
       return true
@@ -1236,8 +1245,9 @@ export class PanelApps {
     }
     this.log(panel.id, `woken for ${what}`)
     const { everyMs, burstMs: forMs } = this.timings.wake
-    const since = Date.now()
-    const handle = setInterval(() => {
+    const since = this.clock.now()
+    const sending: WakeTimer = { kind: 'sending', cancel: () => {} }
+    sending.cancel = this.clock.setInterval(() => {
       let asked: boolean
       try {
         const seen = this.state(panel.id).seenAt
@@ -1246,15 +1256,13 @@ export class PanelApps {
         this.endWakeTimer(panel.id, sending) // the panel is gone
         return
       }
-      if (asked || Date.now() - since >= forMs) {
+      if (asked || this.clock.now() - since >= forMs) {
         this.endWakeTimer(panel.id, sending)
         if (!asked) this.log(panel.id, `no answer to ${Math.round(forMs / 1000)} s of magic packets`)
         return
       }
       this.wake(mac, panel.host).catch(() => {})
     }, everyMs)
-    handle.unref?.()
-    const sending: WakeTimer = { kind: 'sending', cancel: () => clearInterval(handle) }
     this.startWakeTimer(panel.id, sending)
     return true
   }
@@ -1309,10 +1317,10 @@ export class PanelApps {
     )
     const runtime = this.runtime(panel.id)
     runtime.unanswered++
-    runtime.kickedAt = Date.now() // a start: the launcher's question right after it needs none
+    runtime.kickedAt = this.clock.now() // a start: the launcher's question right after it needs none
     const state = this.state(panel.id)
     state.asleep = false
-    state.installedAt = nowIso()
+    state.installedAt = this.nowIso()
     this.save(panel.id, state)
     this.addLog(panel.id, 'install', JSON.stringify({ url: this.appUrl(panel.id) }))
     this.log(panel.id, `launcher pointed at ${this.appUrl(panel.id)} and the app started`)
@@ -1399,20 +1407,20 @@ export class PanelApps {
     const send = () =>
       this.wake(mac, panel.host).catch((err: Error) => this.log(panel.id, `Wake-on-LAN failed: ${err.message}`))
     void send()
-    const burst = setInterval(send, this.timings.wake.everyMs)
-    const deadline = Date.now() + this.timings.mdc.wakeWindowMs
+    const stopBurst = this.clock.setInterval(send, this.timings.wake.everyMs)
+    const deadline = this.clock.now() + this.timings.mdc.wakeWindowMs
     try {
       for (;;) {
-        await new Promise((resolve) => setTimeout(resolve, retryMs))
+        await this.clock.sleep(retryMs)
         try {
           await mdc.connect()
           return
         } catch (err) {
-          if (!(err instanceof MdcConnectionError) || Date.now() >= deadline) throw err
+          if (!(err instanceof MdcConnectionError) || this.clock.now() >= deadline) throw err
         }
       }
     } finally {
-      clearInterval(burst)
+      stopBurst()
     }
   }
 

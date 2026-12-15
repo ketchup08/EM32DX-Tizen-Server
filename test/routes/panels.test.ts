@@ -1,20 +1,24 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
 import { CODE_VERSION } from '../../src/lib/panel-app/service.js'
 import { createApp } from '../../src/server.js'
 import { tempDir, testCertificates } from '../helpers/certs.js'
+import { FakeClock } from '../helpers/fake-clock.js'
 
 let ctx: Context
 let app: ReturnType<typeof createApp>
 let cleanup: () => void
+/** The server's time: it only moves when a test moves it. */
+let clock: FakeClock
 
 beforeEach(() => {
   const tmp = tempDir()
   cleanup = tmp.cleanup
-  ctx = createContext({ dataDir: tmp.dir, dbPath: ':memory:', env: { PUBLIC_URL: 'http://10.0.0.2:37291' }, apps: { log: () => {} } })
+  clock = new FakeClock(Date.parse('2026-12-15T10:00:10Z'))
+  ctx = createContext({ dataDir: tmp.dir, dbPath: ':memory:', env: { PUBLIC_URL: 'http://10.0.0.2:37291' }, apps: { log: () => {}, clock } })
   app = createApp(ctx)
 })
 afterEach(() => cleanup())
@@ -267,12 +271,11 @@ describe('/p/<id>/panel (the panel’s app)', () => {
       expect((await ask()).file_id).toBe(first.file_id)
       expect(served).toBe(before)
       // The entry comes again the next minute: downloaded again, despite the server's max-age.
-      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 })
+      await clock.advance(60_000)
       const second = await ask()
       expect(served).toBe(before + 1)
       expect(second.file_id.slice(0, 16)).not.toBe(first.file_id.slice(0, 16))
     } finally {
-      vi.useRealTimers()
       server.close()
     }
   })

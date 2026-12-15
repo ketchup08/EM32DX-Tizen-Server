@@ -8,6 +8,7 @@ import { defaultScheduler, nowEntry, sameScheduler, type Scheduler } from '../..
 import {
   CODE_VERSION,
   DEFAULT_IMAGE_TITLE,
+  isFreshWake,
   MAX_AHEAD_MS,
   NoSuchEntry,
   PanelApps,
@@ -605,7 +606,7 @@ describe('url entries', () => {
   const wifi = (...entries: SchedulerChange['entries']) => ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries })
   /** What the panel's app gets when it asks: the due url pictures downloaded first, as the route does. */
   const ask = async (local: string, hello: Partial<typeof BATTERY> & { reason: string } = BATTERY) => {
-    await ctx.apps.fetchDue(panel.id, at(local), hello.reason === 'wake' || hello.reason === 'start')
+    await ctx.apps.fetchDue(panel.id, { now: at(local), fresh: isFreshWake(hello.reason) })
     return ctx.apps.answer(panel, hello, at(local))
   }
   /** A server giving a different picture at every download. */
@@ -691,10 +692,10 @@ describe('url entries', () => {
     download = () => new Promise((resolve) => (finish = resolve))
     wifi(urlEntry('0 7 * * *'))
     // Not waited for here (the route waits FETCH_WAIT at most).
-    void ctx.apps.fetchDue(panel.id, at('2026-10-28T12:00'))
+    void ctx.apps.fetchDue(panel.id, { now: at('2026-10-28T12:00') })
     expect(ctx.apps.answer(panel, BATTERY, at('2026-10-28T12:00'))).toMatchObject({ action: 'wait', title: DEFAULT_IMAGE_TITLE })
     finish(new Uint8Array(await picture(16, 9)))
-    await ctx.apps.fetchDue(panel.id, at('2026-10-28T12:00'))
+    await ctx.apps.fetchDue(panel.id, { now: at('2026-10-28T12:00') })
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(ctx.apps.answer(panel, BATTERY, at('2026-10-28T12:01'))).toMatchObject({ action: 'sleep', title: URL_A })
   })

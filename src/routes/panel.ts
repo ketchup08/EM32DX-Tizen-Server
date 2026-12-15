@@ -67,7 +67,7 @@ export function panelRoutes(ctx: Context) {
     const hello: AppHello = parsed.data
     const panel = c.get('panel')
     // A url entry that has come gets its picture downloaded now, to be shown in this answer.
-    await ctx.apps.fetchDue(panel.id, new Date(), isFreshWake(hello.reason))
+    await ctx.apps.fetchDue(panel.id, { fresh: isFreshWake(hello.reason) })
     return c.json(ctx.apps.answer(panel, hello))
   })
 

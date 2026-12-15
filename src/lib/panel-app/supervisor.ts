@@ -31,7 +31,7 @@ export interface SupervisorOptions {
 }
 
 export class Supervisor {
-  private timer: ReturnType<typeof setInterval> | null = null
+  private stopTimer: (() => void) | null = null
   private readonly busy = new Set<string>()
   private readonly log: (panelId: string, message: string) => void
   /** The supervisor's timings, from the panels' apps' (PanelApps.timings): one set for both. */
@@ -39,7 +39,7 @@ export class Supervisor {
   /** What the panel's clock gains asleep until its own rate is learnt. */
   private readonly clockGain: number
   /** Before anything was heard since the server started, the app counts as heard then. */
-  private readonly startedAt = Date.now()
+  private readonly startedAt: number
 
   constructor(
     private readonly panels: PanelRegistry,
@@ -48,22 +48,22 @@ export class Supervisor {
   ) {
     this.log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`))
     this.timings = apps.timings.supervisor
+    this.startedAt = apps.clock.now()
     this.clockGain = apps.timings.clock.gain
   }
 
   start(): void {
-    if (this.timer) return
-    this.timer = setInterval(() => void this.tick(), this.timings.tickMs)
-    this.timer.unref?.()
+    if (this.stopTimer) return
+    this.stopTimer = this.apps.clock.setInterval(() => void this.tick(), this.timings.tickMs)
   }
 
   stop(): void {
-    if (this.timer) clearInterval(this.timer)
-    this.timer = null
+    this.stopTimer?.()
+    this.stopTimer = null
   }
 
   /** Looks at every supervised panel once; one look per panel at a time. */
-  async tick(now = new Date()): Promise<void> {
+  async tick(now = new Date(this.apps.clock.now())): Promise<void> {
     await Promise.all(this.panels.list().map((panel) => this.guarded(panel, () => this.check(panel, now.getTime()))))
   }
 
@@ -72,7 +72,7 @@ export class Supervisor {
    * The app is started at once when the server would start it a little later
    * anyway. In the background.
    */
-  launcherAsked(panel: Panel, now = new Date()): Promise<void> {
+  launcherAsked(panel: Panel, now = new Date(this.apps.clock.now())): Promise<void> {
     return this.guarded(panel, () => this.launcherUp(panel, now.getTime()))
   }
 
@@ -191,7 +191,7 @@ export class Supervisor {
    */
   private async kick(panel: Panel, { quiet = false, why = 'was silent' } = {}): Promise<boolean> {
     const r = this.apps.runtime(panel.id)
-    const frozen = r.unanswered >= this.timings.frozenStarts && due(r.reinstalledAt, this.timings.reinstallEveryMs, Date.now())
+    const frozen = r.unanswered >= this.timings.frozenStarts && due(r.reinstalledAt, this.timings.reinstallEveryMs, this.apps.clock.now())
     if (frozen && (await this.reinstall(panel))) return true
     const contacts = r.contacts
     let skipped = false
@@ -225,7 +225,7 @@ export class Supervisor {
     }
     r.unanswered++
     // Started, the launcher asks for the package: no second start for that (as after an install).
-    r.kickedAt = Date.now()
+    r.kickedAt = this.apps.clock.now()
     this.log(panel.id, `the app ${why}: started it over MDC (source was ${source}, ${r.unanswered} without an answer)`)
     return true
   }
@@ -240,7 +240,7 @@ export class Supervisor {
           const info = this.apps.rebuildPackage(panel)
           if (!info) return false
           this.log(panel.id, `the app did not start after ${r.unanswered} starts over MDC: installing it again as ${info.version}`)
-          r.reinstalledAt = Date.now()
+          r.reinstalledAt = this.apps.clock.now()
           r.reinstallPending = true
           r.unanswered = 0
           await this.apps.startApp(mdc, panel.id)
