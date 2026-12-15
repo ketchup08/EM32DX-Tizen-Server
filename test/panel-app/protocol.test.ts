@@ -71,7 +71,7 @@ describe('the answer', () => {
   it('stays with the alarms for a sleep of its own, waits, reboots', () => {
     expect(toWire({ action: 'stay', alarms: [1, 2, 3] }, picture, wire)).toEqual({ ...base, action: 'stay', wait_s: 10, wake_ms: 1, wakes_ms: [2, 3] })
     expect(toWire({ action: 'stay', alarms: [] }, picture, wire)).toEqual({ ...base, action: 'stay', wait_s: 10 })
-    expect(toWire({ action: 'wait', waitS: 15 }, { ...picture, redraw: true }, wire)).toEqual({ ...base, action: 'wait', wait_s: 15, redraw: true })
-    expect(toWire({ action: 'reboot' }, picture, wire)).toEqual({ ...base, action: 'reboot', wait_s: 10 })
+    expect(toWire({ action: 'wait', waitS: 15, why: 'download' }, { ...picture, redraw: true }, wire)).toEqual({ ...base, action: 'wait', wait_s: 15, redraw: true })
+    expect(toWire({ action: 'reboot', version: '1.0.4', tries: 1 }, picture, wire)).toEqual({ ...base, action: 'reboot', wait_s: 10 })
   })
 })

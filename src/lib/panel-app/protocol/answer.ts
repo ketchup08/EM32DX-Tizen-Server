@@ -1,9 +1,10 @@
 import { toIso } from '../../time.js'
+import type { Decision } from '../decide.js'
 
 /*
  * The server's answer to the app's question (the JSON of GET …/panel/next,
  * read by app.js `act`): what it draws and what it does next. Built
- * here only, from what the server decided (Next) and the picture.
+ * here only, from what the server decided (decide.ts) and the picture.
  */
 
 /**
@@ -31,17 +32,6 @@ export interface NextAnswer {
   redraw: boolean
 }
 
-/** What the server decided the app does next. */
-export type Next =
-  /** Stay up and ask again; `alarms` (ms, the panel's clock): set should it go to sleep by itself (on the charger). */
-  | { action: 'stay'; alarms: number[] }
-  /** Draw what there is and ask again in `waitS`. */
-  | { action: 'wait'; waitS: number }
-  /** Restart the panel for the package the server offers. */
-  | { action: 'reboot' }
-  /** Sleep until `wakeAt` (the server's clock); the alarm rings at `alarm` (the panel's clock). */
-  | { action: 'sleep'; wakeAt: number; alarm: number; standby: boolean }
-
 /** The picture the answer draws. */
 export interface AnswerPicture {
   fileId: string
@@ -51,7 +41,7 @@ export interface AnswerPicture {
 }
 
 /** The answer as the app reads it. `pollS`: how soon an app that stays (or reboots) asks again. */
-export function toWire(next: Next, picture: AnswerPicture, { code, pollS }: { code: string; pollS: number }): NextAnswer {
+export function toWire(next: Decision, picture: AnswerPicture, { code, pollS }: { code: string; pollS: number }): NextAnswer {
   const answer: NextAnswer = {
     action: next.action,
     title: picture.title,

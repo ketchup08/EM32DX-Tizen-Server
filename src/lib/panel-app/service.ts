@@ -29,8 +29,9 @@ import {
   type SchedulerEntry,
 } from './scheduler.js'
 import { BatteryLog } from './battery-log.js'
-import { dueDownloads, type Downloads, earlyMs, evaluate, type Current, type Timeline, wakeAfter } from './timeline.js'
-import { type AnswerPicture, type Next, type NextAnswer, toWire } from './protocol/answer.js'
+import { type Current, dueDownloads, type Downloads, evaluate, type Timeline } from './timeline.js'
+import { type AnswerPicture, type NextAnswer, toWire } from './protocol/answer.js'
+import { decideNext, withDecision } from './decide.js'
 import { formatGap, type Hello, isFreshWake } from './protocol/hello.js'
 import { type KnownReport, logChars, type Report, type ReportOf } from './protocol/report.js'
 import { type Timings, type TimingsChange, withTimings } from './timings.js'
@@ -430,54 +431,24 @@ export class PanelApps {
       // here: the app draws by itself when the picture or the orientation changes.
       redraw: hello.reason === 'start' && !!hello.shown,
     }
-    const next = this.next(panel, hello, state, scheduler, timeline, now)
-    this.save(panel.id, state)
-    return toWire(next, picture, { code: CODE_VERSION, pollS: this.timings.answer.pollS })
-  }
-
-  /** What the app does next, and the state that goes with it (saved by `answer`). */
-  private next(panel: Panel, hello: Hello, state: AppState, scheduler: Scheduler, timeline: Timeline, now: number): Next {
-    const pkg = this.packageInfo(panel.id)
-    if (pkg && hello.build && hello.build !== pkg.version && this.rebootDue(state, pkg.version, now)) {
-      state.rebootTries = state.rebootFor === pkg.version ? state.rebootTries + 1 : 1
-      state.rebootFor = pkg.version
-      state.rebootAt = toIso(now)
-      state.asleep = true
-      // Back in a minute; the launcher installs the package at the boot but does not start the
-      // app (Frame, E16): the supervisor does, as after an alarm.
-      state.wakeAt = toIso(now)
-      state.wakes = [toIso(now)]
-      state.shown = null // the boot and the install draw over it
-      this.log(panel.id, `app ${hello.build} reboots the panel to install ${pkg.version}`)
-      return { action: 'reboot' }
-    }
-
-    // Not said this time (the app could not read it): as it was last.
-    if (state.charging === true) {
-      const spare = this.spare(scheduler, now)
-      // The alarms set should the panel go to sleep by itself (unplugged, or its auto sleep).
-      state.wakes = spare.map((d) => toIso(d))
-      return { action: 'stay', alarms: spare }
-    }
-
-    // It skips an entry within the early window only when its picture is the one going up (timeline.ts).
-    const wake = timeline.nextWake
-    // A url entry's picture is still on its way: draw what there is, and ask again for it.
-    if (this.downloading(panel.id)) return { action: 'wait', waitS: this.timings.answer.retryS }
-    if (wake - now < this.timings.sleep.minMs) {
-      // Too close to sleep for: stay up for it.
-      return { action: 'wait', waitS: Math.min(60, Math.max(this.timings.answer.retryS, Math.floor((wake - now) / 1000))) }
-    }
-    // One alarm: the app starts itself at it (its Tizen alarm), so every wake runs the app.
-    const deep = scheduler.standby === 'deep'
-    const alarm = deep ? this.onPanel(state, [wake], now)[0]! : wake
-    state.asleep = true
-    state.wakeAt = toIso(wake)
-    state.wakes = [toIso(wake)]
-    state.standby = !deep
-    state.sleptAt = toIso(now)
-    this.battery.track(panel.id, now, deep ? 'deep' : 'standby', state.charging === false)
-    return { action: 'sleep', wakeAt: wake, alarm, standby: !deep }
+    const decision = decideNext(
+      {
+        now,
+        build: hello.build,
+        offered: this.packageInfo(panel.id)?.version ?? null,
+        charging: state.charging,
+        scheduler,
+        timeline,
+        downloading: this.downloading(panel.id),
+        reboot: { for: state.rebootFor, tries: state.rebootTries, at: state.rebootAt === null ? null : Date.parse(state.rebootAt) },
+        clock: { gain: state.clockGain, setAt: state.clockSetAt === null ? null : Date.parse(state.clockSetAt) },
+      },
+      this.timings,
+    )
+    this.save(panel.id, withDecision(state, decision, now))
+    if (decision.action === 'reboot') this.log(panel.id, `app ${hello.build} reboots the panel to install ${decision.version}`)
+    if (decision.action === 'sleep') this.battery.track(panel.id, now, decision.standby ? 'standby' : 'deep', onBattery)
+    return toWire(decision, picture, { code: CODE_VERSION, pollS: this.timings.answer.pollS })
   }
 
   // -- the scheduler --------------------------------------------------------
@@ -672,43 +643,6 @@ export class PanelApps {
   }
 
   /**
-   * Alarms of a sleep with the Wi-Fi off as the app sets them (ms): by the
-   * panel's clock, which gains in that sleep, each `timings.clock.alarmLeadMs` early. The app
-   * sets the clock right as it goes to sleep when it is `timings.clock.setOffMs` off by
-   * then; else it keeps gaining from the last time it was set.
-   */
-  private onPanel(state: AppState, alarms: number[], now: number): number[] {
-    const gain = state.clockGain ?? this.timings.clock.gain
-    let since = now
-    if (state.clockSetAt !== null) {
-      const setAt = Math.min(Date.parse(state.clockSetAt), now)
-      const off = gain * (now - setAt)
-      if (Math.abs(off) < this.timings.clock.setOffMs) since = setAt
-    }
-    return alarms.map((a) => Math.floor(a - this.timings.clock.alarmLeadMs + gain * (a - since)))
-  }
-
-  /**
-   * The spare alarms the app on the charger keeps set, so that unplugged
-   * (it then sleeps at once, with the Wi-Fi off) it still wakes: its next
-   * wake at least `timings.spare.leadMs` ahead, and in Wi-Fi sleep also the next
-   * `timings.spare.count` half hours. Charging is no reason for the panel to stay up
-   * either: woken by an alarm or Samsung's screen refresh, it goes back to
-   * sleep (Wi-Fi off) after its auto sleep time on the charger too, and
-   * without its next wake among the alarms an entry came at the next half
-   * hour (2026-12-14: 19:45 shown at 20:00).
-   */
-  private spare(scheduler: Scheduler, now: number): number[] {
-    const wake = wakeAfter(scheduler, now, earlyMs(scheduler.standby, this.timings.sleep))
-    const next = wake - now >= this.timings.spare.leadMs ? [wake] : []
-    if (scheduler.standby === 'deep') return next
-    const step = this.timings.spare.everyMs / 1000
-    const first = Math.floor((now + this.timings.spare.leadMs) / 1000 / step) * step + step
-    const halves = Array.from({ length: this.timings.spare.count }, (_, i) => (first + i * step) * 1000)
-    return [...new Set([...next, ...halves])].sort((a, b) => a - b)
-  }
-
-  /**
    * The app's "clock" report: the panel's clock was `before_s` off and was
    * set right (`after_s` ~0). Off since the last time it was set: what it
    * gains per second, the next alarms made up for it.
@@ -727,17 +661,6 @@ export class PanelApps {
     }
     if (ok === true && after !== undefined && Math.abs(after) < this.timings.clock.setOffMs / 1000) state.clockSetAt = toIso(now)
     this.save(panelId, state)
-  }
-
-  /**
-   * Reboot for `version`: once, and again `timings.reboot.retryMs` later while the
-   * app still runs the older one, at most `timings.reboot.tries` times, so a package
-   * that does not install cannot keep the panel rebooting.
-   */
-  private rebootDue(state: AppState, version: string, now: number): boolean {
-    if (state.rebootFor !== version) return true
-    if (state.rebootTries >= this.timings.reboot.tries || state.rebootAt === null) return false
-    return now - Date.parse(state.rebootAt) >= this.timings.reboot.retryMs
   }
 
   /** What the app did: drew a picture, set its alarm, fell asleep, failed. */
