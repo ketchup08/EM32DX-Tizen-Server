@@ -109,10 +109,9 @@ export class PanelDevice {
   /** Magic packets (`timings.wake.everyMs`) while the session is tried again every `retryMs`, until it opens. */
   private async connectWaking(panel: Panel, mac: string, mdc: MdcClient, retryMs: number): Promise<void> {
     this.log(panel.id, 'the panel does not answer MDC: Wake-on-LAN until it does')
-    const send = () => this.wol.packet(mac, panel.host).catch((err: Error) => this.log(panel.id, `Wake-on-LAN failed: ${err.message}`))
-    void send()
-    const stopBurst = this.clock.setInterval(send, this.timings.wake.everyMs)
-    const deadline = this.clock.now() + this.timings.mdc.wakeWindowMs
+    const { wakeWindowMs } = this.timings.mdc
+    const burst = this.wol.burst(panel, mac, { what: 'an MDC session', until: () => false, forMs: wakeWindowMs })
+    const deadline = this.clock.now() + wakeWindowMs
     try {
       for (;;) {
         await this.clock.sleep(retryMs)
@@ -124,7 +123,7 @@ export class PanelDevice {
         }
       }
     } finally {
-      stopBurst()
+      burst.cancel()
     }
   }
 }

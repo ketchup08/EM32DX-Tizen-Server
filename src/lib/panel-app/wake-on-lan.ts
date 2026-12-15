@@ -5,19 +5,18 @@ import { PanelAppError } from './errors.js'
 import type { Timings } from './timings.js'
 
 /*
- * Waking a panel in Wi-Fi standby with magic packets: a burst every
- * `wake.everyMs` until its app asks, `wake.burstMs` at most, one wake per panel
- * at a time. A panel told to sleep moments ago is still going down: the
+ * Waking a panel in Wi-Fi standby with magic packets. One primitive, burst():
+ * a packet every `wake.everyMs` until the caller's condition holds or the
+ * burst's time is up, one burst per panel at a time (a new one replaces the
+ * one going on). A panel told to sleep moments ago is still going down: the
  * packets wait until it is, as packets that came seconds after it went down
  * woke it too soon for the app to notice, and it never asked again (Frame,
  * 2026-11-01).
+ *
+ * Who is woken when is decided here too, from what WakeWatch tells:
+ * wakeForChange (a change for a panel in standby), wakeNow (the web UI's
+ * button); PanelDevice bursts while it retries an MDC session.
  */
-
-/** A wake under way: waiting until the panel is down (a timeout), or sending magic packets (an interval). */
-interface WakeTimer {
-  kind: 'waiting' | 'sending'
-  cancel: Cancel
-}
 
 /** What the wakes need to know of the panel's app. */
 export interface WakeWatch {
@@ -33,9 +32,29 @@ export interface WakeWatch {
   pending(panelId: string): boolean
 }
 
+export interface BurstOptions {
+  /** What the packets are for, for the log. */
+  what: string
+  /** Stops the burst once true; `since`: when the sending started (ms). Checked before every packet but the first; throwing stops it too (the panel is gone). */
+  until: (since: number) => boolean
+  /** Waits this long before the first packet (the panel is still going down). */
+  delayMs?: number
+  /** After the wait: whether the packets are still wanted (no: the burst ends without one). */
+  stillWanted?: () => boolean
+  /** Gives up after this long of sending; default `wake.burstMs`. */
+  forMs?: number
+}
+
+export interface Burst {
+  /** Whether it went out: true once waiting or once the first packet was sent, false when that packet failed. */
+  readonly started: Promise<boolean>
+  /** Stops it, whether it waits or sends. */
+  cancel(): void
+}
+
 export class WakeOnLan {
-  /** The wake going on per panel: waiting for the panel to be down, or sending magic packets. */
-  private readonly timers = new Map<string, WakeTimer>()
+  /** The burst going on per panel: its cancel. */
+  private readonly bursts = new Map<string, Cancel>()
 
   constructor(
     private readonly sendPacket: (mac: string, host: string) => Promise<void>,
@@ -46,59 +65,52 @@ export class WakeOnLan {
     private readonly battery: BatteryLog,
   ) {}
 
-  /** One magic packet to the panel. */
-  packet(mac: string, host: string): Promise<void> {
-    return this.sendPacket(mac, host)
-  }
+  /** Magic packets to the panel at `mac`, replacing a burst going on for it. */
+  burst(panel: Panel, mac: string, { what, until, delayMs = 0, stillWanted = () => true, forMs = this.timings.burstMs }: BurstOptions): Burst {
+    let stop: Cancel = () => {}
+    const cancel: Cancel = () => {
+      stop()
+      if (this.bursts.get(panel.id) === cancel) this.bursts.delete(panel.id)
+    }
+    this.bursts.get(panel.id)?.()
+    this.bursts.set(panel.id, cancel)
+    const going = () => this.bursts.get(panel.id) === cancel
 
-  /**
-   * Magic packets until the app asks, or `again` once a panel that is going
-   * down is down (unless it asked meanwhile). Whether the packets went out or
-   * wait for it.
-   */
-  async wake(panel: Panel, mac: string, what: string, again: () => void): Promise<boolean> {
-    const down = this.watch.downIn(panel.id)
-    if (down > 0) {
-      const contacts = this.watch.contacts(panel.id)
-      const waiting: WakeTimer = {
-        kind: 'waiting',
-        cancel: this.clock.setTimeout(() => {
-          this.end(panel.id, waiting)
-          if (this.watch.contacts(panel.id) === contacts) again()
-        }, down),
+    const send = async (): Promise<boolean> => {
+      try {
+        await this.sendPacket(mac, panel.host)
+      } catch (err) {
+        this.log(panel.id, `Wake-on-LAN failed: ${(err as Error).message}`)
+        cancel()
+        return false
       }
-      this.start(panel.id, waiting)
-      this.log(panel.id, `waking it for ${what} once it is down, in ${Math.ceil(down / 1000)} s`)
+      if (!going()) return true // cancelled while the first packet went out
+      this.log(panel.id, `woken for ${what}`)
+      const since = this.clock.now()
+      stop = this.clock.setInterval(() => {
+        let done: boolean
+        try {
+          done = until(since)
+        } catch {
+          done = true
+        }
+        if (done || this.clock.now() - since >= forMs) {
+          if (!done) this.log(panel.id, `no answer to ${Math.round(forMs / 1000)} s of magic packets`)
+          cancel()
+          return
+        }
+        this.sendPacket(mac, panel.host).catch(() => {})
+      }, this.timings.everyMs)
       return true
     }
-    try {
-      await this.sendPacket(mac, panel.host)
-    } catch (err) {
-      this.log(panel.id, `Wake-on-LAN failed: ${(err as Error).message}`)
-      return false
-    }
-    this.log(panel.id, `woken for ${what}`)
-    const { everyMs, burstMs: forMs } = this.timings
-    const since = this.clock.now()
-    const sending: WakeTimer = { kind: 'sending', cancel: () => {} }
-    sending.cancel = this.clock.setInterval(() => {
-      let asked: boolean
-      try {
-        const seen = this.watch.seenAt(panel.id)
-        asked = seen !== null && seen >= since - 1_000
-      } catch {
-        this.end(panel.id, sending) // the panel is gone
-        return
-      }
-      if (asked || this.clock.now() - since >= forMs) {
-        this.end(panel.id, sending)
-        if (!asked) this.log(panel.id, `no answer to ${Math.round(forMs / 1000)} s of magic packets`)
-        return
-      }
-      this.sendPacket(mac, panel.host).catch(() => {})
-    }, everyMs)
-    this.start(panel.id, sending)
-    return true
+
+    if (delayMs <= 0) return { started: send(), cancel }
+    this.log(panel.id, `waking it for ${what} once it is down, in ${Math.ceil(delayMs / 1000)} s`)
+    stop = this.clock.setTimeout(() => {
+      if (stillWanted()) void send()
+      else cancel()
+    }, delayMs)
+    return { started: Promise.resolve(true), cancel }
   }
 
   /**
@@ -112,9 +124,13 @@ export class WakeOnLan {
    */
   async wakeForChange(panel: Panel, what: string, { extra = true } = {}): Promise<boolean> {
     if (!panel.mac || !this.watch.inStandby(panel.id)) return false
-    const sent = await this.wake(panel, panel.mac, what, () => {
-      if (this.watch.pending(panel.id)) void this.wakeForChange(panel, what, { extra })
-    })
+    const contacts = this.watch.contacts(panel.id)
+    const sent = await this.burst(panel, panel.mac, {
+      what,
+      until: (since) => this.askedSince(panel.id, since),
+      delayMs: this.watch.downIn(panel.id),
+      stillWanted: () => this.watch.contacts(panel.id) === contacts && this.watch.inStandby(panel.id) && this.watch.pending(panel.id),
+    }).started
     if (sent && extra) this.battery.sent(panel.id, this.clock.now())
     return sent
   }
@@ -126,24 +142,24 @@ export class WakeOnLan {
    */
   async wakeNow(panel: Panel): Promise<void> {
     if (!panel.mac) throw new PanelAppError('the MAC is not known yet: install the app once, so it is read over MDC')
-    const again = (): void => void this.wakeNow(panel).catch(() => {})
-    if (!(await this.wake(panel, panel.mac, 'a wake from the web UI', again))) throw new PanelAppError('Wake-on-LAN failed: see the reports')
+    const contacts = this.watch.contacts(panel.id)
+    const burst = this.burst(panel, panel.mac, {
+      what: 'a wake from the web UI',
+      until: (since) => this.askedSince(panel.id, since),
+      delayMs: this.watch.downIn(panel.id),
+      stillWanted: () => this.watch.contacts(panel.id) === contacts,
+    })
+    if (!(await burst.started)) throw new PanelAppError('Wake-on-LAN failed: see the reports')
   }
 
-  /** Whether a wake is under way: magic packets going out, or waiting for the panel to be down first. */
+  /** Whether a burst is under way: magic packets going out, or waiting for the panel to be down first. */
   waking(panelId: string): boolean {
-    return this.timers.has(panelId)
+    return this.bursts.has(panelId)
   }
 
-  /** The panel's wake is now `timer`: the one before it (waiting or sending) stops. */
-  private start(panelId: string, timer: WakeTimer): void {
-    this.timers.get(panelId)?.cancel()
-    this.timers.set(panelId, timer)
-  }
-
-  /** `timer` is over: stopped, and forgotten unless another wake took its place. */
-  private end(panelId: string, timer: WakeTimer): void {
-    timer.cancel()
-    if (this.timers.get(panelId) === timer) this.timers.delete(panelId)
+  /** Whether the app asked since `since` (a second's leeway: it may ask as the first packet goes out); throws for a panel that is gone. */
+  private askedSince(panelId: string, since: number): boolean {
+    const seen = this.watch.seenAt(panelId)
+    return seen !== null && seen >= since - 1_000
   }
 }

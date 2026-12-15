@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
+import type { BatteryLog } from '../../src/lib/panel-app/battery-log.js'
+import { TIMINGS } from '../../src/lib/panel-app/timings.js'
+import { WakeOnLan, type WakeWatch } from '../../src/lib/panel-app/wake-on-lan.js'
+import type { Panel } from '../../src/lib/panels/registry.js'
 import { panels } from '../../src/lib/schema.js'
 import { setup, URL_ } from '../helpers/panel-app.js'
+import { FakeClock } from '../helpers/fake-clock.js'
 import { at } from '../helpers/time.js'
 
 let ctx: Context
@@ -104,4 +109,87 @@ describe('waking on request', () => {
     other.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run()
     await expect(other.wol.wakeNow(other.panels.get(added.id)!)).rejects.toThrow(/Wake-on-LAN failed/)
   })
+})
+
+describe('the burst', () => {
+  const MAC = '28:07:08:EF:18:C5'
+  const P = { id: 'p', host: '10.0.0.9' } as Panel
+  const { everyMs, burstMs } = TIMINGS.wake
+
+  /** A WakeOnLan on a fake clock, counting the packets; `fail`: the network refuses them. */
+  function bursts({ fail = false } = {}) {
+    const clock = new FakeClock(at('2026-10-28T12:00'))
+    const sent: number[] = []
+    const logs: string[] = []
+    const send = async () => {
+      if (fail) throw new Error('no network')
+      sent.push(clock.now())
+    }
+    const watch = {} as WakeWatch // burst() asks nothing of the app
+    const wol = new WakeOnLan(send, watch, clock, TIMINGS.wake, (_, m) => void logs.push(m), {} as BatteryLog)
+    return { wol, clock, sent, logs }
+  }
+
+  it('sends at once, then every second until the condition holds', async () => {
+    const { wol, clock, sent } = bursts()
+    let asked = false
+    expect(await wol.burst(P, MAC, { what: 'a test', until: () => asked }).started).toBe(true)
+    expect(sent).toHaveLength(1)
+    await clock.advance(3 * everyMs)
+    expect(sent).toHaveLength(4)
+    expect(wol.waking('p')).toBe(true)
+    asked = true
+    await clock.advance(5 * everyMs)
+    expect(sent).toHaveLength(4)
+    expect(wol.waking('p')).toBe(false)
+    expect(clock.pending).toBe(0)
+  })
+
+  it('gives up after its time', async () => {
+    const { wol, clock, sent, logs } = bursts()
+    await wol.burst(P, MAC, { what: 'a test', until: () => false, forMs: 5 * everyMs }).started
+    await clock.advance(burstMs)
+    expect(sent).toHaveLength(5)
+    expect(logs.at(-1)).toBe('no answer to 5 s of magic packets')
+    expect(wol.waking('p')).toBe(false)
+  })
+
+  it('is replaced by a new one for the same panel, and stops when cancelled', async () => {
+    const { wol, clock, sent } = bursts()
+    await wol.burst(P, MAC, { what: 'one', until: () => false }).started
+    const second = wol.burst(P, MAC, { what: 'two', until: () => false })
+    await second.started
+    await clock.advance(2 * everyMs)
+    expect(sent).toHaveLength(4) // two first packets, then the second burst's two
+    second.cancel()
+    await clock.advance(5 * everyMs)
+    expect(sent).toHaveLength(4)
+    expect(wol.waking('p')).toBe(false)
+    expect(clock.pending).toBe(0)
+  })
+
+  it('waits first when asked to, and sends nothing when no longer wanted then', async () => {
+    const { wol, clock, sent } = bursts()
+    let wanted = true
+    expect(await wol.burst(P, MAC, { what: 'a test', until: () => false, delayMs: 30_000, stillWanted: () => wanted }).started).toBe(true)
+    await clock.advance(29_000)
+    expect(sent).toEqual([])
+    expect(wol.waking('p')).toBe(true)
+    await clock.advance(1_000)
+    expect(sent).toEqual([clock.now()])
+
+    await wol.burst(P, MAC, { what: 'a test', until: () => false, delayMs: 30_000, stillWanted: () => wanted }).started
+    wanted = false
+    await clock.advance(30_000)
+    expect(sent).toHaveLength(1) // the second one sent nothing
+    expect(wol.waking('p')).toBe(false)
+  })
+
+  it('ends at once when the first packet fails', async () => {
+    const { wol, logs } = bursts({ fail: true })
+    expect(await wol.burst(P, MAC, { what: 'a test', until: () => false }).started).toBe(false)
+    expect(logs).toEqual(['Wake-on-LAN failed: no network'])
+    expect(wol.waking('p')).toBe(false)
+  })
+
 })
