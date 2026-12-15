@@ -6,6 +6,7 @@ import type { NewPicture, PictureLibrary } from './picture-library.js'
 import { presentationKey, presentationOf, type PresentationType } from './presentation.js'
 import { MAX_ENTRIES, nowEntry, type Scheduler, type SchedulerEntry } from './scheduler.js'
 import type { SchedulerRepo } from './store/scheduler-repo.js'
+import type { Transaction } from './store/transaction.js'
 
 /*
  * The panel's configured scheduler as the web UI edits it, with the new
@@ -40,6 +41,7 @@ export interface SchedulerChange {
 export class SchedulerEditor {
   constructor(
     private readonly repo: SchedulerRepo,
+    private readonly transaction: Transaction,
     private readonly pictures: PictureLibrary,
     /** When an edit happens: a now entry's `setAt`. */
     private readonly clock: Clock,
@@ -64,8 +66,10 @@ export class SchedulerEditor {
     const resolve = this.intake(panelId, pictures)
     const oldNow = nowEntry(this.repo.get(panelId))
     const entries = input.entries.map((e, i) => this.entryOf(`entry ${i + 1}`, e, resolve, oldNow, at))
-    resolve.store()
-    this.repo.replace(panelId, { standby: input.standby, entries })
+    this.transaction(() => {
+      resolve.store()
+      this.repo.replace(panelId, { standby: input.standby, entries })
+    })
     this.changed(panelId)
     return this.repo.get(panelId)
   }
@@ -81,8 +85,10 @@ export class SchedulerEditor {
     if (scheduler.entries.length >= MAX_ENTRIES) throw new PanelAppError(`at most ${MAX_ENTRIES} entries`)
     const resolve = this.intake(panelId, pictures)
     const entry = this.entryOf('the entry', input, resolve, null, at)
-    resolve.store()
-    const id = this.repo.append(panelId, entry)
+    const id = this.transaction(() => {
+      resolve.store()
+      return this.repo.append(panelId, entry)
+    })
     this.changed(panelId)
     return { ...entry, id }
   }
@@ -98,8 +104,10 @@ export class SchedulerEditor {
     const resolve = this.intake(panelId, pictures)
     const entry = this.entryOf('the entry', input, resolve, old.type === 'now' ? old : null, at)
     const other = nowEntry(scheduler)
-    resolve.store()
-    this.repo.update(panelId, entryId, entry, { replacingNow: entry.type === 'now' && other && other.id !== entryId ? other.id : undefined })
+    this.transaction(() => {
+      resolve.store()
+      this.repo.update(panelId, entryId, entry, { replacingNow: entry.type === 'now' && other && other.id !== entryId ? other.id : undefined })
+    })
     this.changed(panelId)
     return { ...entry, id: entryId }
   }

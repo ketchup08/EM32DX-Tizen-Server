@@ -1,6 +1,5 @@
 import type { AppState } from '../api-schemas.js'
 import type { Clock } from '../clock.js'
-import type { Db } from '../db.js'
 import type { Panel } from '../panels/registry.js'
 import type { Rotation } from '../rotation.js'
 import { toIso } from '../time.js'
@@ -9,6 +8,7 @@ import { decideNext, withDecision, withHello } from './decide.js'
 import { CODE_VERSION, type AppPackages } from './packages.js'
 import type { PanelDevice } from './panel-device.js'
 import type { PanelLog } from './store/panel-log.js'
+import type { Transaction } from './store/transaction.js'
 import type { PanelScreen } from './panel-screen.js'
 import type { PicturePruner } from './picture-pruner.js'
 import { type AnswerPicture, type NextAnswer, toWire } from './protocol/answer.js'
@@ -29,7 +29,7 @@ import type { UrlPictureFetcher } from './url-pictures.js'
  */
 
 export interface ConversationParts {
-  db: Db
+  transaction: Transaction
   packages: AppPackages
   states: PanelStateStore
   schedulers: SchedulerRepo
@@ -146,7 +146,7 @@ export class AppConversation {
    * scheduler too, and its picture with it.
    */
   private commit(panelId: string, state: AppState, ended: SchedulerEntry | null): void {
-    this.p.db.transaction(() => {
+    this.p.transaction(() => {
       if (ended) this.p.schedulers.removeNowIf(panelId, ended)
       this.p.states.save(panelId, state)
     })

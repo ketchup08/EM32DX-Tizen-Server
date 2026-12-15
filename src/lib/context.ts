@@ -139,7 +139,7 @@ export function panelApp(
   const renders = new RenderCache(dataDir, pictures)
   const prune = (panelId: string): void => pruner.prune(panelId)
   const schedulerRepo = new SchedulerRepo(db)
-  const schedulers = new SchedulerEditor(schedulerRepo, pictures, clock, prune)
+  const schedulers = new SchedulerEditor(schedulerRepo, transaction, pictures, clock, prune)
   const downloads = new UrlPictureRepo(db)
   const urls = new UrlPictureFetcher(downloads, transaction, pictures, panelLog, clock, timings.fetch, log, { download: options.download, stored: prune })
   const pruner = new PicturePruner(panels, schedulerRepo, states, downloads, pictures, renders)
@@ -165,7 +165,7 @@ export function panelApp(
     battery,
   )
   const device = new PanelDevice(panels, packages, wol, clock, timings, log, options.mdc)
-  const conversation = new AppConversation({ db, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, battery, panelLog, pruner, clock, timings, log })
+  const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, battery, panelLog, pruner, clock, timings, log })
   const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log })
   return { clock, timings, battery, packages, panelLog, states, pictures, renders, schedulers, urls, screen, wol, device, conversation, status, installer }
