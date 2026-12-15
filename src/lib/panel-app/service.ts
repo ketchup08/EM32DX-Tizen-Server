@@ -2,21 +2,18 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import sharp from 'sharp'
 import { join } from 'node:path'
-import appJs from '../../../panel-app/app.js?raw'
-import configXml from '../../../panel-app/config.xml?raw'
-import indexHtml from '../../../panel-app/index.html?raw'
 import welcomePortraitPng from '../../../panel-app/welcome-portrait.png?inline'
 import welcomePng from '../../../panel-app/welcome.png?inline'
 import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, Showing, UrlPicture } from '../api-schemas.js'
 import type { CertificateStore } from '../certificates/store.js'
-import { and, asc, desc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import type { Db } from '../db.js'
 import { toIso } from '../time.js'
 import { type Clock, systemClock } from '../clock.js'
 import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcConnectionError, MdcError, wakePanel } from '../mdc/index.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
 import type { Panel } from '../panels/registry.js'
-import { panelLog, panelPackages, panels, panelSchedulers, panelState, schedulerEntries, schedulerImages, urlPictures } from '../schema.js'
+import { panels, panelSchedulers, panelState, schedulerEntries, schedulerImages, urlPictures } from '../schema.js'
 import type { Settings } from '../settings.js'
 import {
   entryColumns,
@@ -37,7 +34,9 @@ import { type KnownReport, logChars, type Report, type ReportOf } from './protoc
 import { type Timings, type TimingsChange, withTimings } from './timings.js'
 import { FILL, parsePresentationKey, type Presentation, presentationKey, presentationOf, type PresentationType } from './presentation.js'
 import { LIFT_MOST, liftForLux, renderPicture, type Target } from './render/index.js'
-import { nextVersion, signPackage } from './signing.js'
+import { AppPackages, CODE_VERSION, WIDGET } from './packages.js'
+import { KEEP_LOG, PanelLog } from './panel-log.js'
+import { panelDir } from './paths.js'
 
 /*
  * The panel's own app (Samsung "Custom" content source), ported from Frame
@@ -54,13 +53,9 @@ import { nextVersion, signPackage } from './signing.js'
  * several alarms and clock-drift correction are not.
  */
 
-export const WIDGET = 'EM32DX'
-export const CODE_VERSION = createHash('sha256').update(appJs).digest('hex').slice(0, 10)
+export { CODE_VERSION, WIDGET }
 export { MAX_AHEAD_MS }
-/** The app's reports kept per panel. */
-export const KEEP_LOG = 200
-// The panel needs an icon; any small PNG will do (1x1 white).
-const ICON = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC', 'base64')
+export { KEEP_LOG }
 const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg' }
 /**
  * What a panel shows until a picture comes (no `now` entry, no image entry
@@ -169,6 +164,8 @@ export class PanelApps {
   readonly timings: Timings
   /** Where the time and the timers come from. */
   readonly clock: Clock
+  readonly packages: AppPackages
+  readonly panelLog: PanelLog
 
   constructor(
     private readonly db: Db,
@@ -182,6 +179,8 @@ export class PanelApps {
     this.battery = new BatteryLog(db)
     this.timings = withTimings(options.timings)
     this.clock = options.clock ?? systemClock
+    this.packages = new AppPackages(db, dataDir, settings, certs, this.clock, this.log)
+    this.panelLog = new PanelLog(db, this.clock)
   }
 
   /** Now, as stored. */
@@ -189,113 +188,42 @@ export class PanelApps {
     return toIso(this.clock.now())
   }
 
-  // -- URLs and files -------------------------------------------------------
+  // -- the package (AppPackages; delegated for now) ------------------------
 
-  /** What the panel's app takes as its server: every request it makes goes below it. */
   serverUrl(panelId: string): string {
-    return `${this.settings.requirePublicUrl()}/p/${panelId}`
+    return this.packages.serverUrl(panelId)
   }
 
-  /** The launcher's Custom app URL: it fetches sssp_config.xml and the package below it. */
   appUrl(panelId: string): string {
-    return `${this.serverUrl(panelId)}/panel/app`
+    return this.packages.appUrl(panelId)
   }
 
   panelDir(panelId: string): string {
-    return join(this.dataDir, 'panels', panelId)
+    return panelDir(this.dataDir, panelId)
   }
 
   packagePath(panelId: string): string {
-    return join(this.panelDir(panelId), `${WIDGET}.wgt`)
+    return this.packages.path(panelId)
   }
 
-  /** The app's logic as the server serves it, with its version in front. */
   appCode(): string {
-    return `window.FRAME_CODE = "${CODE_VERSION}";\n${appJs}`
+    return this.packages.appCode()
   }
-
-  // -- the package ----------------------------------------------------------
 
   packageInfo(panelId: string): PackageInfo | null {
-    const row = this.db.select().from(panelPackages).where(eq(panelPackages.panelId, panelId)).get()
-    if (!row || !existsSync(this.packagePath(panelId))) return null
-    const { panelId: _, ...info } = row
-    return info
+    return this.packages.info(panelId)
   }
 
-  /** What goes into the package: the page, the fallback copy of the logic, config.xml with `version` and where the server is. */
-  packageFiles(panel: Panel, version: string): Record<string, Uint8Array> {
-    const config = configXml.replace(/version="[^"]*" viewmodes/, `version="${version}" viewmodes`)
-    const where = `window.FRAME_SERVER = ${JSON.stringify(this.serverUrl(panel.id))};\nwindow.FRAME_BUILD = ${JSON.stringify(version)};\n`
-    return {
-      'app.js': Buffer.from(appJs),
-      'config.js': Buffer.from(where),
-      'config.xml': Buffer.from(config),
-      'icon.png': ICON,
-      'index.html': Buffer.from(indexHtml),
-    }
-  }
-
-  /** What a package depends on; a change means a new one. Not app.js, which the app loads from the server anyway. */
-  source(panel: Panel): string | null {
-    const fingerprint = this.certs.fingerprint()
-    const url = this.settings.publicUrl
-    if (!fingerprint || !url) return null
-    const digest = createHash('sha256')
-    for (const part of [configXml, indexHtml, `${url}/p/${panel.id}`, fingerprint]) digest.update(createHash('sha256').update(part).digest())
-    return digest.digest('hex').slice(0, 12)
-  }
-
-  /**
-   * The package for the current files, address and certificates, built and
-   * signed when it is missing or out of date (and the certificates and the
-   * public URL are there). A new version makes the app reboot the panel to
-   * install it at its next question.
-   */
   ensurePackage(panel: Panel): PackageInfo | null {
-    const current = this.packageInfo(panel.id)
-    const source = this.source(panel)
-    if (source === null || current?.source === source) return current
-    return this.buildPackage(panel, source, current?.version ?? null)
+    return this.packages.ensure(panel)
   }
 
-  /**
-   * The package again with the next version: the launcher installs it afresh
-   * and starts it, the way out for an app it takes for running but that does
-   * not run (Frame's _reinstall). Null without certificates or public URL.
-   */
   rebuildPackage(panel: Panel): PackageInfo | null {
-    const source = this.source(panel)
-    if (source === null) return null
-    return this.buildPackage(panel, source, this.packageInfo(panel.id)?.version ?? null)
+    return this.packages.rebuild(panel)
   }
 
-  private buildPackage(panel: Panel, source: string, previous: string | null): PackageInfo {
-    const version = nextVersion(previous)
-    const data = signPackage(this.packageFiles(panel, version), this.certs.identity('author'), this.certs.identity('distributor'))
-    mkdirSync(this.panelDir(panel.id), { recursive: true })
-    const tmp = `${this.packagePath(panel.id)}.part`
-    writeFileSync(tmp, data)
-    renameSync(tmp, this.packagePath(panel.id))
-    const info: PackageInfo = { version, size: data.length, source, builtAt: this.nowIso() }
-    this.db
-      .insert(panelPackages)
-      .values({ panelId: panel.id, ...info })
-      .onConflictDoUpdate({ target: panelPackages.panelId, set: info })
-      .run()
-    this.log(panel.id, `app package ${version} (${data.length} bytes) built and signed`)
-    return info
-  }
-
-  /** What the launcher reads to decide whether to install the package. */
   ssspConfig(panelId: string): string | null {
-    const info = this.packageInfo(panelId)
-    if (!info) return null
-    return (
-      '<?xml version="1.0" encoding="UTF-8"?>\n' +
-      `<widget>\n<ver>${info.version}</ver>\n<size>${info.size}</size>\n` +
-      `<widgetname>${WIDGET}</widgetname>\n<webtype>tizen</webtype>\n</widget>\n`
-    )
+    return this.packages.ssspConfig(panelId)
   }
 
   // -- state ----------------------------------------------------------------
@@ -349,11 +277,11 @@ export class PanelApps {
   }
 
   status(panel: Panel, now = this.clock.now()): AppStatus {
-    const pkg = this.packageInfo(panel.id)
-    const source = this.source(panel)
+    const pkg = this.packages.info(panel.id)
+    const source = this.packages.source(panel)
     let appUrl: string | null = null
     try {
-      appUrl = this.appUrl(panel.id)
+      appUrl = this.packages.appUrl(panel.id)
     } catch {
       // no public URL yet
     }
@@ -380,7 +308,7 @@ export class PanelApps {
 
   /** What the app shows and does next; it asked, so it is awake. */
   answer(panel: Panel, hello: Hello, now = this.clock.now()): NextAnswer {
-    this.ensurePackage(panel)
+    this.packages.ensure(panel)
     // The app reads the screen's rotation itself: pictures are laid out for it.
     const rotation = rotationOf(hello.orientation)
     if (rotation !== null && rotation !== panel.rotation) {
@@ -419,7 +347,7 @@ export class PanelApps {
     const picture: AnswerPicture = {
       fileId: showing.file,
       title: showing.image.title,
-      url: `${this.serverUrl(panel.id)}/panel/images/${showing.file}.jpg`,
+      url: `${this.packages.serverUrl(panel.id)}/panel/images/${showing.file}.jpg`,
       // Any start is a new, white page: draw the picture again. A turned screen needs nothing
       // here: the app draws by itself when the picture or the orientation changes.
       redraw: hello.reason === 'start' && !!hello.shown,
@@ -428,7 +356,7 @@ export class PanelApps {
       {
         now,
         build: hello.build,
-        offered: this.packageInfo(panel.id)?.version ?? null,
+        offered: this.packages.info(panel.id)?.version ?? null,
         charging: asked.charging,
         scheduler,
         timeline,
@@ -665,7 +593,7 @@ export class PanelApps {
   report(panelId: string, report: Report, now = this.clock.now()): void {
     const { event, known } = report
     const text = JSON.stringify(report.data).slice(0, logChars(event))
-    this.addLog(panelId, event || 'unknown', text)
+    this.panelLog.add(panelId, event || 'unknown', text)
     if (event === 'error') this.log(panelId, `app error: ${text.slice(0, 600)}`)
     else if (event !== 'probe') this.log(panelId, `app ${event}: ${text.slice(0, 600)}`)
     if (report.problem) this.log(panelId, `app ${event} not understood, ignored: ${report.problem}`)
@@ -704,30 +632,7 @@ export class PanelApps {
   }
 
   events(panelId: string, limit = 50): LogEntry[] {
-    const rows = this.db
-      .select({ at: panelLog.at, event: panelLog.event, data: panelLog.data })
-      .from(panelLog)
-      .where(eq(panelLog.panelId, panelId))
-      .orderBy(desc(panelLog.id))
-      .limit(limit)
-      .all()
-    return rows.map((r) => ({ at: r.at, event: r.event, data: safeJson(r.data) }))
-  }
-
-  private addLog(panelId: string, event: string, data: string): void {
-    this.db.insert(panelLog).values({ panelId, at: this.nowIso(), event, data }).run()
-    // Keep the latest KEEP_LOG reports per panel.
-    const oldest = this.db
-      .select({ id: panelLog.id })
-      .from(panelLog)
-      .where(eq(panelLog.panelId, panelId))
-      .orderBy(desc(panelLog.id))
-      .limit(1)
-      .offset(KEEP_LOG)
-    this.db
-      .delete(panelLog)
-      .where(and(eq(panelLog.panelId, panelId), sql`${panelLog.id} <= (${oldest})`))
-      .run()
+    return this.panelLog.latest(panelId, limit)
   }
 
   // -- pictures -------------------------------------------------------------
@@ -855,7 +760,7 @@ export class PanelApps {
         this.downloadFailedAt.set(panelId, url, this.clock.now())
         this.log(panelId, `downloading ${url} failed: ${err.message}`)
         try {
-          this.addLog(panelId, 'download', JSON.stringify({ url, error: err.message }))
+          this.panelLog.add(panelId, 'download', JSON.stringify({ url, error: err.message }))
         } catch {
           // the panel is gone
         }
@@ -869,7 +774,7 @@ export class PanelApps {
 
   /** A checked picture for an image entry. */
   private storeSchedulerImage(panelId: string, { data, title = '', fileId, ext, mime }: NewPicture & CheckedImage): ImageInfo {
-    const dir = join(this.panelDir(panelId), 'scheduler-images')
+    const dir = join(panelDir(this.dataDir, panelId), 'scheduler-images')
     mkdirSync(dir, { recursive: true })
     const info: ImageInfo = { fileId, fileName: `${fileId}.${ext}`, mime, title: title.trim(), uploadedAt: this.nowIso() }
     writeFileSync(join(dir, info.fileName), data)
@@ -905,9 +810,9 @@ export class PanelApps {
     for (const image of this.schedulerImages(panelId)) {
       if (used.has(image.fileId)) continue
       this.db.delete(schedulerImages).where(and(eq(schedulerImages.panelId, panelId), eq(schedulerImages.fileId, image.fileId))).run()
-      rmSync(join(this.panelDir(panelId), 'scheduler-images', image.fileName), { force: true })
+      rmSync(join(panelDir(this.dataDir, panelId), 'scheduler-images', image.fileName), { force: true })
     }
-    const dir = join(this.panelDir(panelId), 'rendered')
+    const dir = join(panelDir(this.dataDir, panelId), 'rendered')
     if (!existsSync(dir)) return
     for (const name of readdirSync(dir)) if (!rendered.has(name)) rmSync(join(dir, name), { force: true })
   }
@@ -917,7 +822,7 @@ export class PanelApps {
     for (const d of Object.values(DEFAULTS)) if (d.info.fileName === fileName) return { data: d.data, mime: d.info.mime }
     const info = this.schedulerImages(panelId).find((i) => i.fileName === fileName)
     if (!info) return null
-    const path = join(this.panelDir(panelId), 'scheduler-images', info.fileName)
+    const path = join(panelDir(this.dataDir, panelId), 'scheduler-images', info.fileName)
     return existsSync(path) ? { data: readFileSync(path), mime: info.mime } : null
   }
 
@@ -964,7 +869,7 @@ export class PanelApps {
     const lift = Number(m?.[5] ?? 0)
     const source = m && presentation && size && lift <= LIFT_MOST && this.pictureSource(panelId, m[1]!)
     if (!source) return null
-    const dir = join(this.panelDir(panelId), 'rendered')
+    const dir = join(panelDir(this.dataDir, panelId), 'rendered')
     const path = join(dir, renderFile(name, target))
     if (existsSync(path)) return readFileSync(path)
     const jpeg = await renderPicture(source, presentation, size.width, size.height, { target, lift })
@@ -1104,7 +1009,7 @@ export class PanelApps {
     this.settings.requirePublicUrl()
     if (!this.certs.present()) throw new PanelAppError('no signing certificates yet: upload them on the Certificates page first')
     if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
-    if (!this.ensurePackage(panel)) throw new PanelAppError('the app package could not be built')
+    if (!this.packages.ensure(panel)) throw new PanelAppError('the app package could not be built')
     await this.session(
       panel,
       async (mdc) => {
@@ -1130,8 +1035,8 @@ export class PanelApps {
     state.asleep = false
     state.installedAt = this.nowIso()
     this.save(panel.id, state)
-    this.addLog(panel.id, 'install', JSON.stringify({ url: this.appUrl(panel.id) }))
-    this.log(panel.id, `launcher pointed at ${this.appUrl(panel.id)} and the app started`)
+    this.panelLog.add(panel.id, 'install', JSON.stringify({ url: this.packages.appUrl(panel.id) }))
+    this.log(panel.id, `launcher pointed at ${this.packages.appUrl(panel.id)} and the app started`)
     return this.status(panel)
   }
 
@@ -1141,7 +1046,7 @@ export class PanelApps {
    * differs, and starts it.
    */
   async startApp(mdc: MdcClient, panelId: string): Promise<void> {
-    await mdc.setCustomAppUrl(this.appUrl(panelId))
+    await mdc.setCustomAppUrl(this.packages.appUrl(panelId))
     await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
   }
 
@@ -1234,7 +1139,7 @@ export class PanelApps {
 
   /** Forgets everything on disk for a removed panel (its rows go with the panel). */
   removeFiles(panelId: string): void {
-    rmSync(this.panelDir(panelId), { recursive: true, force: true })
+    rmSync(panelDir(this.dataDir, panelId), { recursive: true, force: true })
   }
 }
 
@@ -1412,10 +1317,3 @@ function sniff(data: Uint8Array): string | null {
   return null
 }
 
-function safeJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return text
-  }
-}
