@@ -23,7 +23,10 @@ import { MAX_AHEAD_MS, nextOccurrence, PICTURE_TYPES, type Scheduler } from './s
 
 /** What is counted, in this order everywhere: hours asleep in the network, hours asleep without the Wi-Fi, hours awake, wakes, pictures drawn. */
 export const FEATURES = ['standbyH', 'deepH', 'awakeH', 'wakes', 'changes'] as const
+export type Feature = (typeof FEATURES)[number]
 const K = FEATURES.length
+/** Each feature's index in totals and costs: `totals[F.wakes]`. */
+export const F = Object.fromEntries(FEATURES.map((f, i) => [f, i])) as { readonly [f in Feature]: number }
 /**
  * Their cost in percent, until the panel's own readings say otherwise, from
  * Frame's tests (2026-11-05, docs/EXPERIMENTS.md there): network standby
@@ -67,7 +70,7 @@ export const PLAN_DAYS = 7
 export type Mode = 'awake' | 'standby' | 'deep'
 export type LineKind = 'standby' | 'deep' | 'changes' | 'wakes' | 'sends'
 
-/** A reading on battery: `[seconds since 1970, level, ...totals]`. */
+/** A reading on battery: `[seconds since 1970, level, ...totals]` (stored as such; read it with the helpers below). */
 export type Reading = number[]
 /** A stretch on battery: its readings, oldest first. */
 export type Run = Reading[]
@@ -167,6 +170,10 @@ export interface BatteryEstimate {
 // -- arithmetic ---------------------------------------------------------------
 
 const zeros = (): number[] => Array.from({ length: K }, () => 0)
+/** Totals (or costs) with the features given, the others 0: `vector({ awakeH: 0.05, wakes: 1 })`. */
+export function vector(parts: Partial<Record<Feature, number>>): number[] {
+  return FEATURES.map((f) => parts[f] ?? 0)
+}
 const dot = (a: number[], b: number[]): number => a.reduce((s, v, i) => s + v * b[i]!, 0)
 const sub = (a: number[], b: number[]): number[] => a.map((v, i) => v - b[i]!)
 const add = (a: number[], b: number[]): number[] => a.map((v, i) => v + b[i]!)
@@ -198,6 +205,11 @@ export function invert(m: number[][]): number[][] {
 
 const hours = (ms: number): number => Math.max(ms / 3_600_000, 0)
 
+/** A reading's time (seconds since 1970), level and totals. */
+const secondsOf = (r: Reading): number => r[0]!
+const levelOf = (r: Reading): number => r[1]!
+const totalsOf = (r: Reading): number[] => r.slice(2)
+
 function median(values: number[]): number {
   const ordered = [...values].sort((a, b) => a - b)
   const middle = Math.floor(ordered.length / 2)
@@ -218,7 +230,7 @@ export function newRecord(): BatteryRecord {
 export function activityAt(a: Activity, now: Date): number[] {
   const totals = [...a.totals]
   if (a.mode !== null && a.since !== null) {
-    const index = { standby: 0, deep: 1, awake: 2 }[a.mode]
+    const index = { standby: F.standbyH, deep: F.deepH, awake: F.awakeH }[a.mode]
     totals[index]! += hours(now.getTime() - Date.parse(a.since))
   }
   return totals
@@ -238,7 +250,7 @@ export function changeMode(a: Activity, now: Date, mode: Mode, onBattery: boolea
   }
   a.totals = activityAt(a, now)
   const woke = mode === 'awake' && (a.mode === 'standby' || a.mode === 'deep')
-  if (woke) a.totals[3]! += 1
+  if (woke) a.totals[F.wakes]! += 1
   a.woke = woke && onBattery
   a.mode = mode
   a.since = toIso(now.getTime())
@@ -246,7 +258,7 @@ export function changeMode(a: Activity, now: Date, mode: Mode, onBattery: boolea
 }
 
 export function drew(a: Activity): void {
-  a.totals[4]! += 1
+  a.totals[F.changes]! += 1
 }
 
 /** Hours a wake keeps the panel up, on battery. */
@@ -290,19 +302,20 @@ export function noteLevel(rec: BatteryRecord, now: Date, level: number, onBatter
   const row: Reading = [t, level, ...activityAt(rec.activity, now)]
   rec.last = row
   let run = rec.open ? rec.runs[rec.runs.length - 1] : undefined
-  if (run && level > run[run.length - 1]![1]! + CHARGED) run = undefined
+  if (run && level > levelOf(run[run.length - 1]!) + CHARGED) run = undefined
   if (!run) {
     rec.runs.push([row])
     rec.open = true
   } else {
     const last = run[run.length - 1]!
-    if (t - last[0]! < SAMPLE_EVERY_MS / 1000) return true
-    const plateau = run.length >= 2 && run[run.length - 2]![1] === last[1] && last[1] === level
-    if (plateau && t - run[run.length - 2]![0]! < KEEP_EVERY_MS / 1000) run[run.length - 1] = row
+    if (t - secondsOf(last) < SAMPLE_EVERY_MS / 1000) return true
+    const before = run.length >= 2 ? run[run.length - 2]! : null
+    const plateau = before !== null && levelOf(before) === levelOf(last) && levelOf(last) === level
+    if (plateau && t - secondsOf(before) < KEEP_EVERY_MS / 1000) run[run.length - 1] = row
     else run.push(row)
   }
   const oldest = t - KEEP_RUNS_FOR_MS / 1000
-  rec.runs = rec.runs.filter((r) => r[r.length - 1]![0]! >= oldest).slice(-MAX_RUNS)
+  rec.runs = rec.runs.filter((r) => secondsOf(r[r.length - 1]!) >= oldest).slice(-MAX_RUNS)
   return true
 }
 
@@ -313,7 +326,7 @@ export function noteLevel(rec: BatteryRecord, now: Date, level: number, onBatter
  */
 export function offFull(run: Run): Run {
   let first = 0
-  while (first + 1 < run.length && run[first]![1]! >= 100 && run[first + 1]![1]! >= 100) first++
+  while (first + 1 < run.length && levelOf(run[first]!) >= 100 && levelOf(run[first + 1]!) >= 100) first++
   return run.slice(first)
 }
 
@@ -342,8 +355,8 @@ export function fit(runs: Run[]): Fit {
     if (run.length < 2) continue
     const first = run[0]!
     const rest = run.slice(1)
-    const y = rest.map((r) => first[1]! - r[1]!)
-    const x = rest.map((r) => sub(r.slice(2), first.slice(2)))
+    const y = rest.map((r) => levelOf(first) - levelOf(r))
+    const x = rest.map((r) => sub(totalsOf(r), totalsOf(first)))
     const n = y.length
     const sx = x.reduce(add, zeros())
     const sy = y.reduce((s, v) => s + v, 0)
@@ -356,7 +369,7 @@ export function fit(runs: Run[]): Fit {
       target[a]! += (xy - (sx[a]! * sy) / (n + 1)) * w
     }
     const lastX = x[n - 1]!
-    measured += lastX[0]! + lastX[1]! + lastX[2]!
+    measured += lastX[F.standbyH]! + lastX[F.deepH]! + lastX[F.awakeH]!
     readings += n + 1
   }
   const cov = invert(precision)
@@ -371,16 +384,16 @@ export function fit(runs: Run[]): Fit {
  */
 export function sinceReading(rec: BatteryRecord, now: Date, mean: number[]): { last: Reading; used: number } | null {
   const last = rec.last
-  if (last === null || now.getTime() / 1000 < last[0]!) return null
+  if (last === null || now.getTime() / 1000 < secondsOf(last)) return null
   if (rec.activity.mode !== 'standby' && rec.activity.mode !== 'deep') return null // awake, the panel reads its battery itself
-  const done = sub(activityAt(rec.activity, now), last.slice(2)).map((v) => Math.max(v, 0))
+  const done = sub(activityAt(rec.activity, now), totalsOf(last)).map((v) => Math.max(v, 0))
   return { last, used: dot(done, mean) }
 }
 
 /** The readings on battery of the last week, oldest first. */
 export function recent(rec: BatteryRecord, now: Date): { at: string; level: number }[] {
   const oldest = (now.getTime() - RECENT_FOR_MS) / 1000
-  return rec.runs.flatMap((run) => run.filter((r) => r[0]! >= oldest).map((r) => ({ at: toIso(r[0]! * 1000), level: Math.trunc(r[1]!) })))
+  return rec.runs.flatMap((run) => run.filter((r) => secondsOf(r) >= oldest).map((r) => ({ at: toIso(secondsOf(r) * 1000), level: Math.trunc(levelOf(r)) })))
 }
 
 /** The last day of the latest run on battery: the percent it used against what the costs `mean` make of what the panel did. */
@@ -388,12 +401,12 @@ export function check(rec: BatteryRecord, mean: number[]): BatteryCheck | null {
   if (!rec.runs.length) return null
   const run = offFull(rec.runs[rec.runs.length - 1]!)
   const last = run[run.length - 1]!
-  const start = run.find((r) => last[0]! - r[0]! <= CHECK_SPAN_MS / 1000)
-  if (!start || last[0]! - start[0]! < CHECK_MIN_MS / 1000) return null
-  const done = sub(last.slice(2), start.slice(2)).map((v) => Math.max(v, 0))
+  const start = run.find((r) => secondsOf(last) - secondsOf(r) <= CHECK_SPAN_MS / 1000)
+  if (!start || secondsOf(last) - secondsOf(start) < CHECK_MIN_MS / 1000) return null
+  const done = sub(totalsOf(last), totalsOf(start)).map((v) => Math.max(v, 0))
   return {
-    hours: round((last[0]! - start[0]!) / 3600, 1),
-    used: round(start[1]! - last[1]!, 1),
+    hours: round((secondsOf(last) - secondsOf(start)) / 3600, 1),
+    used: round(levelOf(start) - levelOf(last), 1),
     expected: round(dot(done, mean), 1),
   }
 }
@@ -414,7 +427,7 @@ export interface DayPlan {
 }
 
 export function planTotals(plan: DayPlan): number[] {
-  return [plan.change, plan.wake, plan.send].reduce(add, [plan.standbyHours, plan.deepHours, 0, 0, 0])
+  return [plan.change, plan.wake, plan.send].reduce(add, vector({ standbyH: plan.standbyHours, deepH: plan.deepHours }))
 }
 
 export function planLines(plan: DayPlan, mean: number[]): BatteryLine[] {
@@ -423,8 +436,8 @@ export function planLines(plan: DayPlan, mean: number[]): BatteryLine[] {
     return { kind, count: round(count, 2), each: round(count ? cost / count : 0, 3), cost: round(cost, 2) }
   }
   return [
-    line('standby', plan.standbyHours, plan.standbyHours * mean[0]!),
-    line('deep', plan.deepHours, plan.deepHours * mean[1]!),
+    line('standby', plan.standbyHours, plan.standbyHours * mean[F.standbyH]!),
+    line('deep', plan.deepHours, plan.deepHours * mean[F.deepH]!),
     line('changes', plan.changes, plan.change),
     line('wakes', plan.wakes, plan.wake),
     line('sends', plan.sends, plan.send),
@@ -459,10 +472,10 @@ export function dayPlan(scheduler: Scheduler, now: Date, awakePerWake: number, s
     if (at >= end) break
     if (next && (PICTURE_TYPES as readonly string[]).includes(next.entry.type)) {
       changes++
-      change = add(change, [0, 0, awakePerWake, 1, 1])
+      change = add(change, vector({ awakeH: awakePerWake, wakes: 1, changes: 1 }))
     } else {
       wakes++
-      wake = add(wake, [0, 0, awakePerWake, 1, 0])
+      wake = add(wake, vector({ awakeH: awakePerWake, wakes: 1 }))
     }
     t = at + awakePerWake * 3_600_000
   }
@@ -480,7 +493,7 @@ export function dayPlan(scheduler: Scheduler, now: Date, awakePerWake: number, s
   if (sendsPerDay > 0 && !deep) {
     // Up instead of asleep in the network.
     plan.sends = sendsPerDay
-    plan.send = scale([-awakePerWake, 0, awakePerWake, 1, 1], sendsPerDay)
+    plan.send = scale(vector({ standbyH: -awakePerWake, awakeH: awakePerWake, wakes: 1, changes: 1 }), sendsPerDay)
   }
   return plan
 }
@@ -497,8 +510,8 @@ export function estimate(rec: BatteryRecord, model: Fit, level: number | null, o
   let guess: number | null = null
   const reading = onBattery ? sinceReading(rec, now, mean) : null
   if (reading) {
-    const estimated = Math.max(Math.floor(reading.last[1]! - reading.used + 0.5), 0)
-    if (estimated < reading.last[1]!) guess = estimated
+    const estimated = Math.max(Math.floor(levelOf(reading.last) - reading.used + 0.5), 0)
+    if (estimated < levelOf(reading.last)) guess = estimated
   }
   const day = planTotals(plan)
   const perDay = Math.max(dot(day, mean), 0.01)
@@ -510,7 +523,7 @@ export function estimate(rec: BatteryRecord, model: Fit, level: number | null, o
   const nowLevel = guess ?? level
   const left: (number | null)[] = onBattery && nowLevel !== null ? days(nowLevel) : [null, null, null]
   const appAwake = awakePerWake(rec.activity)
-  const perWake = mean[3]! + mean[2]! * appAwake
+  const perWake = mean[F.wakes]! + mean[F.awakeH]! * appAwake
   const learnt = cov.map((row, i) => 1 - Math.sqrt(row[i]!) / PRIOR_SD[i]!)
   return {
     perDay: round(perDay, 2),
@@ -523,12 +536,13 @@ export function estimate(rec: BatteryRecord, model: Fit, level: number | null, o
     hoursMeasured: round(model.hours, 1),
     readings: model.readings,
     costs: {
-      standbyPerDay: round(mean[0]! * 24, 2),
-      deepPerDay: round(mean[1]! * 24, 2),
+      standbyPerDay: round(mean[F.standbyH]! * 24, 2),
+      deepPerDay: round(mean[F.deepH]! * 24, 2),
       perWake: round(perWake, 3),
-      perChange: round(mean[4]!, 3),
-      perChangeWake: round(perWake + mean[4]!, 3),
-      learnt: [learnt[0]!, learnt[1]!, Math.max(learnt[2]!, learnt[3]!), learnt[4]!].map((v) => round(v, 2)),
+      perChange: round(mean[F.changes]!, 3),
+      perChangeWake: round(perWake + mean[F.changes]!, 3),
+      // Standby, deep sleep, a wake (its own cost or the time it keeps the panel up), a change.
+      learnt: [learnt[F.standbyH]!, learnt[F.deepH]!, Math.max(learnt[F.awakeH]!, learnt[F.wakes]!), learnt[F.changes]!].map((v) => round(v, 2)),
       appAwakeMinutes: round(appAwake * 60, 1),
     },
     day: {
@@ -540,8 +554,8 @@ export function estimate(rec: BatteryRecord, model: Fit, level: number | null, o
       lines: planLines(plan, mean),
     },
     level: guess,
-    readLevel: guess !== null && reading ? Math.trunc(reading.last[1]!) : null,
-    readAt: guess !== null && reading ? toIso(reading.last[0]! * 1000) : null,
+    readLevel: guess !== null && reading ? Math.trunc(levelOf(reading.last)) : null,
+    readAt: guess !== null && reading ? toIso(secondsOf(reading.last) * 1000) : null,
     recent: recent(rec, now),
     check: check(rec, mean),
   }
