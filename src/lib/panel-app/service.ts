@@ -5,7 +5,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import type { Db } from '../db.js'
 import { toIso } from '../time.js'
 import { type Clock, systemClock } from '../clock.js'
-import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcConnectionError, MdcError, wakePanel } from '../mdc/index.js'
+import { MdcClient, type MdcClientOptions, MdcError, wakePanel } from '../mdc/index.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
 import type { Panel } from '../panels/registry.js'
 import { panels, panelSchedulers, panelState, schedulerEntries, urlPictures } from '../schema.js'
@@ -36,6 +36,8 @@ import { NoSuchEntry, PanelAppError } from './errors.js'
 import { asPicture, checkImage } from './image-file.js'
 import { DEFAULT_IMAGE_TITLE, type NewPicture, PictureLibrary } from './picture-library.js'
 import { RenderCache, renderName, SCREEN } from './render-cache.js'
+import { WakeOnLan } from './wake-on-lan.js'
+import { PanelDevice } from './panel-device.js'
 
 /*
  * The panel's own app (Samsung "Custom" content source), ported from Frame
@@ -127,12 +129,7 @@ export interface PanelAppsOptions {
 
 export class PanelApps {
   private readonly log: (panelId: string, message: string) => void
-  private readonly wake: (mac: string, host: string) => Promise<void>
-  /** The wake going on per panel (sendWake): waiting for the panel to be down, or sending magic packets. */
-  private readonly wakeTimers = new Map<string, WakeTimer>()
   private readonly runtimes = new Map<string, AppRuntime>()
-  /** The MDC session going on, per panel: a panel takes one at a time, and holds a dead one up to a minute. */
-  private readonly sessions = new Map<string, Promise<unknown>>()
   /** The url entries' downloads going on (and the entry time each is for), per panel and url. */
   private readonly downloads = new PerPanelUrl<{ run: Promise<void>; forAt: number }>()
   /** When the last download of each url failed (ms), per panel: tried again `timings.fetch.retryMs` later at the earliest. */
@@ -146,6 +143,8 @@ export class PanelApps {
   readonly panelLog: PanelLog
   readonly pictures: PictureLibrary
   readonly renders: RenderCache
+  readonly wol: WakeOnLan
+  readonly device: PanelDevice
 
   constructor(
     private readonly db: Db,
@@ -155,7 +154,6 @@ export class PanelApps {
     private readonly options: PanelAppsOptions = {},
   ) {
     this.log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`))
-    this.wake = options.wake ?? wakePanel
     this.battery = new BatteryLog(db)
     this.timings = withTimings(options.timings)
     this.clock = options.clock ?? systemClock
@@ -163,6 +161,21 @@ export class PanelApps {
     this.panelLog = new PanelLog(db, this.clock)
     this.pictures = new PictureLibrary(db, dataDir, this.clock, this.log)
     this.renders = new RenderCache(dataDir, this.pictures)
+    this.wol = new WakeOnLan(
+      options.wake ?? wakePanel,
+      {
+        downIn: (panelId) => this.downIn(panelId),
+        contacts: (panelId) => this.runtime(panelId).contacts,
+        seenAt: (panelId) => {
+          const seen = this.state(panelId).seenAt
+          return seen === null ? null : Date.parse(seen)
+        },
+      },
+      this.clock,
+      this.timings.wake,
+      this.log,
+    )
+    this.device = new PanelDevice(db, this.packages, this.wol, this.clock, this.timings, this.log, options.mdc)
   }
 
   /** Now, as stored. */
@@ -294,7 +307,7 @@ export class PanelApps {
     // The app reads the screen's rotation itself: pictures are laid out for it.
     const rotation = rotationOf(hello.orientation)
     if (rotation !== null && rotation !== panel.rotation) {
-      this.storeRotation(panel.id, rotation)
+      this.device.storeRotation(panel.id, rotation)
       this.log(panel.id, `the app says the screen is at ${rotation}° (${hello.orientation})`)
       panel = { ...panel, rotation }
     }
@@ -800,87 +813,19 @@ export class PanelApps {
     const state = this.state(panel.id)
     if (!panel.mac || !state.asleep || !state.standby) return false
     // It asked meanwhile, and took the change then (or the change is undone).
-    const sent = await this.sendWake(panel, panel.mac, what, () => {
+    const sent = await this.wol.wake(panel, panel.mac, what, () => {
       if (this.pending(panel.id)) void this.wakeForChange(panel, what, { extra })
     })
     if (sent && extra) this.battery.sent(panel.id, this.clock.now())
     return sent
   }
 
-  /**
-   * Wakes the panel on request (the web UI's Wake button), whatever the server
-   * thinks its state is: the same magic packets as wakeForChange, until the
-   * app asks. Only a panel with network standby on hears them; one in deep
-   * sleep (Wi-Fi off) does not.
-   */
-  async wakeNow(panel: Panel): Promise<void> {
-    if (!panel.mac) throw new PanelAppError('the MAC is not known yet: install the app once, so it is read over MDC')
-    const what = 'a wake from the web UI'
-    const again = (): void => void this.wakeNow(panel).catch(() => {})
-    if (!(await this.sendWake(panel, panel.mac, what, again))) throw new PanelAppError('Wake-on-LAN failed: see the reports')
+  wakeNow(panel: Panel): Promise<void> {
+    return this.wol.wakeNow(panel)
   }
 
-  /** The magic packets (wakeForChange), or `again` once a panel that is going down is down. */
-  private async sendWake(panel: Panel, mac: string, what: string, again: () => void): Promise<boolean> {
-    const down = this.downIn(panel.id)
-    if (down > 0) {
-      const contacts = this.runtime(panel.id).contacts
-      const waiting: WakeTimer = {
-        kind: 'waiting',
-        cancel: this.clock.setTimeout(() => {
-          this.endWakeTimer(panel.id, waiting)
-          if (this.runtime(panel.id).contacts === contacts) again()
-        }, down),
-      }
-      this.startWakeTimer(panel.id, waiting)
-      this.log(panel.id, `waking it for ${what} once it is down, in ${Math.ceil(down / 1000)} s`)
-      return true
-    }
-    try {
-      await this.wake(mac, panel.host)
-    } catch (err) {
-      this.log(panel.id, `Wake-on-LAN failed: ${(err as Error).message}`)
-      return false
-    }
-    this.log(panel.id, `woken for ${what}`)
-    const { everyMs, burstMs: forMs } = this.timings.wake
-    const since = this.clock.now()
-    const sending: WakeTimer = { kind: 'sending', cancel: () => {} }
-    sending.cancel = this.clock.setInterval(() => {
-      let asked: boolean
-      try {
-        const seen = this.state(panel.id).seenAt
-        asked = seen !== null && Date.parse(seen) >= since - 1_000
-      } catch {
-        this.endWakeTimer(panel.id, sending) // the panel is gone
-        return
-      }
-      if (asked || this.clock.now() - since >= forMs) {
-        this.endWakeTimer(panel.id, sending)
-        if (!asked) this.log(panel.id, `no answer to ${Math.round(forMs / 1000)} s of magic packets`)
-        return
-      }
-      this.wake(mac, panel.host).catch(() => {})
-    }, everyMs)
-    this.startWakeTimer(panel.id, sending)
-    return true
-  }
-
-  /** The panel's wake is now `timer`: the one before it (waiting or sending) stops. */
-  private startWakeTimer(panelId: string, timer: WakeTimer): void {
-    this.wakeTimers.get(panelId)?.cancel()
-    this.wakeTimers.set(panelId, timer)
-  }
-
-  /** `timer` is over: stopped, and forgotten unless another wake took its place. */
-  private endWakeTimer(panelId: string, timer: WakeTimer): void {
-    timer.cancel()
-    if (this.wakeTimers.get(panelId) === timer) this.wakeTimers.delete(panelId)
-  }
-
-  /** Whether a wake is under way (wakeForChange, wakeNow): magic packets going out, or waiting for the panel to be down first. */
   waking(panelId: string): boolean {
-    return this.wakeTimers.has(panelId)
+    return this.wol.waking(panelId)
   }
 
   // -- getting the app onto the panel ---------------------------------------
@@ -896,21 +841,21 @@ export class PanelApps {
     if (!this.certs.present()) throw new PanelAppError('no signing certificates yet: upload them on the Certificates page first')
     if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
     if (!this.packages.ensure(panel)) throw new PanelAppError('the app package could not be built')
-    await this.session(
+    await this.device.session(
       panel,
       async (mdc) => {
         try {
           const mac = await mdc.macAddress()
-          if (mac !== panel.mac) this.db.update(panels).set({ mac }).where(eq(panels.id, panel.id)).run()
+          if (mac !== panel.mac) this.device.storeMac(panel.id, mac)
         } catch (err) {
           this.log(panel.id, `reading the MAC failed: ${(err as Error).message}`)
         }
         try {
-          this.storeRotation(panel.id, await mdc.rotation())
+          this.device.storeRotation(panel.id, await mdc.rotation())
         } catch (err) {
           this.log(panel.id, `reading the screen rotation failed: ${(err as Error).message}`)
         }
-        await this.startApp(mdc, panel.id)
+        await this.device.startApp(mdc, panel.id)
       },
       { waking },
     )
@@ -926,101 +871,22 @@ export class PanelApps {
     return this.status(panel)
   }
 
-  /**
-   * Starts the app in a session: the launcher pointed at the panel's app and
-   * the Custom source selected. It installs the package when its version
-   * differs, and starts it.
-   */
-  async startApp(mdc: MdcClient, panelId: string): Promise<void> {
-    await mdc.setCustomAppUrl(this.packages.appUrl(panelId))
-    await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
+  // -- MDC (PanelDevice; delegated for now) ---------------------------------
+
+  startApp(mdc: MdcClient, panelId: string): Promise<void> {
+    return this.device.startApp(mdc, panelId)
   }
 
-  /** Reads the screen's rotation over MDC and keeps it. */
-  async readRotation(panel: Panel): Promise<Rotation> {
-    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
-    const rotation = await this.session(panel, (mdc) => mdc.rotation())
-    this.storeRotation(panel.id, rotation)
-    return rotation
+  readRotation(panel: Panel): Promise<Rotation> {
+    return this.device.readRotation(panel)
   }
 
-  /**
-   * Turns the screen's content over MDC. The app's page turns with it, and
-   * pictures are laid out for the new shape: the panel draws its picture
-   * again when it next asks.
-   */
-  async setRotation(panel: Panel, rotation: SettableRotation): Promise<Rotation> {
-    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
-    const read = await this.session(panel, async (mdc) => {
-      await mdc.setRotation(rotation)
-      return mdc.rotation()
-    })
-    this.storeRotation(panel.id, read)
-    this.log(panel.id, `screen rotation set to ${read}°`)
-    return read
+  setRotation(panel: Panel, rotation: SettableRotation): Promise<Rotation> {
+    return this.device.setRotation(panel, rotation)
   }
 
-  private storeRotation(panelId: string, rotation: Rotation): void {
-    this.db.update(panels).set({ rotation }).where(eq(panels.id, panelId)).run()
-  }
-
-  /**
-   * An MDC session with the panel, never at the same time as another one with
-   * it (the panel takes one at a time and holds a dead one up to a minute).
-   * `waking`: when it does not answer and its MAC is known, magic packets go
-   * out and the session is tried again every few seconds, `timings.mdc.wakeWindowMs`
-   * at most (Frame's waking_session); else one attempt.
-   */
-  async session<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, { waking = true } = {}): Promise<T> {
-    const before = this.sessions.get(panel.id) ?? Promise.resolve()
-    const run = before.then(() => this.openSession(panel, work, waking))
-    const done = run.catch(() => {})
-    this.sessions.set(panel.id, done)
-    try {
-      return await run
-    } finally {
-      if (this.sessions.get(panel.id) === done) this.sessions.delete(panel.id)
-    }
-  }
-
-  private async openSession<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, waking: boolean): Promise<T> {
-    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
-    const mdc = new MdcClient(panel.host, panel.pin, this.options.mdc)
-    const retryMs = this.timings.mdc.retryMs
-    try {
-      await mdc.connect({ attempts: waking ? 2 : 1, retryDelayMs: retryMs })
-    } catch (err) {
-      if (!(err instanceof MdcConnectionError) || !waking || !panel.mac) throw err
-      await this.connectWaking(panel, panel.mac, mdc, retryMs)
-    }
-    try {
-      return await work(mdc)
-    } finally {
-      await mdc.close()
-    }
-  }
-
-  /** Magic packets (`timings.wake.everyMs`) while the session is tried again every `retryMs`, until it opens. */
-  private async connectWaking(panel: Panel, mac: string, mdc: MdcClient, retryMs: number): Promise<void> {
-    this.log(panel.id, 'the panel does not answer MDC: Wake-on-LAN until it does')
-    const send = () =>
-      this.wake(mac, panel.host).catch((err: Error) => this.log(panel.id, `Wake-on-LAN failed: ${err.message}`))
-    void send()
-    const stopBurst = this.clock.setInterval(send, this.timings.wake.everyMs)
-    const deadline = this.clock.now() + this.timings.mdc.wakeWindowMs
-    try {
-      for (;;) {
-        await this.clock.sleep(retryMs)
-        try {
-          await mdc.connect()
-          return
-        } catch (err) {
-          if (!(err instanceof MdcConnectionError) || this.clock.now() >= deadline) throw err
-        }
-      }
-    } finally {
-      stopBurst()
-    }
+  session<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, options: { waking?: boolean } = {}): Promise<T> {
+    return this.device.session(panel, work, options)
   }
 
   /** Forgets everything on disk for a removed panel (its rows go with the panel). */
@@ -1056,12 +922,6 @@ class PerPanelUrl<V> {
   has(panelId: string): boolean {
     return this.byPanel.has(panelId)
   }
-}
-
-/** A wake under way: waiting until the panel is down (a timeout), or sending magic packets (an interval). */
-interface WakeTimer {
-  kind: 'waiting' | 'sending'
-  cancel(): void
 }
 
 /** A picture as it is saved: a stored one (`image`) or a new one (`upload`), and how it is shown. */
