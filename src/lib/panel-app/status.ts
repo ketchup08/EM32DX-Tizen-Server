@@ -1,0 +1,63 @@
+import type { AppStatus } from '../api-schemas.js'
+import type { Clock } from '../clock.js'
+import type { Panel } from '../panels/registry.js'
+import { toIso } from '../time.js'
+import type { BatteryLog } from './battery-log.js'
+import { CODE_VERSION, type AppPackages } from './packages.js'
+import type { PanelScreen } from './panel-screen.js'
+import type { PictureLibrary } from './picture-library.js'
+import { sameScheduler } from './scheduler.js'
+import type { SchedulerEditor } from './scheduler-editor.js'
+import type { PanelStateStore } from './state-store.js'
+import type { UrlPictureFetcher } from './url-pictures.js'
+
+export interface StatusParts {
+  packages: AppPackages
+  states: PanelStateStore
+  schedulers: SchedulerEditor
+  screen: PanelScreen
+  pictures: PictureLibrary
+  urls: UrlPictureFetcher
+  battery: BatteryLog
+  clock: Clock
+}
+
+/** The panel's app as the API shows it (AppStatus): package, state, schedulers, pictures, what shows, battery. */
+export class PanelStatus {
+  constructor(private readonly p: StatusParts) {}
+
+  of(panel: Panel, now = this.p.clock.now()): AppStatus {
+    const { packages, states, schedulers } = this.p
+    const pkg = packages.info(panel.id)
+    const source = packages.source(panel)
+    let appUrl: string | null = null
+    try {
+      appUrl = packages.appUrl(panel.id)
+    } catch {
+      // no public URL yet
+    }
+    const state = states.get(panel.id)
+    const scheduler = schedulers.get(panel.id)
+    const { timeline, showing } = this.p.screen.evaluate(panel, state, state.scheduler ?? scheduler, now)
+    return {
+      state,
+      package: pkg,
+      packageOutdated: source !== null && pkg?.source !== source,
+      scheduler,
+      schedulerPending: state.scheduler !== null && !sameScheduler(state.scheduler, scheduler),
+      nextImageAt: timeline.nextPictureAt === null ? null : toIso(timeline.nextPictureAt),
+      schedulerImages: this.p.pictures.list(panel.id),
+      urlPictures: this.p.urls.list(panel.id),
+      showing,
+      battery: state.battery === null ? null : this.p.battery.estimate(panel.id, state.battery, state.charging === false, scheduler, now),
+      appUrl,
+      code: CODE_VERSION,
+    }
+  }
+
+  /** The configured scheduler differs from the one the panel follows: it has a change waiting. */
+  pending(panelId: string): boolean {
+    const state = this.p.states.get(panelId)
+    return state.scheduler !== null && !sameScheduler(state.scheduler, this.p.schedulers.get(panelId))
+  }
+}

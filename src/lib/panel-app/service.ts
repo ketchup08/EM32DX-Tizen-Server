@@ -1,109 +1,57 @@
 import { rmSync } from 'node:fs'
-import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, Showing, UrlPicture } from '../api-schemas.js'
+import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, UrlPicture } from '../api-schemas.js'
 import type { CertificateStore } from '../certificates/store.js'
-import { eq } from 'drizzle-orm'
-import type { Db } from '../db.js'
-import { toIso } from '../time.js'
 import { type Clock, systemClock } from '../clock.js'
-import { MdcClient, type MdcClientOptions, MdcError, wakePanel } from '../mdc/index.js'
-import type { Rotation, SettableRotation } from '../rotation.js'
+import type { Db } from '../db.js'
+import { type MdcClient, type MdcClientOptions, MdcError, wakePanel } from '../mdc/index.js'
 import type { Panel } from '../panels/registry.js'
-import { panels, panelState } from '../schema.js'
+import type { Rotation, SettableRotation } from '../rotation.js'
 import type { Settings } from '../settings.js'
-import { MAX_AHEAD_MS, normalizeScheduler, nowEntry, sameScheduler, type Scheduler, type SchedulerEntry } from './scheduler.js'
+import { toIso } from '../time.js'
 import { BatteryLog } from './battery-log.js'
-import { type Current, dueDownloads, evaluate, type Timeline } from './timeline.js'
-import { type AnswerPicture, type NextAnswer, toWire } from './protocol/answer.js'
-import { decideNext, withDecision, withHello } from './decide.js'
-import { formatGap, type Hello, isFreshWake } from './protocol/hello.js'
-import { type KnownReport, logChars, type Report, type ReportOf } from './protocol/report.js'
-import { type Timings, type TimingsChange, withTimings } from './timings.js'
-import { FILL, type Presentation, presentationOf } from './presentation.js'
-import { liftForLux, type Target } from './render/index.js'
-import { AppPackages, CODE_VERSION, WIDGET } from './packages.js'
-import { KEEP_LOG, PanelLog } from './panel-log.js'
-import { panelDir } from './paths.js'
+import { AppConversation, rotationOf } from './conversation.js'
 import { NoSuchEntry, PanelAppError } from './errors.js'
-import { DEFAULT_IMAGE_TITLE, type NewPicture, PictureLibrary } from './picture-library.js'
-import { RenderCache, renderName, SCREEN } from './render-cache.js'
-import { WakeOnLan } from './wake-on-lan.js'
+import { AppPackages, CODE_VERSION, WIDGET } from './packages.js'
 import { PanelDevice } from './panel-device.js'
+import { KEEP_LOG, PanelLog } from './panel-log.js'
+import { PanelScreen } from './panel-screen.js'
+import { panelDir } from './paths.js'
+import { DEFAULT_IMAGE_TITLE, type NewPicture, PictureLibrary } from './picture-library.js'
+import { PicturePruner } from './picture-pruner.js'
+import type { Presentation } from './presentation.js'
+import type { NextAnswer } from './protocol/answer.js'
+import type { Hello } from './protocol/hello.js'
+import type { Report } from './protocol/report.js'
+import type { Target } from './render/index.js'
+import { RenderCache, renderName } from './render-cache.js'
+import { MAX_AHEAD_MS, type Scheduler, type SchedulerEntry } from './scheduler.js'
 import { type EntryChange, type SchedulerChange, SchedulerEditor } from './scheduler-editor.js'
+import { type AppRuntime, PanelStateStore } from './state-store.js'
+import { PanelStatus } from './status.js'
+import { type Timings, type TimingsChange, withTimings } from './timings.js'
 import { UrlPictureFetcher } from './url-pictures.js'
+import { WakeOnLan } from './wake-on-lan.js'
 
 /*
  * The panel's own app (Samsung "Custom" content source), ported from Frame
  * (server/src/frame_server/panel_app.py), one per registered panel.
  *
- * The panel asks /p/<id>/panel/next at every start and every wake: what to
- * show, and whether to stay up or sleep until its own alarm. The server builds
- * and signs a package per panel (its config.js names the panel's URL), serves
- * it to the panel's launcher (sssp_config.xml + .wgt), and installs it by
- * pointing the launcher at it over MDC. The app's logic (app.js) is loaded
- * from the server at every start, so most changes need no new package.
- *
- * Only a minimal answer is ported: Frame's power modes, deep sleep with
- * several alarms and clock-drift correction are not.
+ * PanelApps wires the parts and is, for now, the one door the routes and
+ * the supervisor use (proposal 01):
+ * - AppPackages (packages.ts): the signed package per panel and its URLs;
+ * - AppConversation (conversation.ts): the app's questions and reports;
+ * - PanelStatus (status.ts): the panel's app as the API shows it;
+ * - SchedulerEditor (scheduler-editor.ts): the configured scheduler;
+ * - PictureLibrary, RenderCache, PicturePruner: the pictures and their rendered copies;
+ * - UrlPictureFetcher (url-pictures.ts): the url entries' downloads;
+ * - PanelStateStore (state-store.ts): the app's state and runtime;
+ * - PanelDevice, WakeOnLan: MDC and magic packets;
+ * - PanelLog (panel-log.ts): the app's reports.
  */
 
-export { CODE_VERSION, WIDGET }
-export { MAX_AHEAD_MS }
-export { KEEP_LOG }
-export { DEFAULT_IMAGE_TITLE, NoSuchEntry, PanelAppError, renderName }
-export type { EntryChange, NewPicture, SchedulerChange }
+export { CODE_VERSION, DEFAULT_IMAGE_TITLE, KEEP_LOG, MAX_AHEAD_MS, MdcError, NoSuchEntry, PanelAppError, renderName, rotationOf, WIDGET }
+export type { AppRuntime, EntryChange, NewPicture, SchedulerChange }
 export type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, UrlPicture } from '../api-schemas.js'
-
-
-/**
- * What the server knows of a panel's app between its questions, kept in
- * memory (Frame's PanelApp fields): for the supervisor (supervisor.ts).
- */
-export interface AppRuntime {
-  /** Questions answered: a start over MDC is not sent when the app asked meanwhile. */
-  contacts: number
-  /** The last question or report (ms) but the going-down ones: a long download reports, it does not ask. */
-  heardAt: number | null
-  /** The app's last "sleep" or "reboot" report (ms): what is heard after it comes from the next wake. */
-  wentDownAt: number | null
-  /** The app's "sleep" report (ms): the panel is down `timings.wake.downAfterReportMs` later. */
-  sleepReportedAt: number | null
-  /** That sleep set Tizen's alarm that starts the app at its wake (Wi-Fi off). */
-  selfStart: boolean
-  /** The time (ms, by the panel's clock) Samsung's daily screen refresh was moved to, from the sleep report. */
-  refreshFor: number | null
-  /** Starts over MDC (and installs) without a question since. */
-  unanswered: number
-  /** Starts over MDC of an app silent while awake, since its last question. */
-  silentKicks: number
-  kickedAt: number | null
-  nudgedAt: number | null
-  lookedAt: number | null
-  reinstalledAt: number | null
-  /** Reinstalled and not heard from since. */
-  reinstallPending: boolean
-  /** The alarm (ISO) Wake-on-LAN went out for when the panel did not wake at it. */
-  wokenFor: string | null
-  /** The alarm (ISO) the app was last noted to have missed. */
-  missedWake: string | null
-}
-
-const newRuntime = (): AppRuntime => ({
-  contacts: 0,
-  heardAt: null,
-  wentDownAt: null,
-  sleepReportedAt: null,
-  selfStart: false,
-  refreshFor: null,
-  unanswered: 0,
-  silentKicks: 0,
-  kickedAt: null,
-  nudgedAt: null,
-  lookedAt: null,
-  reinstalledAt: null,
-  reinstallPending: false,
-  wokenFor: null,
-  missedWake: null,
-})
 
 export interface PanelAppsOptions {
   /** For tests: MDC timeouts and pacing. */
@@ -121,7 +69,6 @@ export interface PanelAppsOptions {
 
 export class PanelApps {
   private readonly log: (panelId: string, message: string) => void
-  private readonly runtimes = new Map<string, AppRuntime>()
   /** What each panel does and its battery readings, for the battery estimate. */
   readonly battery: BatteryLog
   readonly timings: Timings
@@ -129,56 +76,62 @@ export class PanelApps {
   readonly clock: Clock
   readonly packages: AppPackages
   readonly panelLog: PanelLog
+  readonly states: PanelStateStore
   readonly pictures: PictureLibrary
   readonly renders: RenderCache
-  readonly wol: WakeOnLan
-  readonly device: PanelDevice
   readonly schedulers: SchedulerEditor
   readonly urls: UrlPictureFetcher
+  readonly pruner: PicturePruner
+  readonly screen: PanelScreen
+  readonly wol: WakeOnLan
+  readonly device: PanelDevice
+  readonly conversation: AppConversation
+  readonly statuses: PanelStatus
 
   constructor(
-    private readonly db: Db,
+    db: Db,
     private readonly dataDir: string,
     private readonly settings: Settings,
     private readonly certs: CertificateStore,
     options: PanelAppsOptions = {},
   ) {
-    this.log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`))
+    const log = (this.log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`)))
+    const clock = (this.clock = options.clock ?? systemClock)
+    const timings = (this.timings = withTimings(options.timings))
     this.battery = new BatteryLog(db)
-    this.timings = withTimings(options.timings)
-    this.clock = options.clock ?? systemClock
-    this.packages = new AppPackages(db, dataDir, settings, certs, this.clock, this.log)
-    this.panelLog = new PanelLog(db, this.clock)
-    this.pictures = new PictureLibrary(db, dataDir, this.clock, this.log)
+    this.packages = new AppPackages(db, dataDir, settings, certs, clock, log)
+    this.panelLog = new PanelLog(db, clock)
+    this.states = new PanelStateStore(db, timings.wake)
+    this.pictures = new PictureLibrary(db, dataDir, clock, log)
     this.renders = new RenderCache(dataDir, this.pictures)
+    this.schedulers = new SchedulerEditor(db, this.pictures)
+    this.urls = new UrlPictureFetcher(db, this.pictures, this.panelLog, clock, timings.fetch, log, {
+      download: options.download,
+      stored: (panelId) => this.pruner.prune(panelId),
+    })
+    this.pruner = new PicturePruner(db, this.schedulers, this.states, this.urls, this.pictures, this.renders)
+    this.screen = new PanelScreen(this.pictures, this.urls, timings.sleep)
     this.wol = new WakeOnLan(
       options.wake ?? wakePanel,
       {
-        downIn: (panelId) => this.downIn(panelId),
-        contacts: (panelId) => this.runtime(panelId).contacts,
+        downIn: (panelId) => this.states.downIn(panelId, clock.now()),
+        contacts: (panelId) => this.states.runtime(panelId).contacts,
         seenAt: (panelId) => {
-          const seen = this.state(panelId).seenAt
+          const seen = this.states.get(panelId).seenAt
           return seen === null ? null : Date.parse(seen)
         },
       },
-      this.clock,
-      this.timings.wake,
-      this.log,
+      clock,
+      timings.wake,
+      log,
     )
-    this.schedulers = new SchedulerEditor(db, this.pictures)
-    this.urls = new UrlPictureFetcher(db, this.pictures, this.panelLog, this.clock, this.timings.fetch, this.log, {
-      download: options.download,
-      stored: (panelId) => this.pruneSchedulerImages(panelId),
-    })
-    this.device = new PanelDevice(db, this.packages, this.wol, this.clock, this.timings, this.log, options.mdc)
+    this.device = new PanelDevice(db, this.packages, this.wol, clock, timings, log, options.mdc)
+    const parts = { db, packages: this.packages, states: this.states, schedulers: this.schedulers, screen: this.screen, urls: this.urls, battery: this.battery, clock }
+    this.conversation = new AppConversation({ ...parts, device: this.device, panelLog: this.panelLog, pruner: this.pruner, timings, log })
+    this.statuses = new PanelStatus({ ...parts, pictures: this.pictures })
   }
 
-  /** Now, as stored. */
-  private nowIso(): string {
-    return toIso(this.clock.now())
-  }
-
-  // -- the package (AppPackages; delegated for now) ------------------------
+  // -- the package (AppPackages) --------------------------------------------
 
   serverUrl(panelId: string): string {
     return this.packages.serverUrl(panelId)
@@ -216,150 +169,48 @@ export class PanelApps {
     return this.packages.ssspConfig(panelId)
   }
 
-  // -- state ----------------------------------------------------------------
+  // -- state (PanelStateStore, PanelStatus) ---------------------------------
 
-  /** The app's state; every panel gets its row when it is added (PanelRegistry.add). */
   state(panelId: string): AppState {
-    const row = this.db.select().from(panelState).where(eq(panelState.panelId, panelId)).get()
-    if (!row) throw new PanelAppError(`no panel ${panelId}`)
-    const { panelId: _, ...state } = row
-    return { ...state, scheduler: state.scheduler && normalizeScheduler(state.scheduler) }
+    return this.states.get(panelId)
   }
 
-  /** The panel's app as the server knows it between questions (in memory). */
   runtime(panelId: string): AppRuntime {
-    let runtime = this.runtimes.get(panelId)
-    if (!runtime) this.runtimes.set(panelId, (runtime = newRuntime()))
-    return runtime
+    return this.states.runtime(panelId)
   }
 
-  /**
-   * Milliseconds until a panel told to sleep is down for sure (`timings.wake.goingDownMs`
-   * after the sleep answer, `timings.wake.downAfterReportMs` after the app's sleep
-   * report); 0 when it is not going down.
-   */
   downIn(panelId: string, now = this.clock.now()): number {
-    const state = this.state(panelId)
-    const runtime = this.runtime(panelId)
-    const ends = [
-      state.asleep && state.sleptAt ? Date.parse(state.sleptAt) + this.timings.wake.goingDownMs : 0,
-      runtime.sleepReportedAt !== null ? runtime.sleepReportedAt + this.timings.wake.downAfterReportMs : 0,
-    ]
-    return Math.max(0, ...ends.map((end) => end - now))
+    return this.states.downIn(panelId, now)
   }
 
-  /** Changes the panel's stored state (the supervisor's notes: asleep by itself, put down). */
   updateState(panelId: string, change: (state: AppState) => void): AppState {
-    const state = this.state(panelId)
-    change(state)
-    this.save(panelId, state)
-    return state
+    return this.states.update(panelId, change)
   }
 
-  /** The configured scheduler differs from the one the panel follows: it has a change waiting. */
   pending(panelId: string): boolean {
-    const state = this.state(panelId)
-    return state.scheduler !== null && !sameScheduler(state.scheduler, this.scheduler(panelId))
-  }
-
-  private save(panelId: string, state: AppState): void {
-    this.db.insert(panelState).values({ panelId, ...state }).onConflictDoUpdate({ target: panelState.panelId, set: state }).run()
+    return this.statuses.pending(panelId)
   }
 
   status(panel: Panel, now = this.clock.now()): AppStatus {
-    const pkg = this.packages.info(panel.id)
-    const source = this.packages.source(panel)
-    let appUrl: string | null = null
-    try {
-      appUrl = this.packages.appUrl(panel.id)
-    } catch {
-      // no public URL yet
-    }
-    const state = this.state(panel.id)
-    const scheduler = this.scheduler(panel.id)
-    const { timeline, showing } = this.evaluate(panel, state, state.scheduler ?? scheduler, now)
-    return {
-      state,
-      package: pkg,
-      packageOutdated: source !== null && pkg?.source !== source,
-      scheduler,
-      schedulerPending: state.scheduler !== null && !sameScheduler(state.scheduler, scheduler),
-      nextImageAt: timeline.nextPictureAt === null ? null : toIso(timeline.nextPictureAt),
-      schedulerImages: this.schedulerImages(panel.id),
-      urlPictures: this.urlPictures(panel.id),
-      showing,
-      battery: state.battery === null ? null : this.battery.estimate(panel.id, state.battery, state.charging === false, scheduler, now),
-      appUrl,
-      code: CODE_VERSION,
-    }
+    return this.statuses.of(panel, now)
   }
 
-  // -- the app's questions --------------------------------------------------
+  // -- the app's questions and reports (AppConversation) --------------------
 
-  /** What the app shows and does next; it asked, so it is awake. */
   answer(panel: Panel, hello: Hello, now = this.clock.now()): NextAnswer {
-    this.packages.ensure(panel)
-    // The app reads the screen's rotation itself: pictures are laid out for it.
-    const rotation = rotationOf(hello.orientation)
-    if (rotation !== null && rotation !== panel.rotation) {
-      this.device.storeRotation(panel.id, rotation)
-      this.log(panel.id, `the app says the screen is at ${rotation}° (${hello.orientation})`)
-      panel = { ...panel, rotation }
-    }
-    const before = this.state(panel.id)
-    if (!before.active) this.log(panel.id, `the panel runs the app (${hello.build ?? 'unknown build'})`)
-    if (hello.unknownReason !== undefined) this.log(panel.id, `the app asks for an unknown reason (${hello.unknownReason}): taken as a start`)
-    if (hello.gap !== undefined) this.log(panel.id, `the app asks (${hello.reason}) after ${formatGap(hello.gap)} down`)
-    const asked = withHello(before, hello, now)
-    // It asked: it runs, whatever was started or reinstalled for it.
-    const runtime = this.runtime(panel.id)
-    runtime.contacts++
-    runtime.heardAt = now
-    runtime.unanswered = 0
-    runtime.silentKicks = 0
-    runtime.reinstallPending = false
-    // What the last sleep report said is of that sleep.
-    runtime.sleepReportedAt = null
-    runtime.selfStart = false
-    runtime.refreshFor = null
-    // Awake (a wake, after a sleep), and the level it read; on the charger the run on battery ends.
-    const onBattery = asked.charging === false
-    this.battery.track(panel.id, now, 'awake', onBattery)
-    if (hello.battery !== undefined) this.battery.note(panel.id, now, hello.battery, onBattery)
+    return this.conversation.answer(panel, hello, now)
+  }
 
-    // From this question on the panel follows the configured scheduler: a copy goes into its state.
-    // Just woken (or started): an entry due within the early window is this wake's (timeline.ts).
-    const followed = this.follow(asked.scheduler, this.scheduler(panel.id), now)
-    const { timeline, showing } = this.evaluate(panel, asked, followed, now, isFreshWake(hello.reason))
-    // An image entry came after the now entry: it is gone, here and in the configured scheduler (commit).
-    const ended = timeline.nowExpired ? nowEntry(followed) : null
-    const scheduler = ended ? { ...followed, entries: followed.entries.filter((e) => e.id !== ended.id) } : followed
-    const picture: AnswerPicture = {
-      fileId: showing.file,
-      title: showing.image.title,
-      url: `${this.packages.serverUrl(panel.id)}/panel/images/${showing.file}.jpg`,
-      // Any start is a new, white page: draw the picture again. A turned screen needs nothing
-      // here: the app draws by itself when the picture or the orientation changes.
-      redraw: hello.reason === 'start' && !!hello.shown,
-    }
-    const decision = decideNext(
-      {
-        now,
-        build: hello.build,
-        offered: this.packages.info(panel.id)?.version ?? null,
-        charging: asked.charging,
-        scheduler,
-        timeline,
-        downloading: this.urls.downloading(panel.id),
-        reboot: { for: asked.rebootFor, tries: asked.rebootTries, at: asked.rebootAt === null ? null : Date.parse(asked.rebootAt) },
-        clock: { gain: asked.clockGain, setAt: asked.clockSetAt === null ? null : Date.parse(asked.clockSetAt) },
-      },
-      this.timings,
-    )
-    this.commit(panel.id, withDecision({ ...asked, scheduler }, decision, now), ended)
-    if (decision.action === 'reboot') this.log(panel.id, `app ${hello.build} reboots the panel to install ${decision.version}`)
-    if (decision.action === 'sleep') this.battery.track(panel.id, now, decision.standby ? 'standby' : 'deep', onBattery)
-    return toWire(decision, picture, { code: CODE_VERSION, pollS: this.timings.answer.pollS })
+  report(panelId: string, report: Report, now = this.clock.now()): void {
+    this.conversation.report(panelId, report, now)
+  }
+
+  fetchDue(panelId: string, options: { now?: number; fresh?: boolean } = {}): Promise<void> {
+    return this.conversation.fetchDue(panelId, options)
+  }
+
+  events(panelId: string, limit = 50): LogEntry[] {
+    return this.panelLog.latest(panelId, limit)
   }
 
   // -- the scheduler (SchedulerEditor; the pictures left unused are pruned) --
@@ -371,161 +222,32 @@ export class PanelApps {
   /** Saves the whole scheduler (SchedulerEditor.replace); the panel takes it at its next question (asleep with the Wi-Fi off, at its next alarm). */
   setScheduler(panelId: string, input: SchedulerChange, pictures: NewPicture[] = [], at = this.clock.now()): Scheduler {
     const scheduler = this.schedulers.replace(panelId, input, pictures, at)
-    this.pruneSchedulerImages(panelId)
+    this.pruner.prune(panelId)
     return scheduler
   }
 
   addEntry(panelId: string, input: EntryChange, pictures: NewPicture[] = [], at = this.clock.now()): SchedulerEntry {
     const entry = this.schedulers.add(panelId, input, pictures, at)
-    this.pruneSchedulerImages(panelId)
+    this.pruner.prune(panelId)
     return entry
   }
 
   updateEntry(panelId: string, entryId: number, input: EntryChange, pictures: NewPicture[] = [], at = this.clock.now()): SchedulerEntry {
     const entry = this.schedulers.update(panelId, entryId, input, pictures, at)
-    this.pruneSchedulerImages(panelId)
+    this.pruner.prune(panelId)
     return entry
   }
 
   removeEntry(panelId: string, entryId: number): void {
     this.schedulers.remove(panelId, entryId)
-    this.pruneSchedulerImages(panelId)
+    this.pruner.prune(panelId)
   }
 
-  /**
-   * The copy of the configured scheduler the panel follows from this
-   * question on: its now entry counts from when the panel first took it.
-   */
-  private follow(previous: Scheduler | null, config: Scheduler, at: number): Scheduler {
-    const now = nowEntry(config)
-    if (!now) return config
-    const before = previous && nowEntry(previous)
-    // The same now entry (saving the whole scheduler gives it a new id, not a new picture or set time).
-    const same = before && before.image === now.image && before.setAt === now.setAt
-    const takenAt = same && before.takenAt ? before.takenAt : toIso(at)
-    return { ...config, entries: config.entries.map((e) => (e.id === now.id ? { ...e, takenAt } : e)) }
-  }
-
-  /**
-   * The state after the app's question, in one write: with `ended`, the now
-   * entry that is over (Timeline.nowExpired) goes from the configured
-   * scheduler too, and its picture with it.
-   */
-  private commit(panelId: string, state: AppState, ended: SchedulerEntry | null): void {
-    this.db.transaction(() => {
-      if (ended) this.schedulers.removeNow(panelId, ended)
-      this.save(panelId, state)
-    })
-    if (!ended) return
-    this.log(panelId, 'the now picture gave way to the next image entry')
-    this.pruneSchedulerImages(panelId)
-  }
-
-  /**
-   * The app's "clock" report: the panel's clock was `before_s` off and was
-   * set right (`after_s` ~0). Off since the last time it was set: what it
-   * gains per second, the next alarms made up for it.
-   */
-  private noteClock(panelId: string, { ok, before_s: before, after_s: after }: ReportOf<'clock'>, now: number): void {
-    const state = this.state(panelId)
-    if (state.clockSetAt !== null) {
-      const spent = now - Date.parse(state.clockSetAt)
-      if (spent >= this.timings.clock.learnAfterMs) {
-        const gain = before / (spent / 1000)
-        if (Math.abs(gain) <= this.timings.clock.gainMax) {
-          state.clockGain = state.clockGain === null ? gain : (state.clockGain + gain) / 2
-          this.log(panelId, `the panel's clock gained ${Math.round(before)} s in ${(spent / 3_600_000).toFixed(1)} h, counted as ${(state.clockGain * 100).toFixed(2)} %`)
-        }
-      }
-    }
-    if (ok === true && after !== undefined && Math.abs(after) < this.timings.clock.setOffMs / 1000) state.clockSetAt = toIso(now)
-    this.save(panelId, state)
-  }
-
-  /** What the app did: drew a picture, set its alarm, fell asleep, failed. */
-  report(panelId: string, report: Report, now = this.clock.now()): void {
-    const { event, known } = report
-    const text = JSON.stringify(report.data).slice(0, logChars(event))
-    this.panelLog.add(panelId, event || 'unknown', text)
-    if (event === 'error') this.log(panelId, `app error: ${text.slice(0, 600)}`)
-    else if (event !== 'probe') this.log(panelId, `app ${event}: ${text.slice(0, 600)}`)
-    if (report.problem) this.log(panelId, `app ${event} not understood, ignored: ${report.problem}`)
-    const runtime = this.runtime(panelId)
-    if (known?.event === 'sleep' || known?.event === 'reboot') runtime.wentDownAt = now
-    else runtime.heardAt = now
-    if (known) this.onReport(panelId, known, now)
-  }
-
-  /** What a report the server understands changes. */
-  private onReport(panelId: string, report: KnownReport, now: number): void {
-    switch (report.event) {
-      case 'sleep': {
-        // Down within `timings.wake.downAfterReportMs`; with the Wi-Fi off, Tizen's alarm starts the app at its wake.
-        const runtime = this.runtime(panelId)
-        runtime.sleepReportedAt = now
-        runtime.selfStart = report.launch?.ok === true && (report.launch.set?.length ?? 0) > 0
-        runtime.refreshFor = report.refreshFor ?? null
-        return
-      }
-      case 'reboot':
-        return
-      case 'shown': {
-        const state = this.state(panelId)
-        state.shown = report.file_id
-        this.save(panelId, state)
-        this.battery.drew(panelId)
-        return
-      }
-      case 'clock':
-        this.noteClock(panelId, report, now)
-        return
-      default:
-        report satisfies never
-    }
-  }
-
-  events(panelId: string, limit = 50): LogEntry[] {
-    return this.panelLog.latest(panelId, limit)
-  }
-
-  // -- pictures -------------------------------------------------------------
-
-  /**
-   * The scheduler evaluated for the panel at `now` (timeline.ts), and what
-   * it shows: the picture with its presentation and render name.
-   */
-  private evaluate(panel: Panel, state: AppState, scheduler: Scheduler, now: number, fresh = false): { timeline: Timeline; showing: Showing } {
-    const size = this.screen(panel, state)
-    const lift = liftForLux(panel.roomLux)
-    const images = new Map(this.pictures.list(panel.id).map((i) => [i.fileId, i]))
-    const fallback = this.pictures.defaultFor(size.width < size.height)
-    const imageOf = (pick: Current): ImageInfo => (pick.from === 'default' ? fallback : images.get(pick.fileId)!)
-    const shownAs = (pick: Current): Presentation => (pick.from === 'default' ? FILL : pick.entry)
-    const nameOf = (pick: Current): string => renderName(imageOf(pick).fileId, shownAs(pick), size, lift)
-    const timeline = evaluate({
-      scheduler,
-      now,
-      fresh,
-      shown: state.shown,
-      nameOf,
-      hasPicture: (fileId) => images.has(fileId),
-      downloads: this.urls.downloaded(panel.id),
-      sleep: this.timings.sleep,
-    })
-    const pick = timeline.current
-    return { timeline, showing: { image: imageOf(pick), ...presentationOf(shownAs(pick)), from: pick.from, file: nameOf(pick) } }
-  }
-
-  /** The screen's size: turned to portrait, or as the app's page says while the rotation is not known. */
-  private screen(panel: Panel, state: AppState): { width: number; height: number } {
-    return portrait(panel, state) ? SCREEN.portrait : SCREEN.landscape
-  }
+  // -- pictures (PictureLibrary, RenderCache, UrlPictureFetcher) ------------
 
   schedulerImages(panelId: string): ImageInfo[] {
     return this.pictures.list(panelId)
   }
-
-  // -- url pictures (UrlPictureFetcher; delegated for now) ------------------
 
   urlPictures(panelId: string): UrlPicture[] {
     return this.urls.list(panelId)
@@ -534,43 +256,6 @@ export class PanelApps {
   downloading(panelId: string): boolean {
     return this.urls.downloading(panelId)
   }
-
-  /** Downloads the url entries' pictures that are due (timeline.ts dueDownloads, UrlPictureFetcher.fetch). */
-  fetchDue(panelId: string, { now = this.clock.now(), fresh = false }: { now?: number; fresh?: boolean } = {}): Promise<void> {
-    return this.urls.fetch(panelId, dueDownloads(this.scheduler(panelId), this.urls.downloaded(panelId), now, fresh, this.timings.sleep))
-  }
-
-  /** The scheduler's entries, url entries with their last download as their `image` (null before the first). */
-  private withDownloads(panelId: string, scheduler: Scheduler): SchedulerEntry[] {
-    const downloaded = this.urls.downloaded(panelId)
-    return scheduler.entries.map((e) => (e.type === 'url' ? { ...e, image: (e.url && downloaded.get(e.url)?.fileId) || null } : e))
-  }
-
-  /**
-   * Pictures neither the configured scheduler nor the one the panel still
-   * follows uses, and their rendered copies; rendered copies of a picture in
-   * another presentation go too.
-   */
-  private pruneSchedulerImages(panelId: string): void {
-    const used = new Set<string>()
-    const rendered = new Set<string>()
-    const lift = liftForLux(this.db.select({ roomLux: panels.roomLux }).from(panels).where(eq(panels.id, panelId)).get()?.roomLux)
-    const schedulers = [this.scheduler(panelId), this.state(panelId).scheduler]
-    // Downloads for urls no entry has any more go first; their pictures with them.
-    const urls = new Set(schedulers.flatMap((s) => s?.entries ?? []).flatMap((e) => (e.type === 'url' && e.url ? [e.url] : [])))
-    this.urls.forget(panelId, urls)
-    for (const s of schedulers) {
-      for (const entry of s ? this.withDownloads(panelId, s) : []) {
-        if (!entry.image) continue
-        used.add(entry.image)
-        for (const file of this.renders.filesOf(entry.image, presentationOf(entry), lift)) rendered.add(file)
-      }
-    }
-    this.pictures.prune(panelId, used)
-    this.renders.prune(panelId, rendered)
-  }
-
-  // -- pictures (PictureLibrary, RenderCache; delegated for now) ------------
 
   pictureFile(panelId: string, fileName: string): { data: Buffer; mime: string } | null {
     return this.pictures.file(panelId, fileName)
@@ -586,8 +271,10 @@ export class PanelApps {
 
   /** A preview of a picture as the panel would show it on its screen (RenderCache.preview). */
   preview(panel: Panel, picture: string | Uint8Array, presentation: Presentation, width: number): Promise<Buffer | null> {
-    return this.renders.preview(panel.id, this.screen(panel, this.state(panel.id)), picture, presentation, width)
+    return this.renders.preview(panel.id, this.screen.size(panel, this.states.get(panel.id)), picture, presentation, width)
   }
+
+  // -- waking (WakeOnLan) ---------------------------------------------------
 
   /**
    * A new picture (or scheduler) reaches a panel in Wi-Fi sleep at once: it
@@ -602,11 +289,11 @@ export class PanelApps {
    * the panel missed).
    */
   async wakeForChange(panel: Panel, what: string, { extra = true } = {}): Promise<boolean> {
-    const state = this.state(panel.id)
+    const state = this.states.get(panel.id)
     if (!panel.mac || !state.asleep || !state.standby) return false
     // It asked meanwhile, and took the change then (or the change is undone).
     const sent = await this.wol.wake(panel, panel.mac, what, () => {
-      if (this.pending(panel.id)) void this.wakeForChange(panel, what, { extra })
+      if (this.statuses.pending(panel.id)) void this.wakeForChange(panel, what, { extra })
     })
     if (sent && extra) this.battery.sent(panel.id, this.clock.now())
     return sent
@@ -620,7 +307,7 @@ export class PanelApps {
     return this.wol.waking(panelId)
   }
 
-  // -- getting the app onto the panel ---------------------------------------
+  // -- getting the app onto the panel (PanelDevice) -------------------------
 
   /**
    * Initializes the panel: points its launcher at this panel's app and selects
@@ -651,19 +338,17 @@ export class PanelApps {
       },
       { waking },
     )
-    const runtime = this.runtime(panel.id)
+    const runtime = this.states.runtime(panel.id)
     runtime.unanswered++
     runtime.kickedAt = this.clock.now() // a start: the launcher's question right after it needs none
-    const state = this.state(panel.id)
-    state.asleep = false
-    state.installedAt = this.nowIso()
-    this.save(panel.id, state)
+    this.states.update(panel.id, (s) => {
+      s.asleep = false
+      s.installedAt = toIso(this.clock.now())
+    })
     this.panelLog.add(panel.id, 'install', JSON.stringify({ url: this.packages.appUrl(panel.id) }))
     this.log(panel.id, `launcher pointed at ${this.packages.appUrl(panel.id)} and the app started`)
-    return this.status(panel)
+    return this.statuses.of(panel)
   }
-
-  // -- MDC (PanelDevice; delegated for now) ---------------------------------
 
   startApp(mdc: MdcClient, panelId: string): Promise<void> {
     return this.device.startApp(mdc, panelId)
@@ -685,28 +370,4 @@ export class PanelApps {
   removeFiles(panelId: string): void {
     rmSync(panelDir(this.dataDir, panelId), { recursive: true, force: true })
   }
-}
-
-export { MdcError }
-
-/** The screen stands upright: turned by 90 or 270 degrees, or (rotation unknown) the app's page is taller than wide. */
-function portrait(panel: Panel, state: AppState): boolean {
-  if (panel.rotation !== null) return panel.rotation === 90 || panel.rotation === 270
-  const size = /^(\d+)x(\d+)/.exec(state.screen ?? '')
-  return !!size && Number(size[2]) > Number(size[1])
-}
-
-/**
- * A rotation from the panel's menu orientation: "LANDSCAPE" (seen), and the
- * portrait ones by their degrees or, without, as the 270 MDC sets. Null for
- * none or one not understood.
- */
-export function rotationOf(orientation: string | undefined): Rotation | null {
-  const o = (orientation ?? '').toUpperCase()
-  if (/270/.test(o)) return 270
-  if (/180/.test(o)) return 180
-  if (/90/.test(o)) return 90
-  if (/PORTRAIT/.test(o)) return 270
-  if (/LANDSCAPE/.test(o)) return 0
-  return null
 }
