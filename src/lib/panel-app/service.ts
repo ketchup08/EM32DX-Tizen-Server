@@ -263,8 +263,8 @@ export interface PanelAppsOptions {
 export class PanelApps {
   private readonly log: (panelId: string, message: string) => void
   private readonly wake: (mac: string, host: string) => Promise<void>
-  /** The Wake-on-LAN bursts going on (or waiting for the panel to be down), per panel. */
-  private readonly bursts = new Map<string, ReturnType<typeof setInterval>>()
+  /** The wake going on per panel (sendWake): waiting for the panel to be down, or sending magic packets. */
+  private readonly wakeTimers = new Map<string, WakeTimer>()
   private readonly runtimes = new Map<string, AppRuntime>()
   /** The MDC session going on, per panel: a panel takes one at a time, and holds a dead one up to a minute. */
   private readonly sessions = new Map<string, Promise<unknown>>()
@@ -950,17 +950,12 @@ export class PanelApps {
   // -- pictures -------------------------------------------------------------
 
   /**
-   * What the panel shows by `scheduler` at `now`: the `now` entry's picture
-   * while there is one, else the picture of the latest image entry that has
-   * come (an entry due within the early window counts, as it is this wake's),
-   * else the default picture.
-   */
-  /**
-   * What the panel shows. An image entry comes at its time; only a panel just
-   * woken (or started) takes one due within the early window at once: its
-   * alarm rang a little early, and it would otherwise draw the old picture
-   * and wake again moments later (Frame's _change_early). Once on the screen,
-   * that picture stays at the panel's next questions.
+   * What the panel shows by `scheduler` at `now` (see showingAt). An image or
+   * url entry comes at its time; only a panel just woken (or started) takes
+   * one due within the early window at once: its alarm rang a little early,
+   * and it would otherwise draw the old picture and wake again moments later
+   * (Frame's _change_early). Once on the screen, that picture stays at the
+   * panel's next questions.
    */
   showing(panel: Panel, state: AppState, scheduler: Scheduler, now: Date, woke = false): Showing {
     const ahead = this.showingAt(panel, state, scheduler, now, this.early(scheduler))
@@ -968,6 +963,12 @@ export class PanelApps {
     return this.showingAt(panel, state, scheduler, now, 0)
   }
 
+  /**
+   * What the panel shows by `scheduler` at `now`, counting entries due up to
+   * `early` ms ahead as come: the `now` entry's picture while there is one,
+   * else the picture of the latest image or url entry that has come (a url
+   * entry not downloaded yet does not count), else the default picture.
+   */
   private showingAt(panel: Panel, state: AppState, scheduler: Scheduler, now: Date, early: number): Showing {
     const size = this.screen(panel, state)
     const show = (image: ImageInfo, p: Presentation, from: Showing['from']): Showing => ({
@@ -1279,14 +1280,14 @@ export class PanelApps {
   private async sendWake(panel: Panel, mac: string, what: string, again: () => void): Promise<boolean> {
     const down = this.downIn(panel.id)
     if (down > 0) {
-      clearInterval(this.bursts.get(panel.id))
       const contacts = this.runtime(panel.id).contacts
-      const later = setTimeout(() => {
-        if (this.bursts.get(panel.id) === later) this.bursts.delete(panel.id)
+      const handle = setTimeout(() => {
+        this.endWakeTimer(panel.id, waiting)
         if (this.runtime(panel.id).contacts === contacts) again()
       }, down)
-      later.unref?.()
-      this.bursts.set(panel.id, later)
+      handle.unref?.()
+      const waiting: WakeTimer = { kind: 'waiting', cancel: () => clearTimeout(handle) }
+      this.startWakeTimer(panel.id, waiting)
       this.log(panel.id, `waking it for ${what} once it is down, in ${Math.ceil(down / 1000)} s`)
       return true
     }
@@ -1298,27 +1299,44 @@ export class PanelApps {
     }
     this.log(panel.id, `woken for ${what}`)
     const { everyMs, forMs } = this.options.wakeBurst ?? { everyMs: WAKE_EVERY_MS, forMs: WAKE_BURST_MS }
-    clearInterval(this.bursts.get(panel.id))
     const since = Date.now()
-    const burst = setInterval(() => {
-      const seen = this.state(panel.id).seenAt
-      const asked = seen !== null && Date.parse(seen) >= since - 1_000
+    const handle = setInterval(() => {
+      let asked: boolean
+      try {
+        const seen = this.state(panel.id).seenAt
+        asked = seen !== null && Date.parse(seen) >= since - 1_000
+      } catch {
+        this.endWakeTimer(panel.id, sending) // the panel is gone
+        return
+      }
       if (asked || Date.now() - since >= forMs) {
-        clearInterval(burst)
-        if (this.bursts.get(panel.id) === burst) this.bursts.delete(panel.id)
+        this.endWakeTimer(panel.id, sending)
         if (!asked) this.log(panel.id, `no answer to ${Math.round(forMs / 1000)} s of magic packets`)
         return
       }
       this.wake(mac, panel.host).catch(() => {})
     }, everyMs)
-    burst.unref?.()
-    this.bursts.set(panel.id, burst)
+    handle.unref?.()
+    const sending: WakeTimer = { kind: 'sending', cancel: () => clearInterval(handle) }
+    this.startWakeTimer(panel.id, sending)
     return true
   }
 
-  /** Whether magic packets are going out to the panel now (wakeForChange). */
+  /** The panel's wake is now `timer`: the one before it (waiting or sending) stops. */
+  private startWakeTimer(panelId: string, timer: WakeTimer): void {
+    this.wakeTimers.get(panelId)?.cancel()
+    this.wakeTimers.set(panelId, timer)
+  }
+
+  /** `timer` is over: stopped, and forgotten unless another wake took its place. */
+  private endWakeTimer(panelId: string, timer: WakeTimer): void {
+    timer.cancel()
+    if (this.wakeTimers.get(panelId) === timer) this.wakeTimers.delete(panelId)
+  }
+
+  /** Whether a wake is under way (wakeForChange, wakeNow): magic packets going out, or waiting for the panel to be down first. */
   waking(panelId: string): boolean {
-    return this.bursts.has(panelId)
+    return this.wakeTimers.has(panelId)
   }
 
   // -- getting the app onto the panel ---------------------------------------
@@ -1468,6 +1486,12 @@ export class PanelApps {
 }
 
 export { MdcError }
+
+/** A wake under way: waiting until the panel is down (a timeout), or sending magic packets (an interval). */
+interface WakeTimer {
+  kind: 'waiting' | 'sending'
+  cancel(): void
+}
 
 /** A picture as it is saved: a stored one (`image`) or a new one (`upload`), and how it is shown. */
 interface PictureChange {
