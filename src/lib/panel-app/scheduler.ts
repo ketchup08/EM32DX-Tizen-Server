@@ -91,6 +91,11 @@ export function normalizeScheduler(s: { standby: Standby; entries: StoredEntry[]
   }
 }
 
+/** An entry's columns in scheduler_entries (all but its id, panel and position). */
+export function entryColumns(e: SchedulerEntry) {
+  return { type: e.type, cron: e.cron, image: e.image, url: e.url, presentationType: e.presentationType, presentationConfig: e.presentationConfig, setAt: e.setAt }
+}
+
 /** The scheduler's now entry, if it has one. */
 export function nowEntry(scheduler: Scheduler): SchedulerEntry | null {
   return scheduler.entries.find((e) => e.type === 'now') ?? null

@@ -4,7 +4,8 @@ import { createHash, createPrivateKey, createPublicKey, type KeyObject, X509Cert
 import { eq } from 'drizzle-orm'
 import forge from 'node-forge'
 import type { CertificateInfo, CertificatesView as CertificatesSchemaView } from '../api-schemas.js'
-import { type Db, now } from '../db.js'
+import type { Db } from '../db.js'
+import { nowIso } from '../time.js'
 import { certificates as certificatesTable } from '../schema.js'
 import type { Identity } from '../panel-app/signing.js'
 
@@ -112,7 +113,7 @@ export class CertificateStore {
       distributorExpires: infos.distributor.expiresAt,
       duids: deviceIds(distributor.chain[0]!),
       fingerprint,
-      createdAt: now(),
+      createdAt: nowIso(),
     }
     this.db.insert(certificatesTable).values(row).onConflictDoUpdate({ target: certificatesTable.id, set: row }).run()
     return this.view()

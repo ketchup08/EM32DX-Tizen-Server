@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { z } from '@hono/zod-openapi'
 import { Hono } from 'hono'
 import type { Context } from '../lib/context.js'
-import { type AppHello, WIDGET } from '../lib/panel-app/service.js'
+import { type AppHello, isFreshWake, WIDGET } from '../lib/panel-app/service.js'
 import type { Panel } from '../lib/panels/registry.js'
 
 const REPORT_BYTES = 64 * 1024
@@ -23,6 +23,7 @@ const HelloQuery = z.object({
   charging: flag,
   shown: z.string().max(80).optional(),
   now: int,
+  gap: int,
 })
 
 /**
@@ -66,7 +67,7 @@ export function panelRoutes(ctx: Context) {
     const hello: AppHello = parsed.data
     const panel = c.get('panel')
     // A url entry that has come gets its picture downloaded now, to be shown in this answer.
-    await ctx.apps.fetchDue(panel.id, new Date(), hello.reason === 'start' || hello.reason === 'wake')
+    await ctx.apps.fetchDue(panel.id, new Date(), isFreshWake(hello.reason))
     return c.json(ctx.apps.answer(panel, hello))
   })
 

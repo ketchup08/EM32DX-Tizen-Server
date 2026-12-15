@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import sharp from 'sharp'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import appJs from '../../../panel-app/app.js?raw'
 import configXml from '../../../panel-app/config.xml?raw'
 import indexHtml from '../../../panel-app/index.html?raw'
@@ -10,14 +10,15 @@ import welcomePng from '../../../panel-app/welcome.png?inline'
 import type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, Showing, UrlPicture } from '../api-schemas.js'
 import type { CertificateStore } from '../certificates/store.js'
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
-import { type Db, now as isoNow } from '../db.js'
+import type { Db } from '../db.js'
+import { nowIso, toIso } from '../time.js'
 import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcConnectionError, MdcError, wakePanel } from '../mdc/index.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
 import type { Panel } from '../panels/registry.js'
 import { panelLog, panelPackages, panels, panelSchedulers, panelState, schedulerEntries, schedulerImages, urlPictures } from '../schema.js'
 import type { Settings } from '../settings.js'
 import {
-  defaultScheduler,
+  entryColumns,
   lastOccurrence,
   MAX_AHEAD_MS,
   MAX_ENTRIES,
@@ -136,6 +137,17 @@ export interface AppHello {
   shown?: string
   /** The panel's own clock, ms since 1970. */
   now?: number
+  /** At a wake or resume: how long the panel was down before it, in seconds (the app's heartbeat gap). */
+  gap?: number
+}
+
+/**
+ * Just started or woken: an entry due within the early window counts as
+ * this wake's (its alarm rang a little early). Decides both which url
+ * pictures are downloaded for the question and the answer itself.
+ */
+export function isFreshWake(reason: string): boolean {
+  return reason === 'start' || reason === 'wake'
 }
 
 /**
@@ -362,7 +374,7 @@ export class PanelApps {
     const tmp = `${this.packagePath(panel.id)}.part`
     writeFileSync(tmp, data)
     renameSync(tmp, this.packagePath(panel.id))
-    const info: PackageInfo = { version, size: data.length, source, builtAt: isoNow() }
+    const info: PackageInfo = { version, size: data.length, source, builtAt: nowIso() }
     this.db
       .insert(panelPackages)
       .values({ panelId: panel.id, ...info })
@@ -385,10 +397,11 @@ export class PanelApps {
 
   // -- state ----------------------------------------------------------------
 
+  /** The app's state; every panel gets its row when it is added (PanelRegistry.add). */
   state(panelId: string): AppState {
-    // Every panel gets its row when it is added; this only covers a missing one.
-    this.db.insert(panelState).values({ panelId }).onConflictDoNothing().run()
-    const { panelId: _, ...state } = this.db.select().from(panelState).where(eq(panelState.panelId, panelId)).get()!
+    const row = this.db.select().from(panelState).where(eq(panelState.panelId, panelId)).get()
+    if (!row) throw new PanelAppError(`no panel ${panelId}`)
+    const { panelId: _, ...state } = row
     return { ...state, scheduler: state.scheduler && normalizeScheduler(state.scheduler) }
   }
 
@@ -450,7 +463,7 @@ export class PanelApps {
       packageOutdated: source !== null && pkg?.source !== source,
       scheduler,
       schedulerPending: state.scheduler !== null && !sameScheduler(state.scheduler, scheduler),
-      nextImageAt: next ? iso(next.at) : null,
+      nextImageAt: next ? toIso(next.at) : null,
       schedulerImages: this.schedulerImages(panel.id),
       urlPictures: this.urlPictures(panel.id),
       showing: this.showing(panel, state, state.scheduler ?? scheduler, now),
@@ -474,8 +487,9 @@ export class PanelApps {
     }
     const state = this.state(panel.id)
     if (!state.active) this.log(panel.id, `the panel runs the app (${hello.build ?? 'unknown build'})`)
+    if (hello.gap !== undefined) this.log(panel.id, `the app asks (${hello.reason}) after ${formatGap(hello.gap)} down`)
     state.active = true
-    state.seenAt = iso(now)
+    state.seenAt = toIso(now)
     state.build = hello.build || state.build
     state.code = hello.code || state.code
     state.screen = hello.screen || state.screen
@@ -501,7 +515,7 @@ export class PanelApps {
 
     // From this question on the panel follows the configured scheduler: a copy goes into its state.
     // Just woken (or started): an entry due within the early window is this wake's (see showing).
-    const woke = hello.reason === 'start' || hello.reason === 'wake'
+    const woke = isFreshWake(hello.reason)
     const scheduler = this.take(panel.id, state.scheduler, now, woke)
     state.scheduler = scheduler
     const deep = scheduler.standby === 'deep'
@@ -526,12 +540,12 @@ export class PanelApps {
     if (pkg && hello.build && hello.build !== pkg.version && this.rebootDue(state, pkg.version, now)) {
       state.rebootTries = state.rebootFor === pkg.version ? state.rebootTries + 1 : 1
       state.rebootFor = pkg.version
-      state.rebootAt = iso(now)
+      state.rebootAt = toIso(now)
       state.asleep = true
       // Back in a minute; the launcher installs the package at the boot but does not start the
       // app (Frame, E16): the supervisor does, as after an alarm.
-      state.wakeAt = iso(now)
-      state.wakes = [iso(now)]
+      state.wakeAt = toIso(now)
+      state.wakes = [toIso(now)]
       state.shown = null // the boot and the install draw over it
       this.save(panel.id, state)
       this.log(panel.id, `app ${hello.build} reboots the panel to install ${pkg.version}`)
@@ -570,10 +584,10 @@ export class PanelApps {
     // One alarm: the app starts itself at it (its Tizen alarm), so every wake runs the app.
     const alarmMs = deep ? this.onPanel(state, [wake], now) : [wake.getTime()]
     state.asleep = true
-    state.wakeAt = iso(wake)
-    state.wakes = [iso(wake)]
+    state.wakeAt = toIso(wake)
+    state.wakes = [toIso(wake)]
     state.standby = !deep
-    state.sleptAt = iso(now)
+    state.sleptAt = toIso(now)
     this.save(panel.id, state)
     this.battery.track(panel.id, now, deep ? 'deep' : 'standby', onBattery)
     return {
@@ -589,13 +603,10 @@ export class PanelApps {
 
   // -- the scheduler --------------------------------------------------------
 
-  /** The panel's configured scheduler. The default one is stored the first time it is asked for, so that its entries have ids. */
+  /** The panel's configured scheduler; every panel gets the default one when it is added (PanelRegistry.add). */
   scheduler(panelId: string): Scheduler {
-    let row = this.db.select().from(panelSchedulers).where(eq(panelSchedulers.panelId, panelId)).get()
-    if (!row) {
-      this.storeScheduler(panelId, defaultScheduler())
-      row = this.db.select().from(panelSchedulers).where(eq(panelSchedulers.panelId, panelId)).get()!
-    }
+    const row = this.db.select().from(panelSchedulers).where(eq(panelSchedulers.panelId, panelId)).get()
+    if (!row) throw new PanelAppError(`no panel ${panelId}`)
     const entries = this.db
       .select({
         id: schedulerEntries.id,
@@ -743,7 +754,7 @@ export class PanelApps {
     if (e.type === 'now') {
       const image = resolve.picture(what, e)
       const same = oldNow && oldNow.image === image && presentationKey(presentationOf(oldNow)) === presentationKey(shown)
-      const setAt = same && oldNow.setAt ? oldNow.setAt : iso(at)
+      const setAt = same && oldNow.setAt ? oldNow.setAt : toIso(at)
       return { id: 0, type: 'now', cron: null, image, url: null, ...shown, setAt, takenAt: null }
     }
     if (!e.cron) throw new PanelAppError(`${what}: ${e.type === 'wake' ? 'a wake' : `an ${e.type}`} entry needs a time (cron)`)
@@ -765,7 +776,7 @@ export class PanelApps {
     const before = previous && nowEntry(previous)
     // The same now entry (saving the whole scheduler gives it a new id, not a new picture or set time).
     const same = before && before.image === now.image && before.setAt === now.setAt
-    const takenAt = same && before.takenAt ? before.takenAt : iso(at)
+    const takenAt = same && before.takenAt ? before.takenAt : toIso(at)
     const copy: Scheduler = { ...config, entries: config.entries.map((e) => (e.id === now.id ? { ...e, takenAt } : e)) }
     if (!this.nowOver(copy, at, woke ? this.early(copy) : 0)) return copy
     this.db
@@ -868,7 +879,7 @@ export class PanelApps {
         }
       }
     }
-    if (data.ok === true && typeof after === 'number' && Math.abs(after) < CLOCK_SET_OFF_MS / 1000) state.clockSetAt = iso(now)
+    if (data.ok === true && typeof after === 'number' && Math.abs(after) < CLOCK_SET_OFF_MS / 1000) state.clockSetAt = toIso(now)
     this.save(panelId, state)
   }
 
@@ -921,7 +932,7 @@ export class PanelApps {
   }
 
   private addLog(panelId: string, event: string, data: string): void {
-    this.db.insert(panelLog).values({ panelId, at: isoNow(), event, data }).run()
+    this.db.insert(panelLog).values({ panelId, at: nowIso(), event, data }).run()
     // Keep the latest KEEP_LOG reports per panel.
     const oldest = this.db
       .select({ id: panelLog.id })
@@ -1072,8 +1083,8 @@ export class PanelApps {
       .then(asPicture)
       .then((data) => {
         const picture = { data, title: url, ...checkImage(data) }
-        const fetchedAt = isoNow()
-        const row = { fileId: picture.fileId, forAt: iso(forAt), fetchedAt }
+        const fetchedAt = nowIso()
+        const row = { fileId: picture.fileId, forAt: toIso(forAt), fetchedAt }
         this.db.transaction(() => {
           this.storeSchedulerImage(panelId, picture)
           this.db
@@ -1106,7 +1117,7 @@ export class PanelApps {
   private storeSchedulerImage(panelId: string, { data, title = '', fileId, ext, mime }: NewPicture & CheckedImage): ImageInfo {
     const dir = join(this.panelDir(panelId), 'scheduler-images')
     mkdirSync(dir, { recursive: true })
-    const info: ImageInfo = { fileId, fileName: `${fileId}.${ext}`, mime, title: title.trim(), uploadedAt: isoNow() }
+    const info: ImageInfo = { fileId, fileName: `${fileId}.${ext}`, mime, title: title.trim(), uploadedAt: nowIso() }
     writeFileSync(join(dir, info.fileName), data)
     this.db.insert(schedulerImages).values({ panelId, ...info }).onConflictDoUpdate({ target: [schedulerImages.panelId, schedulerImages.fileId], set: info }).run()
     return info
@@ -1140,30 +1151,44 @@ export class PanelApps {
     for (const image of this.schedulerImages(panelId)) {
       if (used.has(image.fileId)) continue
       this.db.delete(schedulerImages).where(and(eq(schedulerImages.panelId, panelId), eq(schedulerImages.fileId, image.fileId))).run()
-      for (const dir of ['scheduler-images', 'images']) rmSync(join(this.panelDir(panelId), dir, image.fileName), { force: true })
+      rmSync(join(this.panelDir(panelId), 'scheduler-images', image.fileName), { force: true })
     }
     const dir = join(this.panelDir(panelId), 'rendered')
     if (!existsSync(dir)) return
     for (const name of readdirSync(dir)) if (!rendered.has(name)) rmSync(join(dir, name), { force: true })
   }
 
-  /**
-   * One of the panel's pictures (or a default one) by its file name: what
-   * the panel downloads and the web UI shows. A picture set by hand before
-   * it became the scheduler's `now` entry (migration 0008) is still in
-   * images/: it moves to scheduler-images/ the first time it is asked for.
-   */
+  /** One of the panel's pictures (or a default one) by its file name: what the panel downloads and the web UI shows. */
   pictureFile(panelId: string, fileName: string): { data: Buffer; mime: string } | null {
     for (const d of Object.values(DEFAULTS)) if (d.info.fileName === fileName) return { data: d.data, mime: d.info.mime }
     const info = this.schedulerImages(panelId).find((i) => i.fileName === fileName)
     if (!info) return null
     const path = join(this.panelDir(panelId), 'scheduler-images', info.fileName)
-    const legacy = join(this.panelDir(panelId), 'images', info.fileName)
-    if (!existsSync(path) && existsSync(legacy)) {
-      mkdirSync(dirname(path), { recursive: true })
-      renameSync(legacy, path)
-    }
     return existsSync(path) ? { data: readFileSync(path), mime: info.mime } : null
+  }
+
+  /**
+   * A picture set by hand before it became the scheduler's `now` entry
+   * (migration 0008) may still be in images/: moved to scheduler-images/,
+   * once at start (createContext). Files in images/ that are no scheduler
+   * picture are left where they are.
+   */
+  moveLegacyPictures(): void {
+    const root = join(this.dataDir, 'panels')
+    if (!existsSync(root)) return
+    for (const panelId of readdirSync(root)) {
+      const legacy = join(root, panelId, 'images')
+      if (!existsSync(legacy)) continue
+      const dir = join(root, panelId, 'scheduler-images')
+      for (const info of this.schedulerImages(panelId)) {
+        const from = join(legacy, info.fileName)
+        const to = join(dir, info.fileName)
+        if (!existsSync(from) || existsSync(to)) continue
+        mkdirSync(dir, { recursive: true })
+        renameSync(from, to)
+        this.log(panelId, `moved picture ${info.fileName} from images/ to scheduler-images/`)
+      }
+    }
   }
   /** One of the panel's pictures as uploaded (or a default one), by its file id. */
   private pictureSource(panelId: string, fileId: string): Buffer | null {
@@ -1323,8 +1348,7 @@ export class PanelApps {
         } catch (err) {
           this.log(panel.id, `reading the screen rotation failed: ${(err as Error).message}`)
         }
-        await mdc.setCustomAppUrl(this.appUrl(panel.id))
-        await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
+        await this.startApp(mdc, panel.id)
       },
       { waking },
     )
@@ -1333,11 +1357,21 @@ export class PanelApps {
     runtime.kickedAt = Date.now() // a start: the launcher's question right after it needs none
     const state = this.state(panel.id)
     state.asleep = false
-    state.installedAt = isoNow()
+    state.installedAt = nowIso()
     this.save(panel.id, state)
     this.addLog(panel.id, 'install', JSON.stringify({ url: this.appUrl(panel.id) }))
     this.log(panel.id, `launcher pointed at ${this.appUrl(panel.id)} and the app started`)
     return this.status(panel)
+  }
+
+  /**
+   * Starts the app in a session: the launcher pointed at the panel's app and
+   * the Custom source selected. It installs the package when its version
+   * differs, and starts it.
+   */
+  async startApp(mdc: MdcClient, panelId: string): Promise<void> {
+    await mdc.setCustomAppUrl(this.appUrl(panelId))
+    await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
   }
 
   /** Reads the screen's rotation over MDC and keeps it. */
@@ -1471,11 +1505,6 @@ function renderFile(name: string, target: Target): string {
   return target === 'panel' ? `${name}.panel.jpg` : `${name}.jpg`
 }
 
-/** An entry's columns in scheduler_entries. */
-function entryColumns(e: SchedulerEntry) {
-  return { type: e.type, cron: e.cron, image: e.image, url: e.url, presentationType: e.presentationType, presentationConfig: e.presentationConfig, setAt: e.setAt }
-}
-
 function defaultPicture(data: Buffer): { data: Buffer; info: ImageInfo } {
   const fileId = fileIdOf(data)
   return { data, info: { fileId, fileName: `${fileId}.png`, mime: 'image/png', title: DEFAULT_IMAGE_TITLE, uploadedAt: '' } }
@@ -1491,10 +1520,6 @@ interface CheckedImage {
   fileId: string
   ext: string
   mime: string
-}
-
-function iso(date: Date): string {
-  return date.toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
 
 /**
@@ -1571,6 +1596,13 @@ export function rotationOf(orientation: string | undefined): Rotation | null {
   if (/PORTRAIT/.test(o)) return 270
   if (/LANDSCAPE/.test(o)) return 0
   return null
+}
+
+/** A down time in seconds, for the log: "45 s", "12 min", "7.5 h". */
+function formatGap(seconds: number): string {
+  if (seconds < 120) return `${seconds} s`
+  if (seconds < 2 * 3600) return `${Math.round(seconds / 60)} min`
+  return `${Math.round(seconds / 360) / 10} h`
 }
 
 function fileIdOf(data: Uint8Array): string {

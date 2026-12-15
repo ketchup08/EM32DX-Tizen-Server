@@ -1,5 +1,6 @@
-import { CONTENT_SOURCE_CUSTOM, MdcConnectionError, MdcError } from '../mdc/index.js'
+import { MdcConnectionError, MdcError } from '../mdc/index.js'
 import type { Panel, PanelRegistry } from '../panels/registry.js'
+import { toIso } from '../time.js'
 import { type AppRuntime, type AppState, CLOCK_GAIN, PanelAppError, type PanelApps } from './service.js'
 
 /*
@@ -131,7 +132,7 @@ export class Supervisor {
     let wake = state.asleep ? rung(state, t) : null
     if (wake !== null && r.heardAt !== null && r.heardAt > (r.wentDownAt ?? wake - RING_EARLY_MS)) wake = null
     const missed = wake !== null && t >= wake + MISSED_AFTER_MS
-    const wakeIso = wake !== null ? iso(wake) : null
+    const wakeIso = wake !== null ? toIso(wake) : null
     if (state.active && missed && r.missedWake !== wakeIso) {
       r.missedWake = wakeIso
       this.log(panel.id, `the app did not wake at ${wakeIso}`)
@@ -237,8 +238,7 @@ export class Supervisor {
           } catch (err) {
             if (err instanceof MdcConnectionError) throw err
           }
-          await mdc.setCustomAppUrl(this.apps.appUrl(panel.id))
-          await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
+          await this.apps.startApp(mdc, panel.id)
         },
         { waking: false },
       )
@@ -272,8 +272,7 @@ export class Supervisor {
           r.reinstalledAt = Date.now()
           r.reinstallPending = true
           r.unanswered = 0
-          await mdc.setCustomAppUrl(this.apps.appUrl(panel.id))
-          await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
+          await this.apps.startApp(mdc, panel.id)
           return true
         },
         { waking: false },
@@ -322,7 +321,7 @@ export class Supervisor {
       s.standby = false
       s.wakes = s.wakes.filter((a) => Date.parse(a) > t)
       s.wakeAt = s.wakes[0] ?? null
-      s.sleptAt = iso(t)
+      s.sleptAt = toIso(t)
     })
     this.apps.battery.track(panel.id, new Date(t), 'deep', state.charging === false)
     this.log(panel.id, `the app stays stuck after a reinstall: the panel sleeps deeply now and boots afresh at its next alarm (${state.wakeAt}) or the button`)
@@ -414,8 +413,4 @@ function due(last: number | null, every: number, t: number): boolean {
 function latest(...times: (number | null)[]): number | null {
   const known = times.filter((x): x is number => x !== null)
   return known.length ? Math.max(...known) : null
-}
-
-function iso(ms: number): string {
-  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
 }

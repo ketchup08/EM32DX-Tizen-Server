@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { asc, eq, sql } from 'drizzle-orm'
 import type { PanelInput, PanelView } from '../api-schemas.js'
-import { type Db, now } from '../db.js'
-import { panels, panelState } from '../schema.js'
+import type { Db } from '../db.js'
+import { nowIso } from '../time.js'
+import { defaultScheduler, entryColumns } from '../panel-app/scheduler.js'
+import { panels, panelSchedulers, panelState, schedulerEntries } from '../schema.js'
 
 /** A panel as stored, PIN included: never send this to a client (see `PanelView`). */
 export type Panel = typeof panels.$inferSelect
@@ -23,10 +25,16 @@ export class PanelRegistry {
   }
 
   add(input: PanelInput): Panel {
-    const panel: Panel = { id: newId(), createdAt: now(), mac: null, rotation: null, ...clean(input, null) }
+    const panel: Panel = { id: newId(), createdAt: nowIso(), mac: null, rotation: null, ...clean(input, null) }
     this.db.transaction((tx) => {
       tx.insert(panels).values(panel).run()
       tx.insert(panelState).values({ panelId: panel.id }).run()
+      // The default scheduler, stored so that its entries have ids.
+      const scheduler = defaultScheduler()
+      tx.insert(panelSchedulers).values({ panelId: panel.id, standby: scheduler.standby }).run()
+      tx.insert(schedulerEntries)
+        .values(scheduler.entries.map((e, position) => ({ panelId: panel.id, position, ...entryColumns(e) })))
+        .run()
     })
     return panel
   }

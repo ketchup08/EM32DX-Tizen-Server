@@ -1,3 +1,4 @@
+import { toIso } from '../time.js'
 import { MAX_AHEAD_MS, nextOccurrence, PICTURE_TYPES, type Scheduler } from './scheduler.js'
 
 /*
@@ -196,7 +197,6 @@ export function invert(m: number[][]): number[][] {
 }
 
 const hours = (ms: number): number => Math.max(ms / 3_600_000, 0)
-const iso = (ms: number): string => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
 function median(values: number[]): number {
   const ordered = [...values].sort((a, b) => a - b)
@@ -241,7 +241,7 @@ export function changeMode(a: Activity, now: Date, mode: Mode, onBattery: boolea
   if (woke) a.totals[3]! += 1
   a.woke = woke && onBattery
   a.mode = mode
-  a.since = iso(now.getTime())
+  a.since = toIso(now.getTime())
   return true
 }
 
@@ -257,11 +257,11 @@ export function awakePerWake(a: Activity): number {
 
 /** A wake over the network for a changed scheduler; a burst of them is one wake. */
 export function noteSent(a: Activity, now: Date): void {
-  if (a.sentSince === null) a.sentSince = iso(now.getTime())
+  if (a.sentSince === null) a.sentSince = toIso(now.getTime())
   const last = a.sent.length ? Date.parse(a.sent[a.sent.length - 1]!) : null
   if (last !== null && now.getTime() - last >= 0 && now.getTime() - last < SEND_BURST_MS) return
   const oldest = now.getTime() - SENDS_FOR_MS
-  a.sent = [...a.sent.filter((s) => Date.parse(s) >= oldest), iso(now.getTime())]
+  a.sent = [...a.sent.filter((s) => Date.parse(s) >= oldest), toIso(now.getTime())]
 }
 
 /** Wakes over the network for a changed scheduler a day, as in the last two weeks. */
@@ -380,7 +380,7 @@ export function sinceReading(rec: BatteryRecord, now: Date, mean: number[]): { l
 /** The readings on battery of the last week, oldest first. */
 export function recent(rec: BatteryRecord, now: Date): { at: string; level: number }[] {
   const oldest = (now.getTime() - RECENT_FOR_MS) / 1000
-  return rec.runs.flatMap((run) => run.filter((r) => r[0]! >= oldest).map((r) => ({ at: iso(r[0]! * 1000), level: Math.trunc(r[1]!) })))
+  return rec.runs.flatMap((run) => run.filter((r) => r[0]! >= oldest).map((r) => ({ at: toIso(r[0]! * 1000), level: Math.trunc(r[1]!) })))
 }
 
 /** The last day of the latest run on battery: the percent it used against what the costs `mean` make of what the panel did. */
@@ -541,7 +541,7 @@ export function estimate(rec: BatteryRecord, model: Fit, level: number | null, o
     },
     level: guess,
     readLevel: guess !== null && reading ? Math.trunc(reading.last[1]!) : null,
-    readAt: guess !== null && reading ? iso(reading.last[0]! * 1000) : null,
+    readAt: guess !== null && reading ? toIso(reading.last[0]! * 1000) : null,
     recent: recent(rec, now),
     check: check(rec, mean),
   }

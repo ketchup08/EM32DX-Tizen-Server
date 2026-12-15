@@ -710,7 +710,7 @@ describe('url entries', () => {
 })
 
 describe('pictures', () => {
-  it('are served as uploaded; one set by hand before the now entry moves over when first asked for', () => {
+  it('are served as uploaded; one set by hand before the now entry moves over at start', () => {
     const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 2])
     ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'now', upload: 0 }] }, [{ data: JPEG, title: 'evening' }])
     const info = ctx.apps.schedulerImages(panel.id)[0]!
@@ -721,6 +721,8 @@ describe('pictures', () => {
     const dir = ctx.apps.panelDir(panel.id)
     mkdirSync(join(dir, 'images'))
     renameSync(join(dir, 'scheduler-images', info.fileName), join(dir, 'images', info.fileName))
+    expect(ctx.apps.pictureFile(panel.id, info.fileName)).toBeNull()
+    ctx.apps.moveLegacyPictures()
     expect(ctx.apps.pictureFile(panel.id, info.fileName)).toEqual({ data: JPEG, mime: 'image/jpeg' })
     expect(existsSync(join(dir, 'scheduler-images', info.fileName))).toBe(true)
     expect(existsSync(join(dir, 'images', info.fileName))).toBe(false)

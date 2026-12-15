@@ -35,6 +35,7 @@ export function createContext(options: ContextOptions = {}): Context {
   const certs = new CertificateStore(db, dataDir)
   const panels = new PanelRegistry(db)
   const apps = new PanelApps(db, dataDir, settings, certs, options.apps)
+  apps.moveLegacyPictures()
   return {
     dataDir,
     db,
