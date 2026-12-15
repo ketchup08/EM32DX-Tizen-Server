@@ -564,6 +564,43 @@ describe('waking for a change', () => {
   })
 })
 
+describe('waking on request', () => {
+  it('sends magic packets until the app asks, whatever the panel was thought to do; needs the MAC', async () => {
+    const sent: string[] = []
+    const apps = createContext({
+      dataDir: ctx.apps.panelDir('x').replace(/panels.x$/, ''),
+      dbPath: ':memory:',
+      env: { PUBLIC_URL: URL_ },
+      apps: { log: () => {}, wake: async (mac, host) => void sent.push(`${mac}@${host}`), wakeBurst: { everyMs: 5, forMs: 1000 } },
+    })
+    const added = apps.panels.add({ name: 'P', host: '10.0.0.9' })
+    await expect(apps.apps.wakeNow(added)).rejects.toThrow(/MAC/)
+    expect(sent).toEqual([])
+
+    apps.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run() // read over MDC at install
+    const p = apps.panels.get(added.id)!
+    await apps.apps.wakeNow(p) // not known to be asleep: woken all the same
+    await new Promise((r) => setTimeout(r, 40))
+    expect(sent.length).toBeGreaterThan(2)
+    expect(sent[0]).toBe('28:07:08:EF:18:C5@10.0.0.9')
+    apps.apps.answer(p, { reason: 'resume', charging: false, battery: 80 })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(apps.apps.waking(p.id)).toBe(false)
+  })
+
+  it('fails when no magic packet went out', async () => {
+    const apps = createContext({
+      dataDir: ctx.apps.panelDir('x').replace(/panels.x$/, ''),
+      dbPath: ':memory:',
+      env: { PUBLIC_URL: URL_ },
+      apps: { log: () => {}, wake: async () => { throw new Error('no network') } },
+    })
+    const added = apps.panels.add({ name: 'P', host: '10.0.0.9' })
+    apps.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run()
+    await expect(apps.apps.wakeNow(apps.panels.get(added.id)!)).rejects.toThrow(/Wake-on-LAN failed/)
+  })
+})
+
 describe('url entries', () => {
   const URL_A = 'https://pictures.example/today.jpg'
   const urlEntry = (cron: string, url = URL_A) => ({ type: 'url' as const, cron, url, presentationType: 'fill' as const })

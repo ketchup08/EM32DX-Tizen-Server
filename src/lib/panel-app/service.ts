@@ -1216,21 +1216,40 @@ export class PanelApps {
   async wakeForChange(panel: Panel, what: string): Promise<boolean> {
     const state = this.state(panel.id)
     if (!panel.mac || !state.asleep || !state.standby) return false
+    // It asked meanwhile, and took the change then (or the change is undone).
+    return this.sendWake(panel, panel.mac, what, () => {
+      if (this.pending(panel.id)) void this.wakeForChange(panel, what)
+    })
+  }
+
+  /**
+   * Wakes the panel on request (the web UI's Wake button), whatever the server
+   * thinks its state is: the same magic packets as wakeForChange, until the
+   * app asks. Only a panel with network standby on hears them; one in deep
+   * sleep (Wi-Fi off) does not.
+   */
+  async wakeNow(panel: Panel): Promise<void> {
+    if (!panel.mac) throw new PanelAppError('the MAC is not known yet: install the app once, so it is read over MDC')
+    const what = 'a wake from the web UI'
+    const again = (): void => void this.wakeNow(panel).catch(() => {})
+    if (!(await this.sendWake(panel, panel.mac, what, again))) throw new PanelAppError('Wake-on-LAN failed: see the reports')
+  }
+
+  /** The magic packets (wakeForChange), or `again` once a panel that is going down is down. */
+  private async sendWake(panel: Panel, mac: string, what: string, again: () => void): Promise<boolean> {
     const down = this.downIn(panel.id)
     if (down > 0) {
       clearInterval(this.bursts.get(panel.id))
       const contacts = this.runtime(panel.id).contacts
       const later = setTimeout(() => {
         if (this.bursts.get(panel.id) === later) this.bursts.delete(panel.id)
-        // It asked meanwhile, and took the change then (or the change is undone).
-        if (this.runtime(panel.id).contacts === contacts && this.pending(panel.id)) void this.wakeForChange(panel, what)
+        if (this.runtime(panel.id).contacts === contacts) again()
       }, down)
       later.unref?.()
       this.bursts.set(panel.id, later)
       this.log(panel.id, `waking it for ${what} once it is down, in ${Math.ceil(down / 1000)} s`)
       return true
     }
-    const mac = panel.mac
     try {
       await this.wake(mac, panel.host)
     } catch (err) {

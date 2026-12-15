@@ -94,6 +94,15 @@ const readRotation = createRoute({
   responses: { 200: json(PanelWithStatus, 'Read and stored'), 502: json(ErrorSchema, 'The panel did not answer over MDC'), ...errors },
 })
 
+const wakePanel = createRoute({
+  method: 'post',
+  path: '/{id}/wake',
+  summary: 'Wake the panel: Wake-on-LAN magic packets until its app asks (needs its MAC, read at install, and network standby on)',
+  tags,
+  request: { params: Id },
+  responses: { 200: json(PanelWithStatus, 'Magic packets going out'), ...errors },
+})
+
 const setRotation = createRoute({
   method: 'put',
   path: '/{id}/rotation',
@@ -249,6 +258,12 @@ export function panelsRoutes(ctx: Context) {
       const panel = ctx.panels.get(c.req.valid('param').id)
       if (!panel) return c.json(notFound, 404)
       await ctx.apps.readRotation(panel)
+      return c.json(withStatus(panel.id)!, 200)
+    })
+    .openapi(wakePanel, async (c) => {
+      const panel = ctx.panels.get(c.req.valid('param').id)
+      if (!panel) return c.json(notFound, 404)
+      await ctx.apps.wakeNow(panel)
       return c.json(withStatus(panel.id)!, 200)
     })
     .openapi(setRotation, async (c) => {
