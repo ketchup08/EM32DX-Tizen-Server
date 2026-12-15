@@ -1,30 +1,11 @@
 import { readFileSync } from 'node:fs'
-import { z } from '@hono/zod-openapi'
 import { Hono } from 'hono'
 import type { Context } from '../lib/context.js'
-import { type AppHello, isFreshWake, WIDGET } from '../lib/panel-app/service.js'
+import { HelloSchema, isFreshWake } from '../lib/panel-app/protocol/hello.js'
+import { WIDGET } from '../lib/panel-app/service.js'
 import type { Panel } from '../lib/panels/registry.js'
 
 const REPORT_BYTES = 64 * 1024
-
-const flag = z
-  .enum(['true', 'false', '1', '0'])
-  .transform((v) => v === 'true' || v === '1')
-  .optional()
-const int = z.coerce.number().int().optional()
-
-const HelloQuery = z.object({
-  reason: z.string().max(20).default('start'),
-  build: z.string().max(40).optional(),
-  code: z.string().max(40).optional(),
-  screen: z.string().max(40).optional(),
-  orientation: z.string().max(40).optional(),
-  battery: int,
-  charging: flag,
-  shown: z.string().max(80).optional(),
-  now: int,
-  gap: int,
-})
 
 /**
  * What the panel's app and its launcher call, below /p/<panel id>/panel.
@@ -62,9 +43,9 @@ export function panelRoutes(ctx: Context) {
   routes.get('/app/app.js', (c) => c.body(ctx.apps.appCode(), 200, { 'Content-Type': 'application/javascript', 'Cache-Control': 'no-store' }))
 
   routes.get('/next', async (c) => {
-    const parsed = HelloQuery.safeParse(c.req.query())
+    const parsed = HelloSchema.safeParse(c.req.query())
     if (!parsed.success) return c.json({ error: 'Invalid input', issues: parsed.error.issues }, 422)
-    const hello: AppHello = parsed.data
+    const hello = parsed.data
     const panel = c.get('panel')
     // A url entry that has come gets its picture downloaded now, to be shown in this answer.
     await ctx.apps.fetchDue(panel.id, { fresh: isFreshWake(hello.reason) })

@@ -32,6 +32,7 @@ import {
   type SchedulerEntry,
 } from './scheduler.js'
 import { BatteryLog } from './battery-log.js'
+import { formatGap, type Hello, isFreshWake } from './protocol/hello.js'
 import { type Timings, type TimingsChange, withTimings } from './timings.js'
 import { FILL, parsePresentationKey, type Presentation, presentationKey, presentationOf, type PresentationType } from './presentation.js'
 import { LIFT_MOST, liftForLux, renderPicture, type Target } from './render/index.js'
@@ -81,33 +82,6 @@ const MAX_PREVIEW_WIDTH = 1280
 export class PanelAppError extends Error {}
 /** An entry id the panel's scheduler does not have. */
 export class NoSuchEntry extends PanelAppError {}
-
-/** What the app says when it asks (all optional). */
-export interface AppHello {
-  reason: string // start, resume, wake, poll, retry, late, up
-  build?: string
-  code?: string
-  screen?: string
-  /** The screen's orientation as the panel's menu has it (systemcontrol.getOnScreenMenuOrientation). */
-  orientation?: string
-  battery?: number
-  charging?: boolean
-  /** file_id on the screen, "" for none. */
-  shown?: string
-  /** The panel's own clock, ms since 1970. */
-  now?: number
-  /** At a wake or resume: how long the panel was down before it, in seconds (the app's heartbeat gap). */
-  gap?: number
-}
-
-/**
- * Just started or woken: an entry due within the early window counts as
- * this wake's (its alarm rang a little early). Decides both which url
- * pictures are downloaded for the question and the answer itself.
- */
-export function isFreshWake(reason: string): boolean {
-  return reason === 'start' || reason === 'wake'
-}
 
 /**
  * What the app does next. `sleep`: draw `image`, set the alarm to `wake_ms`
@@ -426,7 +400,7 @@ export class PanelApps {
   // -- the app's questions --------------------------------------------------
 
   /** What the app shows and does next; it asked, so it is awake. */
-  answer(panel: Panel, hello: AppHello, now = this.clock.now()): NextAnswer {
+  answer(panel: Panel, hello: Hello, now = this.clock.now()): NextAnswer {
     this.ensurePackage(panel)
     // The app reads the screen's rotation itself: pictures are laid out for it.
     const rotation = rotationOf(hello.orientation)
@@ -437,6 +411,7 @@ export class PanelApps {
     }
     const state = this.state(panel.id)
     if (!state.active) this.log(panel.id, `the panel runs the app (${hello.build ?? 'unknown build'})`)
+    if (hello.unknownReason !== undefined) this.log(panel.id, `the app asks for an unknown reason (${hello.unknownReason}): taken as a start`)
     if (hello.gap !== undefined) this.log(panel.id, `the app asks (${hello.reason}) after ${formatGap(hello.gap)} down`)
     state.active = true
     state.seenAt = toIso(now)
@@ -1591,13 +1566,6 @@ export function rotationOf(orientation: string | undefined): Rotation | null {
   if (/PORTRAIT/.test(o)) return 270
   if (/LANDSCAPE/.test(o)) return 0
   return null
-}
-
-/** A down time in seconds, for the log: "45 s", "12 min", "7.5 h". */
-function formatGap(seconds: number): string {
-  if (seconds < 120) return `${seconds} s`
-  if (seconds < 2 * 3600) return `${Math.round(seconds / 60)} min`
-  return `${Math.round(seconds / 360) / 10} h`
 }
 
 function fileIdOf(data: Uint8Array): string {

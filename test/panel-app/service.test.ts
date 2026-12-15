@@ -8,13 +8,13 @@ import { defaultScheduler, nowEntry, sameScheduler, type Scheduler } from '../..
 import {
   CODE_VERSION,
   DEFAULT_IMAGE_TITLE,
-  isFreshWake,
   MAX_AHEAD_MS,
   NoSuchEntry,
   PanelApps,
   rotationOf,
   type SchedulerChange,
 } from '../../src/lib/panel-app/service.js'
+import { type Hello, type HelloReason, isFreshWake } from '../../src/lib/panel-app/protocol/hello.js'
 import { TIMINGS } from '../../src/lib/panel-app/timings.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { panels } from '../../src/lib/schema.js'
@@ -25,7 +25,7 @@ import { type FakePanel, reply, startFakePanel } from '../helpers/fake-panel.js'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
 const URL_ = 'http://10.0.0.2:37291'
-const BATTERY = { reason: 'wake', charging: false, battery: 80 }
+const BATTERY: Hello = { reason: 'wake', charging: false, battery: 80 }
 /** The picture of a rendered file id: its first 16 characters. */
 const pictureIn = (answer: { file_id: string }) => answer.file_id.slice(0, 16)
 /** A real picture, for rendering. */
@@ -346,7 +346,7 @@ describe('the scheduler', () => {
       [{ data: PNG, title: 'entry' }, { data: Buffer.concat([PNG, Buffer.from([2])]), title: 'now' }],
       at('2026-10-28T20:50'),
     )
-    const ask = (local: string, reason: string, shown = '') => ctx.apps.answer(panel, { reason, charging: true, battery: 100, shown }, at(local))
+    const ask = (local: string, reason: HelloReason, shown = '') => ctx.apps.answer(panel, { reason, charging: true, battery: 100, shown }, at(local))
     const taken = ask('2026-10-28T20:59', 'wake')
     expect(taken.title).toBe('now')
     // Awake (on the charger): within the deep sleep's 15 minutes before the entry, still the now picture...
@@ -360,7 +360,7 @@ describe('the scheduler', () => {
   it('does not sleep past an entry within the early window that it has not shown yet', () => {
     // Pictures: 0 at 10:00, 1 at 10:16, in deep sleep (15 minutes early window).
     ctx.apps.setScheduler(panel.id, { standby: 'deep', entries: [fresh('0 10 * * *', 0), fresh('16 10 * * *', 1)] }, [{ data: PNG }, { data: JPEG }])
-    const ask = (local: string, reason: string, shown = '') => ctx.apps.answer(panel, { reason, charging: false, battery: 80, shown }, at(local))
+    const ask = (local: string, reason: HelloReason, shown = '') => ctx.apps.answer(panel, { reason, charging: false, battery: 80, shown }, at(local))
     const woken = ask('2026-10-28T10:00', 'wake')
     expect(pictureIn(woken)).toBe(pictureOf(0).fileId)
     // The app asks again before it sleeps (the refresh settled): it sleeps until 10:16, not tomorrow.
@@ -384,7 +384,7 @@ describe('the scheduler', () => {
       [{ data: PNG, title: 'entry' }, { data: Buffer.concat([PNG, Buffer.from([2])]), title: 'now' }],
       at('2026-10-28T20:50'),
     )
-    const ask = (local: string, reason: string) => ctx.apps.answer(panel, { reason, charging: false, battery: 80 }, at(local))
+    const ask = (local: string, reason: HelloReason) => ctx.apps.answer(panel, { reason, charging: false, battery: 80 }, at(local))
     expect(ask('2026-10-28T20:59', 'wake').title).toBe('now')
     // Its alarm for 21:30 rang early, and the cold boot took a while: 21:20.
     expect(ask('2026-10-28T21:20', 'wake').title).toBe('entry')
@@ -606,7 +606,7 @@ describe('url entries', () => {
   const urlEntry = (cron: string, url = URL_A) => ({ type: 'url' as const, cron, url, presentationType: 'fill' as const })
   const wifi = (...entries: SchedulerChange['entries']) => ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries })
   /** What the panel's app gets when it asks: the due url pictures downloaded first, as the route does. */
-  const ask = async (local: string, hello: Partial<typeof BATTERY> & { reason: string } = BATTERY) => {
+  const ask = async (local: string, hello: Hello = BATTERY) => {
     await ctx.apps.fetchDue(panel.id, { now: at(local), fresh: isFreshWake(hello.reason) })
     return ctx.apps.answer(panel, hello, at(local))
   }
