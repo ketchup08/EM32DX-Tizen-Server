@@ -50,7 +50,7 @@ describe('the battery estimate', () => {
       dataDir: ctx.dataDir,
       dbPath: ':memory:',
       env: { PUBLIC_URL: URL_ },
-      apps: { log: () => {}, wake: async () => {}, timings: { wake: { everyMs: 5, burstMs: 20 } } },
+      app: { log: () => {}, wake: async () => {}, timings: { wake: { everyMs: 5, burstMs: 20 } } },
     })
     const added = other.panels.add({ name: 'P', host: '10.0.0.9' })
     other.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run()

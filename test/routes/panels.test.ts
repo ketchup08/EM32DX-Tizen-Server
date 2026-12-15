@@ -18,7 +18,7 @@ beforeEach(() => {
   const tmp = tempDir()
   cleanup = tmp.cleanup
   clock = new FakeClock(Date.parse('2026-12-15T10:00:10Z'))
-  ctx = createContext({ dataDir: tmp.dir, dbPath: ':memory:', env: { PUBLIC_URL: 'http://10.0.0.2:37291' }, apps: { log: () => {}, clock } })
+  ctx = createContext({ dataDir: tmp.dir, dbPath: ':memory:', env: { PUBLIC_URL: 'http://10.0.0.2:37291' }, app: { log: () => {}, clock } })
   app = createApp(ctx)
 })
 afterEach(() => cleanup())

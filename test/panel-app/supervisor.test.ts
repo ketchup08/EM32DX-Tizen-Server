@@ -38,7 +38,7 @@ async function setup({ answers = true } = {}) {
     dataDir: tmp.dir,
     dbPath: ':memory:',
     env: { PUBLIC_URL: URL_ },
-    apps: {
+    app: {
       mdc: { port, commandIntervalMs: 0, timeoutMs: 1000 },
       log,
       wake: async () => void woken++,

@@ -16,7 +16,7 @@ describe('waking for a change', () => {
       dataDir: ctx.dataDir,
       dbPath: ':memory:',
       env: { PUBLIC_URL: URL_ },
-      apps: { log: () => {}, wake: async (mac, host) => void sent.push(`${mac}@${host}`), timings: { wake: { everyMs: 5, burstMs: 1000 } } },
+      app: { log: () => {}, wake: async (mac, host) => void sent.push(`${mac}@${host}`), timings: { wake: { everyMs: 5, burstMs: 1000 } } },
     })
     const added = other.panels.add({ name: 'P', host: '10.0.0.9' })
     other.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run() // read over MDC at install
@@ -53,7 +53,7 @@ describe('waking for a change', () => {
       dataDir: ctx.dataDir,
       dbPath: ':memory:',
       env: { PUBLIC_URL: URL_ },
-      apps: { log: () => {}, wake: async () => void sent++, timings: { wake: { everyMs: 5, burstMs: 40 } } },
+      app: { log: () => {}, wake: async () => void sent++, timings: { wake: { everyMs: 5, burstMs: 40 } } },
     })
     const added = other.panels.add({ name: 'P', host: '10.0.0.9' })
     other.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run() // read over MDC at install
@@ -76,7 +76,7 @@ describe('waking on request', () => {
       dataDir: ctx.dataDir,
       dbPath: ':memory:',
       env: { PUBLIC_URL: URL_ },
-      apps: { log: () => {}, wake: async (mac, host) => void sent.push(`${mac}@${host}`), timings: { wake: { everyMs: 5, burstMs: 1000 } } },
+      app: { log: () => {}, wake: async (mac, host) => void sent.push(`${mac}@${host}`), timings: { wake: { everyMs: 5, burstMs: 1000 } } },
     })
     const added = other.panels.add({ name: 'P', host: '10.0.0.9' })
     await expect(other.wol.wakeNow(added)).rejects.toThrow(/MAC/)
@@ -98,7 +98,7 @@ describe('waking on request', () => {
       dataDir: ctx.dataDir,
       dbPath: ':memory:',
       env: { PUBLIC_URL: URL_ },
-      apps: { log: () => {}, wake: async () => { throw new Error('no network') } },
+      app: { log: () => {}, wake: async () => { throw new Error('no network') } },
     })
     const added = other.panels.add({ name: 'P', host: '10.0.0.9' })
     other.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run()

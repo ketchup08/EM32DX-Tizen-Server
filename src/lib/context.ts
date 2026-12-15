@@ -89,7 +89,7 @@ export interface ContextOptions {
   /** ':memory:' for tests; defaults to <dataDir>/em32dx.db. */
   dbPath?: string
   env?: NodeJS.ProcessEnv
-  apps?: PanelAppOptions
+  app?: PanelAppOptions
 }
 
 export function createContext(options: ContextOptions = {}): Context {
@@ -99,7 +99,7 @@ export function createContext(options: ContextOptions = {}): Context {
   const settings = new Settings(env)
   const certs = new CertificateStore(db, dataDir)
   const panels = new PanelRegistry(db)
-  const app = panelApp(db, dataDir, settings, certs, options.apps)
+  const app = panelApp(db, dataDir, settings, certs, options.app)
   app.pictures.moveLegacy()
   return {
     dataDir,
@@ -108,7 +108,7 @@ export function createContext(options: ContextOptions = {}): Context {
     panels,
     certs,
     ...app,
-    supervisor: new Supervisor(panels, app, { log: options.apps?.log }),
+    supervisor: new Supervisor(panels, app, { log: options.app?.log }),
   }
 }
 

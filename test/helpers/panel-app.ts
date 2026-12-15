@@ -47,7 +47,7 @@ export function setup({ download }: { download?: (url: string) => Promise<Uint8A
     dataDir: tmp.dir,
     dbPath: ':memory:',
     env,
-    apps: { mdc: { commandIntervalMs: 0, timeoutMs: 1000 }, log: () => {}, download: download ?? (() => Promise.reject(new Error('no downloads here'))) },
+    app: { mdc: { commandIntervalMs: 0, timeoutMs: 1000 }, log: () => {}, download: download ?? (() => Promise.reject(new Error('no downloads here'))) },
   })
   const panel = ctx.panels.add({ name: 'Living room', host: '127.0.0.1', pin: '0000' })
   return { ctx, env, panel, cleanup: tmp.cleanup }
