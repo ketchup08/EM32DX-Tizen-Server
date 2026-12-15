@@ -395,7 +395,7 @@ export class PanelApps {
     this.db.insert(panelState).values({ panelId, ...state }).onConflictDoUpdate({ target: panelState.panelId, set: state }).run()
   }
 
-  status(panel: Panel, now = new Date(this.clock.now())): AppStatus {
+  status(panel: Panel, now = this.clock.now()): AppStatus {
     const pkg = this.packageInfo(panel.id)
     const source = this.source(panel)
     let appUrl: string | null = null
@@ -406,7 +406,7 @@ export class PanelApps {
     }
     const state = this.state(panel.id)
     const scheduler = this.scheduler(panel.id)
-    const next = nextOccurrence(state.scheduler ?? scheduler, now, new Date(now.getTime() + MAX_AHEAD_MS), PICTURE_TYPES)
+    const next = nextOccurrence(state.scheduler ?? scheduler, now, now + MAX_AHEAD_MS, PICTURE_TYPES)
     return {
       state,
       package: pkg,
@@ -426,7 +426,7 @@ export class PanelApps {
   // -- the app's questions --------------------------------------------------
 
   /** What the app shows and does next; it asked, so it is awake. */
-  answer(panel: Panel, hello: AppHello, now = new Date(this.clock.now())): NextAnswer {
+  answer(panel: Panel, hello: AppHello, now = this.clock.now()): NextAnswer {
     this.ensurePackage(panel)
     // The app reads the screen's rotation itself: pictures are laid out for it.
     const rotation = rotationOf(hello.orientation)
@@ -450,7 +450,7 @@ export class PanelApps {
     // It asked: it runs, whatever was started or reinstalled for it.
     const runtime = this.runtime(panel.id)
     runtime.contacts++
-    runtime.heardAt = now.getTime()
+    runtime.heardAt = now
     runtime.unanswered = 0
     runtime.silentKicks = 0
     runtime.reinstallPending = false
@@ -506,8 +506,8 @@ export class PanelApps {
     if (state.charging === true) {
       const spare = this.spare(scheduler, now)
       if (spare.length) {
-        answer.wake_ms = spare[0]!.getTime()
-        answer.wakes_ms = spare.slice(1).map((a) => a.getTime())
+        answer.wake_ms = spare[0]!
+        answer.wakes_ms = spare.slice(1)
       }
       // The alarms set should the panel go to sleep by itself (unplugged, or its auto sleep).
       state.wakes = spare.map((d) => toIso(d))
@@ -525,14 +525,14 @@ export class PanelApps {
       this.save(panel.id, state)
       return { ...answer, action: 'wait', wait_s: this.timings.answer.retryS }
     }
-    if (wake.getTime() - now.getTime() < this.timings.sleep.minMs) {
+    if (wake - now < this.timings.sleep.minMs) {
       // Too close to sleep for: stay up for it.
       this.save(panel.id, state)
-      const wait = Math.min(60, Math.max(this.timings.answer.retryS, Math.floor((wake.getTime() - now.getTime()) / 1000)))
+      const wait = Math.min(60, Math.max(this.timings.answer.retryS, Math.floor((wake - now) / 1000)))
       return { ...answer, action: 'wait', wait_s: wait }
     }
     // One alarm: the app starts itself at it (its Tizen alarm), so every wake runs the app.
-    const alarmMs = deep ? this.onPanel(state, [wake], now) : [wake.getTime()]
+    const alarmMs = deep ? this.onPanel(state, [wake], now) : [wake]
     state.asleep = true
     state.wakeAt = toIso(wake)
     state.wakes = [toIso(wake)]
@@ -584,7 +584,7 @@ export class PanelApps {
    * uses any more (neither here nor in the scheduler the panel still
    * follows) are removed.
    */
-  setScheduler(panelId: string, input: SchedulerChange, pictures: NewPicture[] = [], at = new Date(this.clock.now())): Scheduler {
+  setScheduler(panelId: string, input: SchedulerChange, pictures: NewPicture[] = [], at = this.clock.now()): Scheduler {
     if (input.entries.length > MAX_ENTRIES) throw new PanelAppError(`at most ${MAX_ENTRIES} entries`)
     if (input.entries.filter((e) => e.type === 'now').length > 1) throw new PanelAppError('at most one now entry')
     const resolve = this.pictures(panelId, pictures)
@@ -600,7 +600,7 @@ export class PanelApps {
    * Adds one entry at the end (with its new picture, if it brings one). A
    * now entry takes the place of the one there was.
    */
-  addEntry(panelId: string, input: EntryChange, pictures: NewPicture[] = [], at = new Date(this.clock.now())): SchedulerEntry {
+  addEntry(panelId: string, input: EntryChange, pictures: NewPicture[] = [], at = this.clock.now()): SchedulerEntry {
     const scheduler = this.scheduler(panelId)
     const oldNow = nowEntry(scheduler)
     if (input.type === 'now' && oldNow) return this.updateEntry(panelId, oldNow.id, input, pictures, at)
@@ -622,7 +622,7 @@ export class PanelApps {
    * Changes one entry, in its place (with its new picture, if it brings
    * one). Turned into a now entry, it takes the place of the one there was.
    */
-  updateEntry(panelId: string, entryId: number, input: EntryChange, pictures: NewPicture[] = [], at = new Date(this.clock.now())): SchedulerEntry {
+  updateEntry(panelId: string, entryId: number, input: EntryChange, pictures: NewPicture[] = [], at = this.clock.now()): SchedulerEntry {
     const scheduler = this.scheduler(panelId)
     const old = scheduler.entries.find((e) => e.id === entryId)
     if (!old) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
@@ -698,7 +698,7 @@ export class PanelApps {
     e: EntryChange,
     resolve: { picture: (what: string, e: PictureChange) => string },
     oldNow: SchedulerEntry | null,
-    at: Date,
+    at: number,
   ): SchedulerEntry {
     const shown = presentationOf(e)
     if (e.type === 'now') {
@@ -719,7 +719,7 @@ export class PanelApps {
    * and is gone (here and in the configured scheduler) once an image entry
    * has come after that.
    */
-  private take(panelId: string, previous: Scheduler | null, at: Date, woke = false): Scheduler {
+  private take(panelId: string, previous: Scheduler | null, at: number, woke = false): Scheduler {
     const config = this.scheduler(panelId)
     const now = nowEntry(config)
     if (!now) return config
@@ -747,11 +747,11 @@ export class PanelApps {
    * showing). An entry due within the early window of the wake that took it
    * is that wake's, not one after it.
    */
-  private nowOver(scheduler: Scheduler, at: Date, ahead: number): boolean {
+  private nowOver(scheduler: Scheduler, at: number, ahead: number): boolean {
     const takenAt = nowEntry(scheduler)?.takenAt
     if (!takenAt) return false
-    const last = lastOccurrence(scheduler, new Date(at.getTime() + ahead), new Date(takenAt), PICTURE_TYPES)
-    return !!last && last.at.getTime() > Date.parse(takenAt) + this.early(scheduler)
+    const last = lastOccurrence(scheduler, at + ahead, Date.parse(takenAt), PICTURE_TYPES)
+    return !!last && last.at > Date.parse(takenAt) + this.early(scheduler)
   }
 
   /**
@@ -761,9 +761,9 @@ export class PanelApps {
    * so skips it here rather than waking again for it moments later. Any other
    * question skips nothing: the entry has not been shown yet.
    */
-  nextWake(scheduler: Scheduler, now: Date, early = this.early(scheduler)): Date {
-    const until = new Date(now.getTime() + MAX_AHEAD_MS)
-    return nextOccurrence(scheduler, new Date(now.getTime() + early), until)?.at ?? until
+  nextWake(scheduler: Scheduler, now: number, early = this.early(scheduler)): number {
+    const until = now + MAX_AHEAD_MS
+    return nextOccurrence(scheduler, now + early, until)?.at ?? until
   }
 
   /** How soon an entry counts as the current wake's. */
@@ -777,15 +777,15 @@ export class PanelApps {
    * sets the clock right as it goes to sleep when it is `timings.clock.setOffMs` off by
    * then; else it keeps gaining from the last time it was set.
    */
-  private onPanel(state: AppState, alarms: Date[], now: Date): number[] {
+  private onPanel(state: AppState, alarms: number[], now: number): number[] {
     const gain = state.clockGain ?? this.timings.clock.gain
-    let since = now.getTime()
+    let since = now
     if (state.clockSetAt !== null) {
-      const setAt = Math.min(Date.parse(state.clockSetAt), now.getTime())
-      const off = gain * (now.getTime() - setAt)
+      const setAt = Math.min(Date.parse(state.clockSetAt), now)
+      const off = gain * (now - setAt)
       if (Math.abs(off) < this.timings.clock.setOffMs) since = setAt
     }
-    return alarms.map((a) => Math.floor(a.getTime() - this.timings.clock.alarmLeadMs + gain * (a.getTime() - since)))
+    return alarms.map((a) => Math.floor(a - this.timings.clock.alarmLeadMs + gain * (a - since)))
   }
 
   /**
@@ -798,15 +798,14 @@ export class PanelApps {
    * without its next wake among the alarms an entry came at the next half
    * hour (2026-12-14: 19:45 shown at 20:00).
    */
-  private spare(scheduler: Scheduler, now: Date): Date[] {
+  private spare(scheduler: Scheduler, now: number): number[] {
     const wake = this.nextWake(scheduler, now)
-    const next = wake.getTime() - now.getTime() >= this.timings.spare.leadMs ? [wake] : []
+    const next = wake - now >= this.timings.spare.leadMs ? [wake] : []
     if (scheduler.standby === 'deep') return next
     const step = this.timings.spare.everyMs / 1000
-    const first = Math.floor((now.getTime() + this.timings.spare.leadMs) / 1000 / step) * step + step
-    const halves = Array.from({ length: this.timings.spare.count }, (_, i) => new Date((first + i * step) * 1000))
-    const all = [...next, ...halves].map((d) => d.getTime())
-    return [...new Set(all)].sort((a, b) => a - b).map((ms) => new Date(ms))
+    const first = Math.floor((now + this.timings.spare.leadMs) / 1000 / step) * step + step
+    const halves = Array.from({ length: this.timings.spare.count }, (_, i) => (first + i * step) * 1000)
+    return [...new Set([...next, ...halves])].sort((a, b) => a - b)
   }
 
   /**
@@ -814,13 +813,13 @@ export class PanelApps {
    * set right (`after_s` ~0). Off since the last time it was set: what it
    * gains per second, the next alarms made up for it.
    */
-  private noteClock(panelId: string, data: Record<string, unknown>, now: Date): void {
+  private noteClock(panelId: string, data: Record<string, unknown>, now: number): void {
     const state = this.state(panelId)
     const before = data.before_s
     const after = data.after_s
     if (typeof before !== 'number') return
     if (state.clockSetAt !== null) {
-      const spent = now.getTime() - Date.parse(state.clockSetAt)
+      const spent = now - Date.parse(state.clockSetAt)
       if (spent >= this.timings.clock.learnAfterMs) {
         const gain = before / (spent / 1000)
         if (Math.abs(gain) <= this.timings.clock.gainMax) {
@@ -838,24 +837,24 @@ export class PanelApps {
    * app still runs the older one, at most `timings.reboot.tries` times, so a package
    * that does not install cannot keep the panel rebooting.
    */
-  private rebootDue(state: AppState, version: string, now: Date): boolean {
+  private rebootDue(state: AppState, version: string, now: number): boolean {
     if (state.rebootFor !== version) return true
     if (state.rebootTries >= this.timings.reboot.tries || state.rebootAt === null) return false
-    return now.getTime() - Date.parse(state.rebootAt) >= this.timings.reboot.retryMs
+    return now - Date.parse(state.rebootAt) >= this.timings.reboot.retryMs
   }
 
   /** What the app did: drew a picture, set its alarm, fell asleep, failed. */
-  report(panelId: string, event: string, data: Record<string, unknown>, now = new Date(this.clock.now())): void {
+  report(panelId: string, event: string, data: Record<string, unknown>, now = this.clock.now()): void {
     const text = JSON.stringify(data).slice(0, event === 'probe' ? 12_000 : 2_000)
     this.addLog(panelId, event || 'unknown', text)
     if (event === 'error') this.log(panelId, `app error: ${text.slice(0, 600)}`)
     else if (event !== 'probe') this.log(panelId, `app ${event}: ${text.slice(0, 600)}`)
     const runtime = this.runtime(panelId)
-    if (event === 'sleep' || event === 'reboot') runtime.wentDownAt = now.getTime()
-    else runtime.heardAt = now.getTime()
+    if (event === 'sleep' || event === 'reboot') runtime.wentDownAt = now
+    else runtime.heardAt = now
     if (event === 'sleep') {
       // Down within `timings.wake.downAfterReportMs`; with the Wi-Fi off, Tizen's alarm starts the app at its wake.
-      runtime.sleepReportedAt = now.getTime()
+      runtime.sleepReportedAt = now
       const launch = data.launch as { ok?: unknown; set?: unknown } | undefined
       runtime.selfStart = launch?.ok === true && Array.isArray(launch.set) && launch.set.length > 0
       runtime.refreshFor = typeof data.refreshFor === 'number' ? data.refreshFor : null
@@ -907,7 +906,7 @@ export class PanelApps {
    * (Frame's _change_early). Once on the screen, that picture stays at the
    * panel's next questions.
    */
-  showing(panel: Panel, state: AppState, scheduler: Scheduler, now: Date, woke = false): Showing {
+  showing(panel: Panel, state: AppState, scheduler: Scheduler, now: number, woke = false): Showing {
     const ahead = this.showingAt(panel, state, scheduler, now, this.early(scheduler))
     if (woke || ahead.file === state.shown) return ahead
     return this.showingAt(panel, state, scheduler, now, 0)
@@ -919,7 +918,7 @@ export class PanelApps {
    * else the picture of the latest image or url entry that has come (a url
    * entry not downloaded yet does not count), else the default picture.
    */
-  private showingAt(panel: Panel, state: AppState, scheduler: Scheduler, now: Date, early: number): Showing {
+  private showingAt(panel: Panel, state: AppState, scheduler: Scheduler, now: number, early: number): Showing {
     const size = this.screen(panel, state)
     const show = (image: ImageInfo, p: Presentation, from: Showing['from']): Showing => ({
       image,
@@ -932,7 +931,7 @@ export class PanelApps {
     if (nowImage) return show(nowImage, current, 'now')
     const entries = this.withDownloads(panel.id, scheduler).filter((e) => (e.type === 'image' || e.type === 'url') && e.image)
     const withImage: Scheduler = { ...scheduler, entries }
-    const last = lastOccurrence(withImage, new Date(now.getTime() + early), new Date(now.getTime() - 366 * 86_400_000), PICTURE_TYPES)
+    const last = lastOccurrence(withImage, now + early, now - 366 * 86_400_000, PICTURE_TYPES)
     const image = last && this.schedulerImage(panel.id, last.entry.image!)
     if (image) return show(image, last.entry, 'entry')
     return show(DEFAULTS[size.width < size.height ? 'portrait' : 'landscape'].info, FILL, 'default')
@@ -991,21 +990,21 @@ export class PanelApps {
    * Waits `timings.fetch.waitMs` at most (a longer download goes on). Never throws: a
    * download that fails is logged, and the picture before it stays.
    */
-  async fetchDue(panelId: string, { now = new Date(this.clock.now()), fresh = false }: { now?: Date; fresh?: boolean } = {}): Promise<void> {
+  async fetchDue(panelId: string, { now = this.clock.now(), fresh = false }: { now?: number; fresh?: boolean } = {}): Promise<void> {
     const scheduler = this.scheduler(panelId)
     const entries = scheduler.entries.filter((e) => e.type === 'url' && e.url && e.cron)
     if (!entries.length) return
-    const until = new Date(now.getTime() + (fresh ? this.early(scheduler) : 0))
-    const since = new Date(now.getTime() - 366 * 86_400_000)
+    const until = now + (fresh ? this.early(scheduler) : 0)
+    const since = now - 366 * 86_400_000
     const done = new Map(this.urlPictures(panelId).map((p) => [p.url, Date.parse(p.forAt)]))
-    const due = new Map<string, Date>()
+    const due = new Map<string, number>()
     for (const e of entries) {
       if (done.has(e.url!)) continue
       // Never downloaded: for the last time it came, so that the next time downloads it again.
-      due.set(e.url!, lastOccurrence({ ...scheduler, entries: [e] }, until, since, ['url'])?.at ?? new Date(0))
+      due.set(e.url!, lastOccurrence({ ...scheduler, entries: [e] }, until, since, ['url'])?.at ?? 0)
     }
     const last = lastOccurrence(scheduler, until, since, PICTURE_TYPES)
-    if (last?.entry.type === 'url' && last.entry.url && (done.get(last.entry.url) ?? -Infinity) < last.at.getTime()) due.set(last.entry.url, last.at)
+    if (last?.entry.type === 'url' && last.entry.url && (done.get(last.entry.url) ?? -Infinity) < last.at) due.set(last.entry.url, last.at)
     if (!due.size) return
     let stop: (() => void) | undefined
     const waited = new Promise<void>((resolve) => (stop = this.clock.setTimeout(resolve, this.timings.fetch.waitMs)))
@@ -1018,9 +1017,9 @@ export class PanelApps {
    * time per url. One going on for an earlier time of the entry is not this
    * one's: another follows it.
    */
-  private fetchUrl(panelId: string, url: string, forAt: Date): Promise<void> {
+  private fetchUrl(panelId: string, url: string, forAt: number): Promise<void> {
     const going = this.downloads.get(panelId, url)
-    if (going && going.forAt >= forAt.getTime()) return going.run
+    if (going && going.forAt >= forAt) return going.run
     if (going) return going.run.then(() => this.fetchUrl(panelId, url, forAt))
     const failed = this.downloadFailedAt.get(panelId, url)
     if (failed !== undefined && this.clock.now() - failed < this.timings.fetch.retryMs) return Promise.resolve()
@@ -1055,7 +1054,7 @@ export class PanelApps {
       .finally(() => {
         if (this.downloads.get(panelId, url)?.run === run) this.downloads.delete(panelId, url)
       })
-    this.downloads.set(panelId, url, { run, forAt: forAt.getTime() })
+    this.downloads.set(panelId, url, { run, forAt: forAt })
     return run
   }
 
@@ -1204,7 +1203,7 @@ export class PanelApps {
     const sent = await this.sendWake(panel, panel.mac, what, () => {
       if (this.pending(panel.id)) void this.wakeForChange(panel, what, { extra })
     })
-    if (sent && extra) this.battery.sent(panel.id, new Date(this.clock.now()))
+    if (sent && extra) this.battery.sent(panel.id, this.clock.now())
     return sent
   }
 

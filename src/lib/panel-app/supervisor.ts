@@ -63,8 +63,8 @@ export class Supervisor {
   }
 
   /** Looks at every supervised panel once; one look per panel at a time. */
-  async tick(now = new Date(this.apps.clock.now())): Promise<void> {
-    await Promise.all(this.panels.list().map((panel) => this.guarded(panel, () => this.check(panel, now.getTime()))))
+  async tick(now = this.apps.clock.now()): Promise<void> {
+    await Promise.all(this.panels.list().map((panel) => this.guarded(panel, () => this.check(panel, now))))
   }
 
   /**
@@ -72,8 +72,8 @@ export class Supervisor {
    * The app is started at once when the server would start it a little later
    * anyway. In the background.
    */
-  launcherAsked(panel: Panel, now = new Date(this.apps.clock.now())): Promise<void> {
-    return this.guarded(panel, () => this.launcherUp(panel, now.getTime()))
+  launcherAsked(panel: Panel, now = this.apps.clock.now()): Promise<void> {
+    return this.guarded(panel, () => this.launcherUp(panel, now))
   }
 
   private async guarded(panel: Panel, work: () => Promise<void>): Promise<void> {
@@ -294,7 +294,7 @@ export class Supervisor {
       s.wakeAt = s.wakes[0] ?? null
       s.sleptAt = toIso(t)
     })
-    this.apps.battery.track(panel.id, new Date(t), 'deep', state.charging === false)
+    this.apps.battery.track(panel.id, t, 'deep', state.charging === false)
     this.log(panel.id, `the app stays stuck after a reinstall: the panel sleeps deeply now and boots afresh at its next alarm (${state.wakeAt}) or the button`)
   }
 
@@ -315,7 +315,7 @@ export class Supervisor {
     })
     // Since it was last heard from, at the latest: when exactly it went down is not known.
     const heard = this.apps.runtime(panel.id).heardAt
-    this.apps.battery.track(panel.id, new Date(heard !== null && heard <= t ? heard : t), 'deep', state.charging === false)
+    this.apps.battery.track(panel.id, heard !== null && heard <= t ? heard : t, 'deep', state.charging === false)
     this.log(panel.id, `the app fell silent and the panel does not answer: asleep by itself with the Wi-Fi off, until ${state.wakeAt ?? 'the button'}`)
   }
 

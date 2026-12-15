@@ -27,12 +27,12 @@ import type { EntryType, Scheduler, Standby } from '../../src/lib/panel-app/sche
  */
 
 /** 06:00 in Warsaw: an hour before the daily entries, so a week counts seven of them. */
-const START = new Date('2026-10-28T05:00:00Z')
-const later = (ms: number, from = START) => new Date(from.getTime() + ms)
+const START = Date.parse('2026-10-28T05:00:00Z')
+const later = (ms: number, from = START) => from + ms
 const MIN = 60_000
 const HOUR = 3_600_000
 const DAY = 86_400_000
-const iso = (d: Date) => d.toISOString().replace('.000', '')
+const iso = (d: number) => new Date(d).toISOString().replace('.000', '')
 
 const entry = (type: EntryType, cron: string) => ({
   id: 0,
@@ -51,13 +51,13 @@ const DAILY = (standby: Standby = 'wifi') => scheduler(standby, ['image', '0 7 *
 /** Frame's BatteryLog(None): the record in memory. */
 class Log {
   rec: BatteryRecord = newRecord()
-  track(t: Date, mode: Mode, onBattery = true) {
+  track(t: number, mode: Mode, onBattery = true) {
     changeMode(this.rec.activity, t, mode, onBattery)
   }
   drew() {
     drew(this.rec.activity)
   }
-  note(t: Date, level: number, onBattery: boolean) {
+  note(t: number, level: number, onBattery: boolean) {
     noteLevel(this.rec, t, level, onBattery)
   }
   plan(s: Scheduler, now = START) {
@@ -163,7 +163,7 @@ describe('the readings', () => {
     ] as const)
       log.note(later(minutes * MIN), level, true)
     expect(log.rec.runs.at(-1)!.map((r) => r[1])).toEqual([90, 90, 89])
-    expect(log.rec.runs.at(-1)![1]![0]).toBe(later(80 * MIN).getTime() / 1000)
+    expect(log.rec.runs.at(-1)![1]![0]).toBe(later(80 * MIN) / 1000)
     log.note(later(3 * HOUR), 95, true) // charged in between
     expect(log.rec.runs).toHaveLength(2)
     log.note(later(4 * HOUR), 100, false)

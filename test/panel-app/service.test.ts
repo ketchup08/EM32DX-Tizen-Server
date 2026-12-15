@@ -19,6 +19,7 @@ import { TIMINGS } from '../../src/lib/panel-app/timings.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { panels } from '../../src/lib/schema.js'
 import { tempDir, testCertificates } from '../helpers/certs.js'
+import { toIso } from '../../src/lib/time.js'
 import { at } from '../helpers/time.js'
 import { type FakePanel, reply, startFakePanel } from '../helpers/fake-panel.js'
 
@@ -89,10 +90,10 @@ describe('answer', () => {
     ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'wake', cron: '0 7,19 * * *' }, { type: 'now', upload: 0 }] }, [{ data: PNG, title: 'Sunset' }])
     const answer = ctx.apps.answer(panel, { ...BATTERY, shown: '' }, at('2026-10-28T12:00'))
     expect(answer).toMatchObject({ action: 'sleep', standby: 'ON', code: CODE_VERSION, title: 'Sunset', redraw: false, wakes_ms: [] })
-    expect(answer.wake_ms).toBe(at('2026-10-28T19:00').getTime())
+    expect(answer.wake_ms).toBe(at('2026-10-28T19:00'))
     expect(answer.file_id).toBe(`${nowEntry(ctx.apps.scheduler(panel.id))!.image}-mat-white-20-2560x1440`)
     expect(answer.image).toBe(`${URL_}/p/${panel.id}/panel/images/${answer.file_id}.jpg`)
-    expect(ctx.apps.state(panel.id)).toMatchObject({ active: true, asleep: true, standby: true, wakeAt: at('2026-10-28T19:00').toISOString().replace('.000', '') })
+    expect(ctx.apps.state(panel.id)).toMatchObject({ active: true, asleep: true, standby: true, wakeAt: toIso(at('2026-10-28T19:00')) })
   })
 
   it('shows the built-in default until a picture comes, filling the screen', async () => {
@@ -128,7 +129,7 @@ describe('answer', () => {
     withCerts()
     const now = at('2026-10-28T12:00')
     expect(ctx.apps.answer(panel, { reason: 'poll', build: '1.0.0', charging: true }, now).action).toBe('reboot')
-    expect(ctx.apps.state(panel.id)).toMatchObject({ asleep: true, wakes: [now.toISOString().replace('.000', '')] })
+    expect(ctx.apps.state(panel.id)).toMatchObject({ asleep: true, wakes: [toIso(now)] })
   })
 
   it('has a freshly started page draw the picture again', () => {
@@ -173,16 +174,16 @@ describe('answer', () => {
   it('reboots the panel once per newer package, retried a few times', () => {
     withCerts()
     const version = ctx.apps.ensurePackage(panel)!.version
-    const t0 = new Date()
+    const t0 = Date.now()
     expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, t0).action).toBe('reboot')
-    expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, new Date(t0.getTime() + 60_000)).action).not.toBe('reboot')
-    let t = t0.getTime()
+    expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, t0 + 60_000).action).not.toBe('reboot')
+    let t = t0
     for (let i = 1; i < TIMINGS.reboot.tries; i++) {
       t += TIMINGS.reboot.retryMs
-      expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, new Date(t)).action).toBe('reboot')
+      expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, t).action).toBe('reboot')
     }
     t += TIMINGS.reboot.retryMs
-    expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, new Date(t)).action).not.toBe('reboot')
+    expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, t).action).not.toBe('reboot')
     expect(ctx.apps.answer(panel, { reason: 'start', build: version }).action).not.toBe('reboot')
   })
 })
@@ -205,23 +206,23 @@ describe('the scheduler', () => {
   it('starts a new panel in deep sleep, waking at 07:00', () => {
     const answer = ctx.apps.answer(panel, BATTERY, at('2026-10-28T12:00'))
     expect(answer).toMatchObject({ action: 'sleep', standby: 'OFF' })
-    expect(new Date(answer.wake_at!)).toEqual(at('2026-10-29T07:00'))
+    expect(Date.parse(answer.wake_at!)).toBe(at('2026-10-29T07:00'))
     expect(ctx.apps.state(panel.id)).toMatchObject({ standby: false, scheduler: { standby: 'deep', entries: [{ type: 'wake', cron: '0 7 * * *' }] } })
   })
 
   it('wakes for the first entry of any type: a wake before the next picture', () => {
     wifi(image('0 7,19 * * *'), wake('0 */4 * * *'))
     const answer = ctx.apps.answer(panel, BATTERY, at('2026-10-28T12:00'))
-    expect(answer).toMatchObject({ action: 'sleep', standby: 'ON', wake_ms: at('2026-10-28T16:00').getTime() })
+    expect(answer).toMatchObject({ action: 'sleep', standby: 'ON', wake_ms: at('2026-10-28T16:00') })
     // The next picture by the scheduler the panel follows (from the real clock: 07:00 or 19:00).
     expect(['05:00', '06:00', '17:00', '18:00']).toContain(new Date(ctx.apps.status(panel).nextImageAt!).toISOString().slice(11, 16))
   })
 
   it('counts an entry due within moments as this wake: 3 minutes in Wi-Fi sleep, 15 in deep sleep', () => {
     wifi(image('0 7,19 * * *'))
-    expect(new Date(ctx.apps.answer(panel, BATTERY, at('2026-10-28T18:58')).wake_at!)).toEqual(at('2026-10-29T07:00'))
+    expect(Date.parse(ctx.apps.answer(panel, BATTERY, at('2026-10-28T18:58')).wake_at!)).toBe(at('2026-10-29T07:00'))
     deep(image('0 21 * * *'))
-    expect(new Date(ctx.apps.answer(panel, BATTERY, at('2026-10-29T20:49')).wake_at!)).toEqual(at('2026-10-30T21:00'))
+    expect(Date.parse(ctx.apps.answer(panel, BATTERY, at('2026-10-29T20:49')).wake_at!)).toBe(at('2026-10-30T21:00'))
   })
 
   it('never sleeps for less than five minutes', () => {
@@ -233,7 +234,7 @@ describe('the scheduler', () => {
   it('sleeps up to a week without entries', () => {
     deep()
     const now = at('2026-10-28T12:00')
-    expect(ctx.apps.answer(panel, BATTERY, now).wake_at).toBe(new Date(now.getTime() + MAX_AHEAD_MS).toISOString().replace('.000', ''))
+    expect(ctx.apps.answer(panel, BATTERY, now).wake_at).toBe(toIso(now + MAX_AHEAD_MS))
   })
 
   it('keeps spare alarms on the charger: its next wake, and every half hour in Wi-Fi sleep', () => {
@@ -242,24 +243,24 @@ describe('the scheduler', () => {
     // The half hours, and the next entry (19:00).
     expect(answer).toMatchObject({
       action: 'stay',
-      wake_ms: at('2026-10-29T10:30').getTime(),
-      wakes_ms: [at('2026-10-29T11:00').getTime(), at('2026-10-29T19:00').getTime()],
+      wake_ms: at('2026-10-29T10:30'),
+      wakes_ms: [at('2026-10-29T11:00'), at('2026-10-29T19:00')],
     })
     // Less than five minutes before one: the next two.
     answer = ctx.apps.answer(panel, { reason: 'poll', charging: true }, at('2026-10-29T10:26'))
-    expect(answer.wake_ms).toBe(at('2026-10-29T11:00').getTime())
+    expect(answer.wake_ms).toBe(at('2026-10-29T11:00'))
     // An entry between the half hours is among them: the panel falls asleep on the charger too.
     wifi(image('45 10 * * *'))
     answer = ctx.apps.answer(panel, { reason: 'poll', charging: true }, at('2026-10-29T10:12'))
-    expect(answer).toMatchObject({ wake_ms: at('2026-10-29T10:30').getTime(), wakes_ms: [at('2026-10-29T10:45').getTime(), at('2026-10-29T11:00').getTime()] })
+    expect(answer).toMatchObject({ wake_ms: at('2026-10-29T10:30'), wakes_ms: [at('2026-10-29T10:45'), at('2026-10-29T11:00')] })
     // On a half hour: once.
     wifi(image('0 11 * * *'))
     answer = ctx.apps.answer(panel, { reason: 'poll', charging: true }, at('2026-10-29T10:12'))
-    expect(answer).toMatchObject({ wake_ms: at('2026-10-29T10:30').getTime(), wakes_ms: [at('2026-10-29T11:00').getTime()] })
+    expect(answer).toMatchObject({ wake_ms: at('2026-10-29T10:30'), wakes_ms: [at('2026-10-29T11:00')] })
 
     deep(image('0 7,19 * * *'))
     answer = ctx.apps.answer(panel, { reason: 'poll', charging: true }, at('2026-10-29T10:26'))
-    expect(answer).toMatchObject({ action: 'stay', wake_ms: at('2026-10-29T19:00').getTime(), wakes_ms: [] })
+    expect(answer).toMatchObject({ action: 'stay', wake_ms: at('2026-10-29T19:00'), wakes_ms: [] })
   })
 
   it('follows the scheduler it was given until its next question', () => {
@@ -303,7 +304,7 @@ describe('the scheduler', () => {
 
   it('shows the now picture from the next wake until the next image entry after it, then drops it', () => {
     // Pictures: 0 the now picture, 1 the morning's, 2 the evening's.
-    const sent = (now: boolean, at_: Date) =>
+    const sent = (now: boolean, at_: number) =>
       ctx.apps.setScheduler(
         panel.id,
         { standby: 'deep', entries: [fresh('0 7 * * *', 1), fresh('0 19 * * *', 2), ...(now ? [{ type: 'now' as const, upload: 0 }] : [])] },
@@ -318,17 +319,17 @@ describe('the scheduler', () => {
     // Set at 15:00 while the panel is in deep sleep: taken at its 19:00 wake, the 19:00 picture's own.
     sent(true, at('2026-10-28T15:00'))
     const now = nowIn(ctx.apps.scheduler(panel.id))!
-    expect(now).toMatchObject({ type: 'now', cron: null, setAt: at('2026-10-28T15:00').toISOString().replace('.000', ''), takenAt: null })
+    expect(now).toMatchObject({ type: 'now', cron: null, setAt: toIso(at('2026-10-28T15:00')), takenAt: null })
     expect(ctx.apps.status(panel, at('2026-10-28T15:01')).showing.from).toBe('entry') // the panel has not taken it yet
     expect(shown('2026-10-28T18:46')).toMatchObject({ title: 'now', file_id: `${now.image}-mat-white-20-2560x1440` })
-    expect(nowIn(ctx.apps.state(panel.id).scheduler)!.takenAt).toBe(at('2026-10-28T18:46').toISOString().replace('.000', ''))
+    expect(nowIn(ctx.apps.state(panel.id).scheduler)!.takenAt).toBe(toIso(at('2026-10-28T18:46')))
     expect(ctx.apps.status(panel, at('2026-10-28T18:50'))).toMatchObject({ schedulerPending: false, showing: { from: 'now' } })
 
     // Saved again unchanged (new ids): still the same now picture, taken when it was.
     sent(true, at('2026-10-28T20:00'))
     expect(nowIn(ctx.apps.scheduler(panel.id))!.setAt).toBe(now.setAt)
     expect(shown('2026-10-28T21:00').title).toBe('now')
-    expect(nowIn(ctx.apps.state(panel.id).scheduler)!.takenAt).toBe(at('2026-10-28T18:46').toISOString().replace('.000', ''))
+    expect(nowIn(ctx.apps.state(panel.id).scheduler)!.takenAt).toBe(toIso(at('2026-10-28T18:46')))
 
     // The next image entry after that wake: the now picture is gone, from the scheduler too.
     expect(pictureIn(shown('2026-10-29T06:50'))).toBe(pictureOf(0).fileId)
@@ -365,7 +366,7 @@ describe('the scheduler', () => {
     // The app asks again before it sleeps (the refresh settled): it sleeps until 10:16, not tomorrow.
     const again = ask('2026-10-28T10:02:30', 'poll', woken.file_id)
     expect(pictureIn(again)).toBe(pictureOf(0).fileId)
-    expect(again).toMatchObject({ action: 'sleep', wake_at: at('2026-10-28T10:16').toISOString().replace('.000', '') })
+    expect(again).toMatchObject({ action: 'sleep', wake_at: toIso(at('2026-10-28T10:16')) })
     // Asked 2 minutes before it (a long download): it stays up for it...
     expect(ask('2026-10-28T10:14', 'late', woken.file_id)).toMatchObject({ action: 'wait' })
     // ...and draws it at its time.
@@ -373,7 +374,7 @@ describe('the scheduler', () => {
     // Woken early for it, the picture goes up at once and the panel sleeps until tomorrow's 10:00.
     const early = ask('2026-10-29T10:05', 'wake', woken.file_id)
     expect(pictureIn(early)).toBe(pictureOf(1).fileId)
-    expect(early).toMatchObject({ action: 'sleep', wake_at: at('2026-10-30T10:00').toISOString().replace('.000', '') })
+    expect(early).toMatchObject({ action: 'sleep', wake_at: toIso(at('2026-10-30T10:00')) })
   })
 
   it('gives a panel woken within the early window the next entry at once, ending the now picture', () => {
@@ -391,7 +392,7 @@ describe('the scheduler', () => {
   })
 
   it('adds, changes and removes single entries; a new now entry takes the place of the old one', () => {
-    const iso = (local: string) => at(local).toISOString().replace('.000', '')
+    const iso = (local: string) => toIso(at(local))
     wifi(wake('0 7 * * *'))
     const evening = ctx.apps.addEntry(panel.id, { type: 'image', cron: '0 19 * * *', upload: 0 }, [{ data: PNG, title: 'evening' }])
     expect(evening).toMatchObject({ type: 'image', cron: '0 19 * * *', image: pictureOf(1).fileId })
@@ -478,27 +479,27 @@ describe('the scheduler', () => {
     const answer = ctx.apps.answer(panel, BATTERY, now)
     expect(answer).toMatchObject({ action: 'sleep', standby: 'OFF' })
     const due = at('2026-11-17T21:00')
-    const gained = TIMINGS.clock.gain * (due.getTime() - now.getTime())
-    expect(answer.wake_ms).toBe(Math.floor(due.getTime() - 30_000 + gained))
+    const gained = TIMINGS.clock.gain * (due - now)
+    expect(answer.wake_ms).toBe(Math.floor(due - 30_000 + gained))
     expect(gained / 1000).toBeGreaterThan(650)
     expect(gained / 1000).toBeLessThan(660)
-    expect(ctx.apps.state(panel.id).wakes.map((w) => new Date(w))).toEqual([due]) // the alarm's own time is kept
+    expect(ctx.apps.state(panel.id).wakes.map((w) => Date.parse(w))).toEqual([due]) // the alarm's own time is kept
   })
 
   it('learns the panel clock rate from the app', () => {
     const first = at('2026-11-15T20:52')
     ctx.apps.report(panel.id, 'clock', { ok: true, value: null, before_s: 400, after_s: 0 }, first)
-    expect(new Date(ctx.apps.state(panel.id).clockSetAt!)).toEqual(first)
+    expect(Date.parse(ctx.apps.state(panel.id).clockSetAt!)).toBe(first)
     expect(ctx.apps.state(panel.id).clockGain).toBeNull() // nothing to count from
-    const second = new Date(first.getTime() + 86_400_000)
+    const second = first + 86_400_000
     ctx.apps.report(panel.id, 'clock', { ok: true, value: null, before_s: 864, after_s: 0 }, second)
     expect(ctx.apps.state(panel.id).clockGain).toBeCloseTo(0.01)
-    const third = new Date(second.getTime() + 86_400_000)
+    const third = second + 86_400_000
     ctx.apps.report(panel.id, 'clock', { ok: true, value: null, before_s: 432, after_s: 1 }, third)
     expect(ctx.apps.state(panel.id).clockGain).toBeCloseTo(0.0075)
     // Too short to count, or no rate at all: kept.
-    ctx.apps.report(panel.id, 'clock', { ok: true, before_s: 200, after_s: 0 }, new Date(third.getTime() + 3_600_000))
-    ctx.apps.report(panel.id, 'clock', { ok: true, before_s: 99999, after_s: 0 }, new Date(third.getTime() + 9 * 3_600_000))
+    ctx.apps.report(panel.id, 'clock', { ok: true, before_s: 200, after_s: 0 }, third + 3_600_000)
+    ctx.apps.report(panel.id, 'clock', { ok: true, before_s: 99999, after_s: 0 }, third + 9 * 3_600_000)
     expect(ctx.apps.state(panel.id).clockGain).toBeCloseTo(0.0075)
   })
 })
@@ -643,14 +644,14 @@ describe('url entries', () => {
     expect(new Set([first, evening, morning].map(pictureIn)).size).toBe(3)
     // Only the latest picture is kept.
     expect(ctx.apps.schedulerImages(panel.id).map((i) => i.fileId)).toEqual([pictureIn(morning)])
-    expect(ctx.apps.status(panel).urlPictures).toMatchObject([{ url: URL_A, fileId: pictureIn(morning), forAt: at('2026-10-29T07:00').toISOString().replace('.000', '') }])
+    expect(ctx.apps.status(panel).urlPictures).toMatchObject([{ url: URL_A, fileId: pictureIn(morning), forAt: toIso(at('2026-10-29T07:00')) }])
   })
 
   it('is a picture entry like an image entry: it ends the now picture, and the panel wakes for it', async () => {
     changing()
     ctx.apps.setScheduler(panel.id, { standby: 'wifi', entries: [{ type: 'now', upload: 0 }, urlEntry('0 19 * * *')] }, [{ data: await picture(16, 9) }])
     const now = await ask('2026-10-28T12:00')
-    expect(now).toMatchObject({ action: 'sleep', wake_ms: at('2026-10-28T19:00').getTime() })
+    expect(now).toMatchObject({ action: 'sleep', wake_ms: at('2026-10-28T19:00') })
     expect(ctx.apps.status(panel).nextImageAt).not.toBeNull()
     const evening = await ask('2026-10-28T19:00')
     expect(pictureIn(evening)).not.toBe(pictureIn(now))
@@ -850,7 +851,7 @@ describe('the battery estimate', () => {
 
     // Asleep in the network: the level goes down by the hours since the reading.
     const night = ctx.apps.status(panel, at('2026-10-29T04:00')).battery!
-    expect(night).toMatchObject({ readLevel: 80, readAt: evening.toISOString().replace('.000', '') })
+    expect(night).toMatchObject({ readLevel: 80, readAt: toIso(evening) })
     expect(night.level!).toBeLessThan(80)
     expect(night.days).toBeCloseTo(night.level! / night.perDay, 1)
     expect(night.day.lines[0]!.kind).toBe('standby')

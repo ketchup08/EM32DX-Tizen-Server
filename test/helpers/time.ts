@@ -18,7 +18,7 @@ function offset(d: Date): number {
 }
 
 /** A local time in Warsaw, "2026-10-28T19:00" (Frame's `_at`). */
-export function at(local: string): Date {
+export function at(local: string): number {
   const guess = new Date(`${local}Z`)
-  return new Date(guess.getTime() - offset(new Date(guess.getTime() - offset(guess))))
+  return guess.getTime() - offset(new Date(guess.getTime() - offset(guess)))
 }

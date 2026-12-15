@@ -38,7 +38,7 @@ export class BatteryLog {
   }
 
   /** The panel is now `mode` (awake, or asleep in the network or with the Wi-Fi off). */
-  track(panelId: string, now: Date, mode: Mode, onBattery: boolean): void {
+  track(panelId: string, now: number, mode: Mode, onBattery: boolean): void {
     const rec = this.record(panelId)
     if (changeMode(rec.activity, now, mode, onBattery)) this.save(panelId, rec)
   }
@@ -51,20 +51,20 @@ export class BatteryLog {
   }
 
   /** The panel was woken over the network for a changed scheduler. */
-  sent(panelId: string, now: Date): void {
+  sent(panelId: string, now: number): void {
     const rec = this.record(panelId)
     noteSent(rec.activity, now)
     this.save(panelId, rec)
   }
 
   /** A reading of the level; on the charger the run on battery ends. */
-  note(panelId: string, now: Date, level: number, onBattery: boolean): void {
+  note(panelId: string, now: number, level: number, onBattery: boolean): void {
     const rec = this.record(panelId)
     if (noteLevel(rec, now, level, onBattery)) this.save(panelId, rec)
   }
 
   /** How long the battery lasts at `scheduler`, from `level` (null: not read yet). */
-  estimate(panelId: string, level: number | null, onBattery: boolean, scheduler: Scheduler, now: Date): BatteryEstimate {
+  estimate(panelId: string, level: number | null, onBattery: boolean, scheduler: Scheduler, now: number): BatteryEstimate {
     const rec = this.record(panelId)
     const plan = dayPlan(scheduler, now, awakePerWake(rec.activity), sendsPerDay(rec.activity, now))
     return estimate(rec, fit(rec.runs), level, onBattery, plan, now)

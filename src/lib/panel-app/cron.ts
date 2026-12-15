@@ -4,6 +4,9 @@
  * Each field takes `*`, numbers, lists (`1,15`), ranges (`1-5`) and steps
  * (`*\/15`, `8-18/2`); day of week is 0-7 with 0 and 7 Sunday. As in cron,
  * when both day fields are restricted a day matching either one counts.
+ *
+ * Times go in and out as ms since 1970; only inside, where a time is read as
+ * a local day, hour and minute, are they Dates.
  */
 
 export class CronError extends Error {}
@@ -80,10 +83,10 @@ function dayMatches(cron: Cron, at: Date): boolean {
   return day || weekday
 }
 
-/** The last minute at or before `atOrBefore` the expression matches, no earlier than `since`; null when none. */
-export function prevRun(cron: Cron, atOrBefore: Date, since: Date): Date | null {
-  let t = Math.floor(atOrBefore.getTime() / 60_000) * 60_000
-  const start = since.getTime()
+/** The last minute (ms) at or before `atOrBefore` the expression matches, no earlier than `since`; null when none. */
+export function prevRun(cron: Cron, atOrBefore: number, since: number): number | null {
+  let t = Math.floor(atOrBefore / 60_000) * 60_000
+  const start = since
   while (t >= start) {
     const at = new Date(t)
     // Skip back to the last minute of the day or hour before; never forwards, whatever the clocks do.
@@ -95,17 +98,17 @@ export function prevRun(cron: Cron, atOrBefore: Date, since: Date): Date | null 
       t = Math.min(new Date(at.getFullYear(), at.getMonth(), at.getDate(), at.getHours()).getTime() - 60_000, t - 60_000)
       continue
     }
-    if (cron.minutes.has(at.getMinutes())) return at
+    if (cron.minutes.has(at.getMinutes())) return t
     t -= 60_000
   }
   return null
 }
 
-/** The first minute strictly after `after` the expression matches, no later than `until`; null when none. */
-export function nextRun(cron: Cron, after: Date, until: Date): Date | null {
+/** The first minute (ms) strictly after `after` the expression matches, no later than `until`; null when none. */
+export function nextRun(cron: Cron, after: number, until: number): number | null {
   // Minute by minute in absolute time, read in local time: a week is ~10 000 steps, and clock changes take care of themselves.
-  let t = Math.floor(after.getTime() / 60_000) * 60_000 + 60_000
-  const end = until.getTime()
+  let t = Math.floor(after / 60_000) * 60_000 + 60_000
+  const end = until
   while (t <= end) {
     const at = new Date(t)
     // Skip ahead to the next local midnight or hour; never backwards, whatever the clocks do.
@@ -117,7 +120,7 @@ export function nextRun(cron: Cron, after: Date, until: Date): Date | null {
       t = Math.max(new Date(at.getFullYear(), at.getMonth(), at.getDate(), at.getHours() + 1).getTime(), t + 60_000)
       continue
     }
-    if (cron.minutes.has(at.getMinutes())) return at
+    if (cron.minutes.has(at.getMinutes())) return t
     t += 60_000
   }
   return null

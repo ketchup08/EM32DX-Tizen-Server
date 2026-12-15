@@ -227,11 +227,11 @@ export function newRecord(): BatteryRecord {
 }
 
 /** The totals with the time in the current mode up to `now`. */
-export function activityAt(a: Activity, now: Date): number[] {
+export function activityAt(a: Activity, now: number): number[] {
   const totals = [...a.totals]
   if (a.mode !== null && a.since !== null) {
     const index = { standby: F.standbyH, deep: F.deepH, awake: F.awakeH }[a.mode]
-    totals[index]! += hours(now.getTime() - Date.parse(a.since))
+    totals[index]! += hours(now - Date.parse(a.since))
   }
   return totals
 }
@@ -241,11 +241,11 @@ export function activityAt(a: Activity, now: Date): number[] {
  * is a wake. A wake on battery that ends in a sleep tells how long a wake
  * lasts. A clock gone back: no time passed.
  */
-export function changeMode(a: Activity, now: Date, mode: Mode, onBattery: boolean): boolean {
+export function changeMode(a: Activity, now: number, mode: Mode, onBattery: boolean): boolean {
   if (mode === a.mode) return false
-  if (a.since !== null && now.getTime() < Date.parse(a.since)) now = new Date(a.since)
+  if (a.since !== null && now < Date.parse(a.since)) now = Date.parse(a.since)
   if (a.mode === 'awake' && a.woke && onBattery && a.since !== null) {
-    const up = now.getTime() - Date.parse(a.since)
+    const up = now - Date.parse(a.since)
     if (up > 0 && up <= LONGEST_WAKE_MS) a.wakeMinutes = [...a.wakeMinutes, round(up / 60_000, 2)].slice(-WAKES_KEPT)
   }
   a.totals = activityAt(a, now)
@@ -253,7 +253,7 @@ export function changeMode(a: Activity, now: Date, mode: Mode, onBattery: boolea
   if (woke) a.totals[F.wakes]! += 1
   a.woke = woke && onBattery
   a.mode = mode
-  a.since = toIso(now.getTime())
+  a.since = toIso(now)
   return true
 }
 
@@ -268,20 +268,20 @@ export function awakePerWake(a: Activity): number {
 }
 
 /** A wake over the network for a changed scheduler; a burst of them is one wake. */
-export function noteSent(a: Activity, now: Date): void {
-  if (a.sentSince === null) a.sentSince = toIso(now.getTime())
+export function noteSent(a: Activity, now: number): void {
+  if (a.sentSince === null) a.sentSince = toIso(now)
   const last = a.sent.length ? Date.parse(a.sent[a.sent.length - 1]!) : null
-  if (last !== null && now.getTime() - last >= 0 && now.getTime() - last < SEND_BURST_MS) return
-  const oldest = now.getTime() - SENDS_FOR_MS
-  a.sent = [...a.sent.filter((s) => Date.parse(s) >= oldest), toIso(now.getTime())]
+  if (last !== null && now - last >= 0 && now - last < SEND_BURST_MS) return
+  const oldest = now - SENDS_FOR_MS
+  a.sent = [...a.sent.filter((s) => Date.parse(s) >= oldest), toIso(now)]
 }
 
 /** Wakes over the network for a changed scheduler a day, as in the last two weeks. */
-export function sendsPerDay(a: Activity, now: Date): number {
+export function sendsPerDay(a: Activity, now: number): number {
   if (a.sentSince === null) return 0
-  const noted = now.getTime() - Date.parse(a.sentSince)
+  const noted = now - Date.parse(a.sentSince)
   const days = Math.min(Math.max(hours(noted) / 24, SENDS_MIN_DAYS), SENDS_FOR_MS / 86_400_000)
-  const oldest = now.getTime() - SENDS_FOR_MS
+  const oldest = now - SENDS_FOR_MS
   return a.sent.filter((s) => Date.parse(s) >= oldest).length / days
 }
 
@@ -291,14 +291,14 @@ export function sendsPerDay(a: Activity, now: Date): number {
  * A reading of the level; on the charger the run on battery ends. Whether the
  * record changed.
  */
-export function noteLevel(rec: BatteryRecord, now: Date, level: number, onBattery: boolean): boolean {
+export function noteLevel(rec: BatteryRecord, now: number, level: number, onBattery: boolean): boolean {
   if (!onBattery) {
     const changed = rec.open || rec.last !== null
     rec.last = null
     rec.open = false
     return changed
   }
-  const t = now.getTime() / 1000
+  const t = now / 1000
   const row: Reading = [t, level, ...activityAt(rec.activity, now)]
   rec.last = row
   let run = rec.open ? rec.runs[rec.runs.length - 1] : undefined
@@ -382,17 +382,17 @@ export function fit(runs: Run[]): Fit {
  * has done meanwhile at the costs `mean`; only while it sleeps, when nothing
  * new is read.
  */
-export function sinceReading(rec: BatteryRecord, now: Date, mean: number[]): { last: Reading; used: number } | null {
+export function sinceReading(rec: BatteryRecord, now: number, mean: number[]): { last: Reading; used: number } | null {
   const last = rec.last
-  if (last === null || now.getTime() / 1000 < secondsOf(last)) return null
+  if (last === null || now / 1000 < secondsOf(last)) return null
   if (rec.activity.mode !== 'standby' && rec.activity.mode !== 'deep') return null // awake, the panel reads its battery itself
   const done = sub(activityAt(rec.activity, now), totalsOf(last)).map((v) => Math.max(v, 0))
   return { last, used: dot(done, mean) }
 }
 
 /** The readings on battery of the last week, oldest first. */
-export function recent(rec: BatteryRecord, now: Date): { at: string; level: number }[] {
-  const oldest = (now.getTime() - RECENT_FOR_MS) / 1000
+export function recent(rec: BatteryRecord, now: number): { at: string; level: number }[] {
+  const oldest = (now - RECENT_FOR_MS) / 1000
   return rec.runs.flatMap((run) => run.filter((r) => secondsOf(r) >= oldest).map((r) => ({ at: toIso(secondsOf(r) * 1000), level: Math.trunc(levelOf(r)) })))
 }
 
@@ -455,10 +455,10 @@ export function planLines(plan: DayPlan, mean: number[]): BatteryLine[] {
  * the panel and draws. With the Wi-Fi off a change waits for the next wake:
  * nothing more.
  */
-export function dayPlan(scheduler: Scheduler, now: Date, awakePerWake: number, sendsPerDay = 0): DayPlan {
-  const end = now.getTime() + PLAN_DAYS * 86_400_000
+export function dayPlan(scheduler: Scheduler, now: number, awakePerWake: number, sendsPerDay = 0): DayPlan {
+  const end = now + PLAN_DAYS * 86_400_000
   const deep = scheduler.standby === 'deep'
-  let t = now.getTime()
+  let t = now
   let asleep = 0
   let changes = 0
   let wakes = 0
@@ -466,8 +466,8 @@ export function dayPlan(scheduler: Scheduler, now: Date, awakePerWake: number, s
   let wake = zeros()
   while (t < end) {
     const until = Math.min(t + MAX_AHEAD_MS, end)
-    const next = nextOccurrence(scheduler, new Date(t), new Date(until))
-    const at = next ? next.at.getTime() : t + MAX_AHEAD_MS
+    const next = nextOccurrence(scheduler, t, until)
+    const at = next ? next.at : t + MAX_AHEAD_MS
     asleep += hours(Math.min(at, end) - t)
     if (at >= end) break
     if (next && (PICTURE_TYPES as readonly string[]).includes(next.entry.type)) {
@@ -505,7 +505,7 @@ export function dayPlan(scheduler: Scheduler, now: Date, awakePerWake: number, s
  * stood still since the last reading on battery (the panel asleep) gives way
  * to the level estimated for `now`. `model`: the fit of `rec.runs`.
  */
-export function estimate(rec: BatteryRecord, model: Fit, level: number | null, onBattery: boolean, plan: DayPlan, now: Date): BatteryEstimate {
+export function estimate(rec: BatteryRecord, model: Fit, level: number | null, onBattery: boolean, plan: DayPlan, now: number): BatteryEstimate {
   const { mean, cov } = model
   let guess: number | null = null
   const reading = onBattery ? sinceReading(rec, now, mean) : null

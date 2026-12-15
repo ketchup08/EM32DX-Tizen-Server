@@ -25,8 +25,8 @@ const entry = (e: Partial<SchedulerEntry> & Pick<SchedulerEntry, 'type'>): Sched
   takenAt: null,
   ...e,
 }) as SchedulerEntry
-const WEEK = (from: Date) => new Date(from.getTime() + 7 * 86_400_000)
-const next = (cron: string, after: Date) => nextRun(parseCron(cron), after, WEEK(after))
+const WEEK = (from: number) => from + 7 * 86_400_000
+const next = (cron: string, after: number) => nextRun(parseCron(cron), after, WEEK(after))
 
 describe('cron', () => {
   it('runs the next matching minute, strictly after', () => {
@@ -51,8 +51,8 @@ describe('cron', () => {
   })
 
   it('goes by the local clock across a change of the clocks (2026-10-25 in Warsaw)', () => {
-    expect(next('0 7 * * *', at('2026-10-24T08:00'))!.toISOString()).toBe('2026-10-25T06:00:00.000Z') // 07:00 CET
-    expect(next('0 7 * * *', at('2026-10-23T08:00'))!.toISOString()).toBe('2026-10-24T05:00:00.000Z') // 07:00 CEST
+    expect(new Date(next('0 7 * * *', at('2026-10-24T08:00'))!).toISOString()).toBe('2026-10-25T06:00:00.000Z') // 07:00 CET
+    expect(new Date(next('0 7 * * *', at('2026-10-23T08:00'))!).toISOString()).toBe('2026-10-24T05:00:00.000Z') // 07:00 CEST
   })
 
   it('is null when nothing comes before the end, and refuses nonsense', () => {
@@ -65,8 +65,8 @@ describe('cron', () => {
 
 describe('cron, backwards', () => {
   it('finds the last matching minute, at or before', () => {
-    const since = (d: Date) => new Date(d.getTime() - 7 * 86_400_000)
-    const prev = (cron: string, atOrBefore: Date) => prevRun(parseCron(cron), atOrBefore, since(atOrBefore))
+    const since = (d: number) => d - 7 * 86_400_000
+    const prev = (cron: string, atOrBefore: number) => prevRun(parseCron(cron), atOrBefore, since(atOrBefore))
     expect(prev('0 7 * * *', at('2026-10-24T15:00'))).toEqual(at('2026-10-24T07:00'))
     expect(prev('0 7 * * *', at('2026-10-24T07:00'))).toEqual(at('2026-10-24T07:00'))
     expect(prev('0 7 * * *', at('2026-10-24T06:59'))).toEqual(at('2026-10-23T07:00'))
@@ -92,8 +92,8 @@ describe('scheduler', () => {
     expect(nextOccurrence({ standby: 'deep', entries: [] }, after, WEEK(after))).toBeNull()
     // A now entry has no time: it never comes.
     expect(nextOccurrence({ standby: 'deep', entries: [now] }, after, WEEK(after))).toBeNull()
-    expect(lastOccurrence({ standby: 'deep', entries: [now] }, after, new Date(0))).toBeNull()
-    const since = new Date(after.getTime() - 86_400_000)
+    expect(lastOccurrence({ standby: 'deep', entries: [now] }, after, 0)).toBeNull()
+    const since = after - 86_400_000
     expect(lastOccurrence(scheduler, after, since)).toEqual({ at: at('2026-10-28T12:00'), entry: scheduler.entries[1] })
     expect(lastOccurrence(scheduler, after, since, ['image'])).toEqual({ at: at('2026-10-28T07:00'), entry: scheduler.entries[0] })
   })

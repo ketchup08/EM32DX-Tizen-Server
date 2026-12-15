@@ -102,7 +102,8 @@ export function nowEntry(scheduler: Scheduler): SchedulerEntry | null {
 }
 
 export interface Occurrence {
-  at: Date
+  /** When it comes, ms since 1970. */
+  at: number
   entry: SchedulerEntry
 }
 
@@ -118,23 +119,23 @@ function cron(text: string): Cron {
 }
 
 /** The first entry due strictly after `after` (of these types), no later than `until`. */
-export function nextOccurrence(scheduler: Scheduler, after: Date, until: Date, types: readonly EntryType[] = TIMED_TYPES): Occurrence | null {
+export function nextOccurrence(scheduler: Scheduler, after: number, until: number, types: readonly EntryType[] = TIMED_TYPES): Occurrence | null {
   let next: Occurrence | null = null
   for (const entry of scheduler.entries) {
     if (!types.includes(entry.type) || !entry.cron) continue
     const at = nextRun(cron(entry.cron), after, next ? next.at : until)
-    if (at && (!next || at < next.at)) next = { at, entry }
+    if (at !== null && (!next || at < next.at)) next = { at, entry }
   }
   return next
 }
 
 /** The latest entry due at or before `atOrBefore` (of these types), no earlier than `since`. */
-export function lastOccurrence(scheduler: Scheduler, atOrBefore: Date, since: Date, types: readonly EntryType[] = TIMED_TYPES): Occurrence | null {
+export function lastOccurrence(scheduler: Scheduler, atOrBefore: number, since: number, types: readonly EntryType[] = TIMED_TYPES): Occurrence | null {
   let last: Occurrence | null = null
   for (const entry of scheduler.entries) {
     if (!types.includes(entry.type) || !entry.cron) continue
     const at = prevRun(cron(entry.cron), atOrBefore, last ? last.at : since)
-    if (at && (!last || at > last.at)) last = { at, entry }
+    if (at !== null && (!last || at > last.at)) last = { at, entry }
   }
   return last
 }

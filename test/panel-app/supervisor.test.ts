@@ -64,7 +64,7 @@ function given(change: Partial<AppState>, ago: { seen?: number; installed?: numb
 }
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
-const tick = (offset = 0) => supervisor.tick(new Date(Date.now() + offset))
+const tick = (offset = 0) => supervisor.tick(Date.now() + offset)
 
 beforeEach(() => {
   fake = null
@@ -114,8 +114,8 @@ describe('after an alarm', () => {
     await setup()
     const alarm = Date.now() - 5 * MIN
     given({ asleep: true, standby: false, wakes: [iso(alarm)], sleptAt: iso(alarm - 8 * 60 * MIN) })
-    ctx.apps.report(panel.id, 'sleep', { launch: { ok: true, set: ['07:04:18'] } }, new Date(alarm - 8 * 60 * MIN))
-    ctx.apps.report(panel.id, 'launch', { boot: { ok: true, value: 1 } }, new Date(alarm + 20_000))
+    ctx.apps.report(panel.id, 'sleep', { launch: { ok: true, set: ['07:04:18'] } }, alarm - 8 * 60 * MIN)
+    ctx.apps.report(panel.id, 'launch', { boot: { ok: true, value: 1 } }, alarm + 20_000)
     await tick()
     expect(sent()).toEqual([])
   })
@@ -151,7 +151,7 @@ describe('the launcher asking', () => {
     await setup()
     const alarm = Date.now() + 60_000 // rings early: the launcher asks before the alarm's time
     given({ asleep: true, standby: false, wakes: [iso(alarm)], sleptAt: iso(alarm - 8 * 60 * MIN) })
-    ctx.apps.report(panel.id, 'sleep', { launch: { ok: true, set: ['07:04:18'] } }, new Date(alarm - 8 * 60 * MIN))
+    ctx.apps.report(panel.id, 'sleep', { launch: { ok: true, set: ['07:04:18'] } }, alarm - 8 * 60 * MIN)
     await supervisor.launcherAsked(panel)
     expect(sent()).toEqual([]) // its Tizen alarm starts it
 
