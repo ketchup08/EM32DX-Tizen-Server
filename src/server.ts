@@ -7,7 +7,6 @@ import { PanelError } from './lib/panels/registry.js'
 import { createRouter } from './lib/router.js'
 import { SettingsError } from './lib/settings.js'
 import { certificatesRoutes } from './routes/certificates.js'
-import { helloRoutes } from './routes/hello.js'
 import { panelRoutes } from './routes/panel.js'
 import { panelsRoutes } from './routes/panels.js'
 import { settingsRoutes } from './routes/settings.js'
@@ -15,7 +14,6 @@ import { settingsRoutes } from './routes/settings.js'
 export function createApp(ctx: Context) {
   const app = createRouter()
 
-  app.route('/hello', helloRoutes)
   app.route('/api/settings', settingsRoutes(ctx))
   app.route('/api/panels', panelsRoutes(ctx))
   app.route('/api/certificates', certificatesRoutes(ctx))
