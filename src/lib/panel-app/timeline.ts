@@ -22,8 +22,15 @@ import type { Timings } from './timings.js'
 /** Looking back for the latest entry that came: a yearly entry still counts. */
 const LOOK_BACK_MS = 366 * 86_400_000
 
+/** A url's last download: the picture, and the time of the entry it was downloaded for. */
+export interface Download {
+  fileId: string
+  forAt: number
+}
+export type Downloads = ReadonlyMap<string, Download>
+
 /** What the panel shows: its now entry's picture, the latest picture entry's, or the default picture. */
-export type Pick =
+export type Current =
   | { from: 'now'; entry: SchedulerEntry; fileId: string }
   /** `entry.image` is `fileId`, for a url entry its download's. */
   | { from: 'entry'; entry: SchedulerEntry; fileId: string; at: number }
@@ -38,16 +45,16 @@ export interface TimelineInput {
   /** The picture on the screen as `nameOf` names it, null for none: an early picture already up stays. */
   shown: string | null
   /** A pick's name as the screen knows it (the render name, with presentation and screen size). */
-  nameOf: (pick: Pick) => string
+  nameOf: (pick: Current) => string
   /** Whether the picture is there: an entry whose picture is gone shows the default. */
   hasPicture: (fileId: string) => boolean
-  /** url → file id of its last download: a url entry not downloaded yet does not count. */
-  downloads: ReadonlyMap<string, string>
+  /** url → its last download: a url entry not downloaded yet does not count. */
+  downloads: Downloads
   sleep: Timings['sleep']
 }
 
 export interface Timeline {
-  current: Pick
+  current: Current
   /** The early window for this scheduler. */
   earlyMs: number
   /** The now entry is over (an image or url entry came after it was taken): remove it. */
@@ -102,17 +109,40 @@ function nowOver(scheduler: Scheduler, until: number, early: number): boolean {
 }
 
 /** What shows counting entries due up to `window` ahead as come. */
-function pictureAt(input: TimelineInput, window: number, early: number): Pick {
+function pictureAt(input: TimelineInput, window: number, early: number): Current {
   const { scheduler, now } = input
   const current = nowEntry(scheduler)
   if (current?.image && input.hasPicture(current.image) && !nowOver(scheduler, now + window, early)) {
     return { from: 'now', entry: current, fileId: current.image }
   }
   const entries = scheduler.entries.flatMap((e) => {
-    const fileId = e.type === 'image' ? e.image : e.type === 'url' && e.url ? (input.downloads.get(e.url) ?? null) : null
+    const fileId = e.type === 'image' ? e.image : e.type === 'url' && e.url ? (input.downloads.get(e.url)?.fileId ?? null) : null
     return fileId ? [{ ...e, image: fileId }] : []
   })
   const last = lastOccurrence({ ...scheduler, entries }, now + window, now - LOOK_BACK_MS, PICTURE_TYPES)
   if (last && input.hasPicture(last.entry.image!)) return { from: 'entry', entry: last.entry, fileId: last.entry.image!, at: last.at }
   return { from: 'default' }
+}
+
+/**
+ * The url pictures to download for `now`: the latest picture entry's that
+ * has come (for a panel just woken, `fresh`, within the early window too)
+ * when it is a url entry not downloaded for that time yet, and those of url
+ * entries never downloaded (for the last time they came, so that the next
+ * time downloads them again). So every time a url entry comes its picture is
+ * downloaded anew, and may be a different one.
+ */
+export function dueDownloads(scheduler: Scheduler, downloads: Downloads, now: number, fresh: boolean, sleep: Timings['sleep']): { url: string; forAt: number }[] {
+  const entries = scheduler.entries.filter((e) => e.type === 'url' && e.url && e.cron)
+  if (!entries.length) return []
+  const until = now + (fresh ? earlyMs(scheduler.standby, sleep) : 0)
+  const since = now - LOOK_BACK_MS
+  const due = new Map<string, number>()
+  for (const e of entries) {
+    if (!downloads.has(e.url!)) due.set(e.url!, lastOccurrence({ ...scheduler, entries: [e] }, until, since, ['url'])?.at ?? 0)
+  }
+  const last = lastOccurrence(scheduler, until, since, PICTURE_TYPES)
+  const url = last?.entry.type === 'url' ? last.entry.url : null
+  if (last && url && (downloads.get(url)?.forAt ?? -Infinity) < last.at) due.set(url, last.at)
+  return [...due].map(([url, forAt]) => ({ url, forAt }))
 }

@@ -20,18 +20,16 @@ import { panelLog, panelPackages, panels, panelSchedulers, panelState, scheduler
 import type { Settings } from '../settings.js'
 import {
   entryColumns,
-  lastOccurrence,
   MAX_AHEAD_MS,
   MAX_ENTRIES,
   normalizeScheduler,
   nowEntry,
-  PICTURE_TYPES,
   sameScheduler,
   type Scheduler,
   type SchedulerEntry,
 } from './scheduler.js'
 import { BatteryLog } from './battery-log.js'
-import { earlyMs, evaluate, type Pick, type Timeline, wakeAfter } from './timeline.js'
+import { dueDownloads, type Downloads, earlyMs, evaluate, type Current, type Timeline, wakeAfter } from './timeline.js'
 import { type AnswerPicture, type Next, type NextAnswer, toWire } from './protocol/answer.js'
 import { formatGap, type Hello, isFreshWake } from './protocol/hello.js'
 import { type KnownReport, logChars, type Report, type ReportOf } from './protocol/report.js'
@@ -822,9 +820,9 @@ export class PanelApps {
     const lift = liftForLux(panel.roomLux)
     const images = new Map(this.schedulerImages(panel.id).map((i) => [i.fileId, i]))
     const fallback = DEFAULTS[size.width < size.height ? 'portrait' : 'landscape'].info
-    const imageOf = (pick: Pick): ImageInfo => (pick.from === 'default' ? fallback : images.get(pick.fileId)!)
-    const shownAs = (pick: Pick): Presentation => (pick.from === 'default' ? FILL : pick.entry)
-    const nameOf = (pick: Pick): string => renderName(imageOf(pick).fileId, shownAs(pick), size, lift)
+    const imageOf = (pick: Current): ImageInfo => (pick.from === 'default' ? fallback : images.get(pick.fileId)!)
+    const shownAs = (pick: Current): Presentation => (pick.from === 'default' ? FILL : pick.entry)
+    const nameOf = (pick: Current): string => renderName(imageOf(pick).fileId, shownAs(pick), size, lift)
     const timeline = evaluate({
       scheduler,
       now,
@@ -832,7 +830,7 @@ export class PanelApps {
       shown: state.shown,
       nameOf,
       hasPicture: (fileId) => images.has(fileId),
-      downloads: new Map(this.urlPictures(panel.id).map((p) => [p.url, p.fileId])),
+      downloads: this.downloaded(panel.id),
       sleep: this.timings.sleep,
     })
     const pick = timeline.current
@@ -872,6 +870,11 @@ export class PanelApps {
       .all()
   }
 
+  /** The url entries' last downloads, by url. */
+  private downloaded(panelId: string): Downloads {
+    return new Map(this.urlPictures(panelId).map((p) => [p.url, { fileId: p.fileId, forAt: Date.parse(p.forAt) }]))
+  }
+
   /** The scheduler's entries, url entries with their last download as their `image` (null before the first). */
   private withDownloads(panelId: string, scheduler: Scheduler): SchedulerEntry[] {
     const downloaded = new Map(this.urlPictures(panelId).map((p) => [p.url, p.fileId]))
@@ -884,33 +887,16 @@ export class PanelApps {
   }
 
   /**
-   * Downloads the url entries' pictures that are due: the one of the latest
-   * picture entry that has come (for a panel just woken, `fresh`, within the
-   * early window too, see timeline.ts) when it is a url entry not downloaded for
-   * that time yet, and those of url entries never downloaded. So every time a
-   * url entry comes its picture is downloaded anew, and may be a different one.
+   * Downloads the url entries' pictures that are due (timeline.ts dueDownloads).
    * Waits `timings.fetch.waitMs` at most (a longer download goes on). Never throws: a
    * download that fails is logged, and the picture before it stays.
    */
   async fetchDue(panelId: string, { now = this.clock.now(), fresh = false }: { now?: number; fresh?: boolean } = {}): Promise<void> {
-    const scheduler = this.scheduler(panelId)
-    const entries = scheduler.entries.filter((e) => e.type === 'url' && e.url && e.cron)
-    if (!entries.length) return
-    const until = now + (fresh ? earlyMs(scheduler.standby, this.timings.sleep) : 0)
-    const since = now - 366 * 86_400_000
-    const done = new Map(this.urlPictures(panelId).map((p) => [p.url, Date.parse(p.forAt)]))
-    const due = new Map<string, number>()
-    for (const e of entries) {
-      if (done.has(e.url!)) continue
-      // Never downloaded: for the last time it came, so that the next time downloads it again.
-      due.set(e.url!, lastOccurrence({ ...scheduler, entries: [e] }, until, since, ['url'])?.at ?? 0)
-    }
-    const last = lastOccurrence(scheduler, until, since, PICTURE_TYPES)
-    if (last?.entry.type === 'url' && last.entry.url && (done.get(last.entry.url) ?? -Infinity) < last.at) due.set(last.entry.url, last.at)
-    if (!due.size) return
+    const due = dueDownloads(this.scheduler(panelId), this.downloaded(panelId), now, fresh, this.timings.sleep)
+    if (!due.length) return
     let stop: (() => void) | undefined
     const waited = new Promise<void>((resolve) => (stop = this.clock.setTimeout(resolve, this.timings.fetch.waitMs)))
-    await Promise.race([Promise.all([...due].map(([url, forAt]) => this.fetchUrl(panelId, url, forAt))), waited])
+    await Promise.race([Promise.all(due.map(({ url, forAt }) => this.fetchUrl(panelId, url, forAt))), waited])
     stop?.()
   }
 
