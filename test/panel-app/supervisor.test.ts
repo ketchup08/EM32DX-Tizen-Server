@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
-import type { AppState } from '../../src/lib/panel-app/service.js'
+import type { AppState } from '../../src/lib/api-schemas.js'
 import { Supervisor } from '../../src/lib/panel-app/supervisor.js'
 import { toReport } from '../../src/lib/panel-app/protocol/report.js'
 import { TIMINGS } from '../../src/lib/panel-app/timings.js'
@@ -50,7 +50,7 @@ async function setup({ answers = true } = {}) {
   ctx.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run()
   panel = ctx.panels.get(added.id)!
   ctx.apps.ensurePackage(panel)
-  supervisor = new Supervisor(ctx.panels, ctx.apps, { log })
+  supervisor = new Supervisor(ctx.panels, ctx, { log })
 }
 
 /** The app's state as a test needs it, times relative to now. */

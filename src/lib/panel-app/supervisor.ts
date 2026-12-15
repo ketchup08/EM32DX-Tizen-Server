@@ -1,7 +1,10 @@
 import { MdcConnectionError, MdcError } from '../mdc/index.js'
 import type { Panel, PanelRegistry } from '../panels/registry.js'
 import { toIso } from '../time.js'
-import { type AppRuntime, type AppState, PanelAppError, type PanelApps } from './service.js'
+import type { AppState } from '../api-schemas.js'
+import type { PanelApp } from '../context.js'
+import { PanelAppError } from './errors.js'
+import type { AppRuntime } from './state-store.js'
 import type { Timings } from './timings.js'
 
 /*
@@ -26,6 +29,9 @@ import type { Timings } from './timings.js'
  * and was started over MDC at least once).
  */
 
+/** What the supervisor works with of the panel's app. */
+export type SupervisorParts = Pick<PanelApp, 'clock' | 'timings' | 'battery' | 'packages' | 'states' | 'device' | 'wol' | 'installer' | 'status'>
+
 export interface SupervisorOptions {
   log?: (panelId: string, message: string) => void
 }
@@ -34,7 +40,7 @@ export class Supervisor {
   private stopTimer: (() => void) | null = null
   private readonly busy = new Set<string>()
   private readonly log: (panelId: string, message: string) => void
-  /** The supervisor's timings, from the panels' apps' (PanelApps.timings): one set for both. */
+  /** The supervisor's timings, from the panel app's (PanelApp.timings): one set for both. */
   private readonly timings: Timings['supervisor']
   /** What the panel's clock gains asleep until its own rate is learnt. */
   private readonly clockGain: number
@@ -43,18 +49,18 @@ export class Supervisor {
 
   constructor(
     private readonly panels: PanelRegistry,
-    private readonly apps: PanelApps,
-    private readonly options: SupervisorOptions = {},
+    private readonly app: SupervisorParts,
+    options: SupervisorOptions = {},
   ) {
     this.log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`))
-    this.timings = apps.timings.supervisor
-    this.startedAt = apps.clock.now()
-    this.clockGain = apps.timings.clock.gain
+    this.timings = app.timings.supervisor
+    this.startedAt = app.clock.now()
+    this.clockGain = app.timings.clock.gain
   }
 
   start(): void {
     if (this.stopTimer) return
-    this.stopTimer = this.apps.clock.setInterval(() => void this.tick(), this.timings.tickMs)
+    this.stopTimer = this.app.clock.setInterval(() => void this.tick(), this.timings.tickMs)
   }
 
   stop(): void {
@@ -63,7 +69,7 @@ export class Supervisor {
   }
 
   /** Looks at every supervised panel once; one look per panel at a time. */
-  async tick(now = this.apps.clock.now()): Promise<void> {
+  async tick(now = this.app.clock.now()): Promise<void> {
     await Promise.all(this.panels.list().map((panel) => this.guarded(panel, () => this.check(panel, now))))
   }
 
@@ -72,7 +78,7 @@ export class Supervisor {
    * The app is started at once when the server would start it a little later
    * anyway. In the background.
    */
-  launcherAsked(panel: Panel, now = this.apps.clock.now()): Promise<void> {
+  launcherAsked(panel: Panel, now = this.app.clock.now()): Promise<void> {
     return this.guarded(panel, () => this.launcherUp(panel, now))
   }
 
@@ -89,13 +95,13 @@ export class Supervisor {
   }
 
   private supervised(panel: Panel): boolean {
-    return !!panel.pin && this.apps.state(panel.id).installedAt !== null && this.apps.packageInfo(panel.id) !== null
+    return !!panel.pin && this.app.states.get(panel.id).installedAt !== null && this.app.packages.info(panel.id) !== null
   }
 
   /** Frame's tick. */
   private async check(panel: Panel, t: number): Promise<void> {
-    const state = this.apps.state(panel.id)
-    const r = this.apps.runtime(panel.id)
+    const state = this.app.states.get(panel.id)
+    const r = this.app.states.runtime(panel.id)
     const installed = state.installedAt ? Date.parse(state.installedAt) : null
     const seen = latest(state.seenAt ? Date.parse(state.seenAt) : null, r.heardAt, installed !== null && installed <= t ? installed : null)
     const silent = seen === null || t - seen >= this.timings.silentAfterMs
@@ -143,17 +149,17 @@ export class Supervisor {
         // (Frame 2026-11-02). Wake-on-LAN, once for each alarm.
         r.wokenFor = wakeIso
         this.log(panel.id, `the panel did not wake at its alarm at ${wakeIso}: waking it over the network`)
-        await this.apps.wakeForChange(panel, `its alarm at ${wakeIso}`, { extra: false })
+        await this.app.wol.wakeForChange(panel, `its alarm at ${wakeIso}`, { extra: false })
       }
     }
   }
 
   /** Frame's launcher_up. */
   private async launcherUp(panel: Panel, t: number): Promise<void> {
-    const state = this.apps.state(panel.id)
-    const r = this.apps.runtime(panel.id)
+    const state = this.app.states.get(panel.id)
+    const r = this.app.states.runtime(panel.id)
     if (!state.active || (r.heardAt !== null && t - r.heardAt < this.timings.heardEveryMs)) return
-    if (this.apps.downIn(panel.id, t) > 0 || this.backingOff(state, r, t)) return
+    if (this.app.states.downIn(panel.id, t) > 0 || this.backingOff(state, r, t)) return
     if (!due(r.kickedAt, this.timings.kickEveryMs, t)) return
     if (!state.asleep) {
       await this.panelUp(panel, state, r, t)
@@ -190,17 +196,17 @@ export class Supervisor {
    * Whether the panel answered.
    */
   private async kick(panel: Panel, { quiet = false, why = 'was silent' } = {}): Promise<boolean> {
-    const r = this.apps.runtime(panel.id)
-    const frozen = r.unanswered >= this.timings.frozenStarts && due(r.reinstalledAt, this.timings.reinstallEveryMs, this.apps.clock.now())
+    const r = this.app.states.runtime(panel.id)
+    const frozen = r.unanswered >= this.timings.frozenStarts && due(r.reinstalledAt, this.timings.reinstallEveryMs, this.app.clock.now())
     if (frozen && (await this.reinstall(panel))) return true
     const contacts = r.contacts
     let skipped = false
     let source = 'unknown'
     try {
-      await this.apps.session(
+      await this.app.device.session(
         panel,
         async (mdc) => {
-          if (r.contacts !== contacts || this.apps.downIn(panel.id) > 0) {
+          if (r.contacts !== contacts || this.app.states.downIn(panel.id, this.app.clock.now()) > 0) {
             skipped = true
             return
           }
@@ -209,7 +215,7 @@ export class Supervisor {
           } catch (err) {
             if (err instanceof MdcConnectionError) throw err
           }
-          await this.apps.startApp(mdc, panel.id)
+          await this.app.device.startApp(mdc, panel.id)
         },
         { waking: false },
       )
@@ -225,25 +231,25 @@ export class Supervisor {
     }
     r.unanswered++
     // Started, the launcher asks for the package: no second start for that (as after an install).
-    r.kickedAt = this.apps.clock.now()
+    r.kickedAt = this.app.clock.now()
     this.log(panel.id, `the app ${why}: started it over MDC (source was ${source}, ${r.unanswered} without an answer)`)
     return true
   }
 
   /** A new version of the package and the launcher pointed at it: installed afresh and started. Whether the panel took it. */
   private async reinstall(panel: Panel): Promise<boolean> {
-    const r = this.apps.runtime(panel.id)
+    const r = this.app.states.runtime(panel.id)
     try {
-      return await this.apps.session(
+      return await this.app.device.session(
         panel,
         async (mdc) => {
-          const info = this.apps.rebuildPackage(panel)
+          const info = this.app.packages.rebuild(panel)
           if (!info) return false
           this.log(panel.id, `the app did not start after ${r.unanswered} starts over MDC: installing it again as ${info.version}`)
-          r.reinstalledAt = this.apps.clock.now()
+          r.reinstalledAt = this.app.clock.now()
           r.reinstallPending = true
           r.unanswered = 0
-          await this.apps.startApp(mdc, panel.id)
+          await this.app.device.startApp(mdc, panel.id)
           return true
         },
         { waking: false },
@@ -258,7 +264,7 @@ export class Supervisor {
   /** The panel does not run the app (never did, missed its wake, silent after the starts): installed and started, if it answers. */
   private async nudge(panel: Panel): Promise<void> {
     try {
-      await this.apps.install(panel, { waking: false })
+      await this.app.installer.install(panel, { waking: false })
     } catch (err) {
       if (err instanceof MdcConnectionError) return // asleep: left alone
       if (!(err instanceof MdcError || err instanceof PanelAppError)) throw err
@@ -272,9 +278,9 @@ export class Supervisor {
    * standby off, power off): it boots afresh at its next alarm or the button.
    */
   private async putDown(panel: Panel, t: number): Promise<void> {
-    this.apps.runtime(panel.id).reinstallPending = false
+    this.app.states.runtime(panel.id).reinstallPending = false
     try {
-      await this.apps.session(
+      await this.app.device.session(
         panel,
         async (mdc) => {
           await mdc.setNetworkStandby(false)
@@ -287,14 +293,14 @@ export class Supervisor {
       this.log(panel.id, `could not put the panel to sleep: ${err.message}`)
       return
     }
-    const state = this.apps.updateState(panel.id, (s) => {
+    const state = this.app.states.update(panel.id, (s) => {
       s.asleep = true
       s.standby = false
       s.wakes = s.wakes.filter((a) => Date.parse(a) > t)
       s.wakeAt = s.wakes[0] ?? null
       s.sleptAt = toIso(t)
     })
-    this.apps.battery.track(panel.id, t, 'deep', state.charging === false)
+    this.app.battery.track(panel.id, t, 'deep', state.charging === false)
     this.log(panel.id, `the app stays stuck after a reinstall: the panel sleeps deeply now and boots afresh at its next alarm (${state.wakeAt}) or the button`)
   }
 
@@ -306,7 +312,7 @@ export class Supervisor {
    * button wake it, and the server looks for it over MDC to start the app.
    */
   private fellAsleep(panel: Panel, t: number): void {
-    const state = this.apps.updateState(panel.id, (s) => {
+    const state = this.app.states.update(panel.id, (s) => {
       s.asleep = true
       s.standby = false
       s.wakes = s.wakes.filter((a) => Date.parse(a) > t)
@@ -314,8 +320,8 @@ export class Supervisor {
       s.sleptAt = null // down already: the panel did not answer
     })
     // Since it was last heard from, at the latest: when exactly it went down is not known.
-    const heard = this.apps.runtime(panel.id).heardAt
-    this.apps.battery.track(panel.id, heard !== null && heard <= t ? heard : t, 'deep', state.charging === false)
+    const heard = this.app.states.runtime(panel.id).heardAt
+    this.app.battery.track(panel.id, heard !== null && heard <= t ? heard : t, 'deep', state.charging === false)
     this.log(panel.id, `the app fell silent and the panel does not answer: asleep by itself with the Wi-Fi off, until ${state.wakeAt ?? 'the button'}`)
   }
 
@@ -334,7 +340,7 @@ export class Supervisor {
    * alarm about to ring or ringing, nor Samsung's refresh.
    */
   private buttonWake(panel: Panel, state: AppState, r: AppRuntime, t: number): boolean {
-    if (!state.asleep || (state.standby && !this.apps.pending(panel.id))) return false
+    if (!state.asleep || (state.standby && !this.app.status.pending(panel.id))) return false
     if (this.refreshWake(state, r, t)) return false
     return !(this.settling(state, t) || this.nearAlarm(state, t))
   }

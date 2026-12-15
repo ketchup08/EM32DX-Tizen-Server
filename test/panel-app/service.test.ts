@@ -3,17 +3,15 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'no
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { type Context, createContext } from '../../src/lib/context.js'
+import { type Context, createContext, panelApp } from '../../src/lib/context.js'
 import { defaultScheduler, nowEntry, sameScheduler, type Scheduler } from '../../src/lib/panel-app/scheduler.js'
-import {
-  CODE_VERSION,
-  DEFAULT_IMAGE_TITLE,
-  MAX_AHEAD_MS,
-  NoSuchEntry,
-  PanelApps,
-  rotationOf,
-  type SchedulerChange,
-} from '../../src/lib/panel-app/service.js'
+import { rotationOf } from '../../src/lib/panel-app/conversation.js'
+import { NoSuchEntry } from '../../src/lib/panel-app/errors.js'
+import { CODE_VERSION } from '../../src/lib/panel-app/packages.js'
+import { DEFAULT_IMAGE_TITLE } from '../../src/lib/panel-app/picture-library.js'
+import { MAX_AHEAD_MS } from '../../src/lib/panel-app/scheduler.js'
+import type { SchedulerChange } from '../../src/lib/panel-app/scheduler-editor.js'
+import { PanelApps } from '../../src/lib/panel-app/service.js'
 import { type Hello, type HelloReason, isFreshWake } from '../../src/lib/panel-app/protocol/hello.js'
 import { toReport } from '../../src/lib/panel-app/protocol/report.js'
 import { TIMINGS } from '../../src/lib/panel-app/timings.js'
@@ -779,7 +777,7 @@ describe('install', () => {
   })
 
   /** The panel's apps, talking MDC to the fake panel. */
-  const apps = () => new PanelApps(ctx.db, ctx.dataDir, ctx.settings, ctx.certs, { mdc: { port: fake!.port, commandIntervalMs: 0, timeoutMs: 1000 }, log: () => {} })
+  const apps = () => new PanelApps(panelApp(ctx.db, ctx.dataDir, ctx.settings, ctx.certs, { mdc: { port: fake!.port, commandIntervalMs: 0, timeoutMs: 1000 }, log: () => {} }), ctx.dataDir)
 
   it('reads the MAC, points the launcher at the panel’s app and selects the Custom source', async () => {
     fake = await startFakePanel({

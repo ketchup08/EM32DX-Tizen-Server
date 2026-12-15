@@ -1,21 +1,89 @@
 import { join, resolve } from 'node:path'
 import { CertificateStore } from './certificates/store.js'
+import { type Clock, systemClock } from './clock.js'
 import { type Db, openDb } from './db.js'
-import { PanelApps, type PanelAppsOptions } from './panel-app/service.js'
+import { type MdcClientOptions, wakePanel } from './mdc/index.js'
+import { BatteryLog } from './panel-app/battery-log.js'
+import { AppConversation } from './panel-app/conversation.js'
+import { AppInstaller } from './panel-app/installer.js'
+import { AppPackages } from './panel-app/packages.js'
+import { PanelDevice } from './panel-app/panel-device.js'
+import { PanelLog } from './panel-app/panel-log.js'
+import { PanelScreen } from './panel-app/panel-screen.js'
+import { PictureLibrary } from './panel-app/picture-library.js'
+import { PicturePruner } from './panel-app/picture-pruner.js'
+import { RenderCache } from './panel-app/render-cache.js'
+import { SchedulerEditor } from './panel-app/scheduler-editor.js'
+import { PanelApps } from './panel-app/service.js'
+import { PanelStateStore } from './panel-app/state-store.js'
+import { PanelStatus } from './panel-app/status.js'
 import { Supervisor } from './panel-app/supervisor.js'
+import { type Timings, type TimingsChange, withTimings } from './panel-app/timings.js'
+import { UrlPictureFetcher } from './panel-app/url-pictures.js'
+import { WakeOnLan } from './panel-app/wake-on-lan.js'
 import { PanelRegistry } from './panels/registry.js'
 import { Settings } from './settings.js'
 
+/** The panels' own app (src/lib/panel-app), one service per job; built by panelApp() below. */
+export interface PanelApp {
+  /** Where the time and the timers come from. */
+  clock: Clock
+  timings: Timings
+  /** What each panel does and its battery readings, for the battery estimate. */
+  battery: BatteryLog
+  /** The signed package per panel, its URLs and the app's code. */
+  packages: AppPackages
+  /** The app's reports and the server's notes, per panel. */
+  panelLog: PanelLog
+  /** The app's persisted state and its in-memory runtime. */
+  states: PanelStateStore
+  /** The uploaded pictures and the built-in defaults. */
+  pictures: PictureLibrary
+  /** The pictures as rendered for the screen, and previews. */
+  renders: RenderCache
+  /** The configured scheduler; each edit prunes the pictures left unused. */
+  schedulers: SchedulerEditor
+  /** The url entries' downloads. */
+  urls: UrlPictureFetcher
+  /** What the panel shows and when, and its screen size. */
+  screen: PanelScreen
+  /** Magic packets. */
+  wol: WakeOnLan
+  /** MDC sessions, starting the app, the rotation. */
+  device: PanelDevice
+  /** The app's questions (/next) and reports (/report). */
+  conversation: AppConversation
+  /** The panel's app as the API shows it. */
+  status: PanelStatus
+  /** Getting the app onto a panel. */
+  installer: AppInstaller
+}
+
 /** Everything the routes work with; one per server (and one per test). */
-export interface Context {
+export interface Context extends PanelApp {
   dataDir: string
   db: Db
   settings: Settings
   panels: PanelRegistry
   certs: CertificateStore
+  /** Temporary (proposal 01, step 7): the old single door, left for the tests until they move to the services. */
   apps: PanelApps
   /** Keeps the panels' apps running; started by the server (src/app.ts), not here. */
   supervisor: Supervisor
+}
+
+export interface PanelAppOptions {
+  /** For tests: MDC timeouts and pacing. */
+  mdc?: MdcClientOptions
+  /** For tests: how a magic packet goes out. */
+  wake?: (mac: string, host: string) => Promise<void>
+  /** For tests: timings other than TIMINGS (the wake bursts' pacing, MDC retries, ...). */
+  timings?: TimingsChange
+  /** For tests: the time and timers (default: the system's). */
+  clock?: Clock
+  /** For tests: how a url entry's picture is downloaded. */
+  download?: (url: string, signal: AbortSignal) => Promise<Uint8Array>
+  log?: (panelId: string, message: string) => void
 }
 
 export interface ContextOptions {
@@ -24,7 +92,7 @@ export interface ContextOptions {
   /** ':memory:' for tests; defaults to <dataDir>/em32dx.db. */
   dbPath?: string
   env?: NodeJS.ProcessEnv
-  apps?: PanelAppsOptions
+  apps?: PanelAppOptions
 }
 
 export function createContext(options: ContextOptions = {}): Context {
@@ -34,15 +102,59 @@ export function createContext(options: ContextOptions = {}): Context {
   const settings = new Settings(env)
   const certs = new CertificateStore(db, dataDir)
   const panels = new PanelRegistry(db)
-  const apps = new PanelApps(db, dataDir, settings, certs, options.apps)
-  apps.moveLegacyPictures()
+  const app = panelApp(db, dataDir, settings, certs, options.apps)
+  app.pictures.moveLegacy()
   return {
     dataDir,
     db,
     settings,
     panels,
     certs,
-    apps,
-    supervisor: new Supervisor(panels, apps, { log: options.apps?.log }),
+    ...app,
+    apps: new PanelApps(app, dataDir),
+    supervisor: new Supervisor(panels, app, { log: options.apps?.log }),
   }
+}
+
+/** Wires the panel app's services (the callbacks break the cycles: pruning needs the scheduler and the downloads, which prune after a change). */
+export function panelApp(db: Db, dataDir: string, settings: Settings, certs: CertificateStore, options: PanelAppOptions = {}): PanelApp {
+  const log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`))
+  const clock = options.clock ?? systemClock
+  const timings = withTimings(options.timings)
+  const battery = new BatteryLog(db)
+  const packages = new AppPackages(db, dataDir, settings, certs, clock, log)
+  const panelLog = new PanelLog(db, clock)
+  const states = new PanelStateStore(db, timings.wake)
+  const pictures = new PictureLibrary(db, dataDir, clock, log)
+  const renders = new RenderCache(dataDir, pictures)
+  const prune = (panelId: string): void => pruner.prune(panelId)
+  const schedulers = new SchedulerEditor(db, pictures, prune)
+  const urls = new UrlPictureFetcher(db, pictures, panelLog, clock, timings.fetch, log, { download: options.download, stored: prune })
+  const pruner = new PicturePruner(db, schedulers, states, urls, pictures, renders)
+  const screen = new PanelScreen(pictures, urls, timings.sleep)
+  const wol = new WakeOnLan(
+    options.wake ?? wakePanel,
+    {
+      downIn: (panelId) => states.downIn(panelId, clock.now()),
+      contacts: (panelId) => states.runtime(panelId).contacts,
+      seenAt: (panelId) => {
+        const seen = states.get(panelId).seenAt
+        return seen === null ? null : Date.parse(seen)
+      },
+      inStandby: (panelId) => {
+        const state = states.get(panelId)
+        return state.asleep && !!state.standby
+      },
+      pending: (panelId) => status.pending(panelId),
+    },
+    clock,
+    timings.wake,
+    log,
+    battery,
+  )
+  const device = new PanelDevice(db, packages, wol, clock, timings, log, options.mdc)
+  const conversation = new AppConversation({ db, packages, states, schedulers, screen, urls, device, battery, panelLog, pruner, clock, timings, log })
+  const status = new PanelStatus({ packages, states, schedulers, screen, pictures, urls, battery, clock })
+  const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log })
+  return { clock, timings, battery, packages, panelLog, states, pictures, renders, schedulers, urls, screen, wol, device, conversation, status, installer }
 }

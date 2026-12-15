@@ -41,6 +41,8 @@ export class SchedulerEditor {
   constructor(
     private readonly db: Db,
     private readonly pictures: PictureLibrary,
+    /** After each edit: the pictures left unused are pruned (PicturePruner). */
+    private readonly changed: (panelId: string) => void = () => {},
   ) {}
 
   /** The panel's configured scheduler; every panel gets the default one when it is added (PanelRegistry.add). */
@@ -79,6 +81,7 @@ export class SchedulerEditor {
     const entries = input.entries.map((e, i) => this.entryOf(`entry ${i + 1}`, e, resolve, oldNow, at))
     resolve.store()
     this.store(panelId, { standby: input.standby, entries })
+    this.changed(panelId)
     return this.get(panelId)
   }
 
@@ -100,6 +103,7 @@ export class SchedulerEditor {
       .values({ panelId, position, ...entryColumns(entry) })
       .returning({ id: schedulerEntries.id })
       .get()
+    this.changed(panelId)
     return { ...entry, id }
   }
 
@@ -122,6 +126,7 @@ export class SchedulerEditor {
         .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, entryId)))
         .run()
     })
+    this.changed(panelId)
     return { ...entry, id: entryId }
   }
 
@@ -132,6 +137,7 @@ export class SchedulerEditor {
       .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, entryId)))
       .run()
     if (!removed.changes) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
+    this.changed(panelId)
   }
 
   /** Removes the now entry the panel took once an image entry came after it (`setAt`: only that one, not a newer one set meanwhile). */

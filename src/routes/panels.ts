@@ -1,7 +1,8 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import type { MiddlewareHandler } from 'hono'
 import type { Context } from '../lib/context.js'
-import type { NewPicture } from '../lib/panel-app/service.js'
+import { removePanelFiles } from '../lib/panel-app/paths.js'
+import type { NewPicture } from '../lib/panel-app/picture-library.js'
 import { type Panel, view } from '../lib/panels/registry.js'
 import {
   AppStatusSchema as AppStatus,
@@ -15,7 +16,7 @@ import {
   SchedulerEntrySchema as SchedulerEntry,
   SchedulerInputSchema as SchedulerInput,
 } from '../lib/api-schemas.js'
-import { presentationOf } from '../lib/panel-app/presentation.js'
+import { type Presentation, presentationOf } from '../lib/panel-app/presentation.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
 
 const Id = z.object({ id: z.string().openapi({ param: { name: 'id', in: 'path' }, example: '3f9a1c0b2e' }) })
@@ -225,7 +226,10 @@ function oneUpload(raw: unknown, pictures: NewPicture[]): unknown {
 type PanelEnv = { Variables: { panel: Panel } }
 
 export function panelsRoutes(ctx: Context) {
-  const withStatus = (panel: Panel) => ({ panel: view(panel), status: ctx.apps.status(panel) })
+  const withStatus = (panel: Panel) => ({ panel: view(panel), status: ctx.status.of(panel) })
+  /** A picture laid out as on the panel's screen (its size from its rotation), `width` pixels wide. */
+  const previewOf = (panel: Panel, picture: string | Uint8Array, presentation: Presentation, width: number) =>
+    ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, presentation, width)
   /** The panel as it is now (after a change), with its status. */
   const fresh = (id: string) => withStatus(ctx.panels.get(id)!)
 
@@ -254,20 +258,20 @@ export function panelsRoutes(ctx: Context) {
     .openapi(deletePanel, (c) => {
       const { id } = c.var.panel
       if (!ctx.panels.remove(id)) return c.json(notFound, 404)
-      ctx.apps.removeFiles(id)
+      removePanelFiles(ctx.dataDir, id)
       return c.body(null, 204)
     })
-    .openapi(installApp, async (c) => c.json(await ctx.apps.install(c.var.panel), 200))
+    .openapi(installApp, async (c) => c.json(await ctx.installer.install(c.var.panel), 200))
     .openapi(readRotation, async (c) => {
-      await ctx.apps.readRotation(c.var.panel)
+      await ctx.device.readRotation(c.var.panel)
       return c.json(fresh(c.var.panel.id), 200)
     })
     .openapi(wakePanel, async (c) => {
-      await ctx.apps.wakeNow(c.var.panel)
+      await ctx.wol.wakeNow(c.var.panel)
       return c.json(fresh(c.var.panel.id), 200)
     })
     .openapi(setRotation, async (c) => {
-      await ctx.apps.setRotation(c.var.panel, c.req.valid('json').rotation)
+      await ctx.device.setRotation(c.var.panel, c.req.valid('json').rotation)
       return c.json(fresh(c.var.panel.id), 200)
     })
     .openapi(setScheduler, async (c) => {
@@ -276,9 +280,9 @@ export function panelsRoutes(ctx: Context) {
       if ('failed' in body) return c.json(body.failed, body.status)
       const input = SchedulerInput.safeParse(body.raw)
       if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
-      ctx.apps.setScheduler(panel.id, input.data, body.pictures)
-      void ctx.apps.fetchDue(panel.id) // a new url entry's first picture, for the web UI
-      await ctx.apps.wakeForChange(panel, 'its new scheduler')
+      ctx.schedulers.replace(panel.id, input.data, body.pictures, ctx.clock.now())
+      void ctx.conversation.fetchDue(panel.id) // a new url entry's first picture, for the web UI
+      await ctx.wol.wakeForChange(panel, 'its new scheduler')
       return c.json(fresh(panel.id), 200)
     })
     .openapi(addEntry, async (c) => {
@@ -287,9 +291,9 @@ export function panelsRoutes(ctx: Context) {
       if ('failed' in body) return c.json(body.failed, body.status)
       const input = EntryInput.safeParse(oneUpload(body.raw, body.pictures))
       if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
-      const entry = ctx.apps.addEntry(panel.id, input.data, body.pictures)
-      void ctx.apps.fetchDue(panel.id)
-      await ctx.apps.wakeForChange(panel, 'a new scheduler entry')
+      const entry = ctx.schedulers.add(panel.id, input.data, body.pictures, ctx.clock.now())
+      void ctx.conversation.fetchDue(panel.id)
+      await ctx.wol.wakeForChange(panel, 'a new scheduler entry')
       return c.json(entry, 201)
     })
     .openapi(updateEntry, async (c) => {
@@ -299,23 +303,23 @@ export function panelsRoutes(ctx: Context) {
       if ('failed' in body) return c.json(body.failed, body.status)
       const input = EntryInput.safeParse(oneUpload(body.raw, body.pictures))
       if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
-      const entry = ctx.apps.updateEntry(panel.id, entryId, input.data, body.pictures)
-      void ctx.apps.fetchDue(panel.id)
-      await ctx.apps.wakeForChange(panel, 'a changed scheduler entry')
+      const entry = ctx.schedulers.update(panel.id, entryId, input.data, body.pictures, ctx.clock.now())
+      void ctx.conversation.fetchDue(panel.id)
+      await ctx.wol.wakeForChange(panel, 'a changed scheduler entry')
       return c.json(entry, 200)
     })
     .openapi(removeEntry, async (c) => {
       const panel = c.var.panel
-      ctx.apps.removeEntry(panel.id, c.req.valid('param').entryId)
-      await ctx.apps.wakeForChange(panel, 'a removed scheduler entry')
+      ctx.schedulers.remove(panel.id, c.req.valid('param').entryId)
+      await ctx.wol.wakeForChange(panel, 'a removed scheduler entry')
       return c.body(null, 204)
     })
-    .openapi(events, (c) => c.json(ctx.apps.events(c.var.panel.id, c.req.valid('query').limit), 200))
+    .openapi(events, (c) => c.json(ctx.panelLog.latest(c.var.panel.id, c.req.valid('query').limit), 200))
 
   // Binary answers, for the web UI; not in the API docs.
   // A picture of the panel's (or a default one) by its file name, as uploaded.
   routes.get('/:id/images/:name', (c) => {
-    const picture = ctx.apps.pictureFile(c.var.panel.id, c.req.param('name'))
+    const picture = ctx.pictures.file(c.var.panel.id, c.req.param('name'))
     if (!picture) return c.json({ error: 'No such picture', issues: [] }, 404)
     return c.body(new Uint8Array(picture.data), 200, { 'Content-Type': picture.mime, 'Cache-Control': 'no-cache' })
   })
@@ -338,7 +342,7 @@ export function panelsRoutes(ctx: Context) {
     const options = previewOptions((n) => c.req.query(n))
     if (!options) return c.json({ error: 'Invalid input', issues: [] }, 422)
     const { w, ...presentation } = options
-    const preview = await ctx.apps.preview(c.var.panel, c.req.param('fileId'), presentation, w)
+    const preview = await previewOf(c.var.panel, c.req.param('fileId'), presentation, w)
     return preview ? jpeg(preview) : c.json({ error: 'No such picture', issues: [] }, 404)
   })
   // A new picture, not stored: multipart `file`, with the same options as fields.
@@ -353,7 +357,7 @@ export function panelsRoutes(ctx: Context) {
     const options = previewOptions(field)
     if (!options) return c.json({ error: 'Invalid input', issues: [] }, 422)
     const { w, ...presentation } = options
-    return jpeg((await ctx.apps.preview(c.var.panel, new Uint8Array(await file.arrayBuffer()), presentation, w))!)
+    return jpeg((await previewOf(c.var.panel, new Uint8Array(await file.arrayBuffer()), presentation, w))!)
   })
 
   return routes

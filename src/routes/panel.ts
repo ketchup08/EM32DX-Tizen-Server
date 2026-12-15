@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import type { Context } from '../lib/context.js'
 import { HelloSchema, isFreshWake } from '../lib/panel-app/protocol/hello.js'
 import { parseReport, REPORT_BYTES } from '../lib/panel-app/protocol/report.js'
-import { WIDGET } from '../lib/panel-app/service.js'
+import { WIDGET } from '../lib/panel-app/packages.js'
 import type { Panel } from '../lib/panels/registry.js'
 
 /**
@@ -24,8 +24,8 @@ export function panelRoutes(ctx: Context) {
 
   routes.get('/app/sssp_config.xml', (c) => {
     const panel = c.get('panel')
-    ctx.apps.ensurePackage(panel)
-    const xml = ctx.apps.ssspConfig(panel.id)
+    ctx.packages.ensure(panel)
+    const xml = ctx.packages.ssspConfig(panel.id)
     if (!xml) return c.text('no app package yet: generate the signing certificates first', 404)
     // A cold-booted launcher asks this and waits: the moment to start the app (supervisor.ts).
     void ctx.supervisor.launcherAsked(panel)
@@ -34,12 +34,12 @@ export function panelRoutes(ctx: Context) {
 
   routes.get(`/app/${WIDGET}.wgt`, (c) => {
     const panel = c.get('panel')
-    if (!ctx.apps.packageInfo(panel.id)) return c.text('no app package yet', 404)
-    return c.body(readFileSync(ctx.apps.packagePath(panel.id)), 200, { 'Content-Type': 'application/widget' })
+    if (!ctx.packages.info(panel.id)) return c.text('no app package yet', 404)
+    return c.body(readFileSync(ctx.packages.path(panel.id)), 200, { 'Content-Type': 'application/widget' })
   })
 
   // The app's logic, loaded by the signed package at every start.
-  routes.get('/app/app.js', (c) => c.body(ctx.apps.appCode(), 200, { 'Content-Type': 'application/javascript', 'Cache-Control': 'no-store' }))
+  routes.get('/app/app.js', (c) => c.body(ctx.packages.appCode(), 200, { 'Content-Type': 'application/javascript', 'Cache-Control': 'no-store' }))
 
   routes.get('/next', async (c) => {
     const parsed = HelloSchema.safeParse(c.req.query())
@@ -47,20 +47,20 @@ export function panelRoutes(ctx: Context) {
     const hello = parsed.data
     const panel = c.get('panel')
     // A url entry that has come gets its picture downloaded now, to be shown in this answer.
-    await ctx.apps.fetchDue(panel.id, { fresh: isFreshWake(hello.reason) })
-    return c.json(ctx.apps.answer(panel, hello))
+    await ctx.conversation.fetchDue(panel.id, { fresh: isFreshWake(hello.reason) })
+    return c.json(ctx.conversation.answer(panel, hello))
   })
 
   // Sent as text/plain (a simple request from the file:// page): JSON with `event`.
   routes.post('/report', async (c) => {
-    ctx.apps.report(c.get('panel').id, parseReport((await c.req.text()).slice(0, REPORT_BYTES)))
+    ctx.conversation.report(c.get('panel').id, parseReport((await c.req.text()).slice(0, REPORT_BYTES)))
     return c.json({})
   })
 
   // The picture as laid out for the screen (the answer's file_id, rendered the first time it is asked for).
   routes.get('/images/:name', async (c) => {
     const name = c.req.param('name').replace(/\.jpg$/, '')
-    const jpeg = await ctx.apps.rendered(c.get('panel').id, name)
+    const jpeg = await ctx.renders.rendered(c.get('panel').id, name)
     if (!jpeg) return c.text('no such image', 404)
     return c.body(new Uint8Array(jpeg), 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' })
   })

@@ -1,5 +1,6 @@
 import type { Cancel, Clock } from '../clock.js'
 import type { Panel } from '../panels/registry.js'
+import type { BatteryLog } from './battery-log.js'
 import { PanelAppError } from './errors.js'
 import type { Timings } from './timings.js'
 
@@ -26,6 +27,10 @@ export interface WakeWatch {
   contacts(panelId: string): number
   /** When the app last asked (ms), null never; throws for a panel that is gone. */
   seenAt(panelId: string): number | null
+  /** Whether the panel sleeps in Wi-Fi standby, where magic packets reach it. */
+  inStandby(panelId: string): boolean
+  /** Whether the panel has yet to take a change (PanelStatus.pending). */
+  pending(panelId: string): boolean
 }
 
 export class WakeOnLan {
@@ -38,6 +43,7 @@ export class WakeOnLan {
     private readonly clock: Clock,
     private readonly timings: Timings['wake'],
     private readonly log: (panelId: string, message: string) => void,
+    private readonly battery: BatteryLog,
   ) {}
 
   /** One magic packet to the panel. */
@@ -93,6 +99,24 @@ export class WakeOnLan {
     }, everyMs)
     this.start(panel.id, sending)
     return true
+  }
+
+  /**
+   * A new picture (or scheduler) reaches a panel in Wi-Fi sleep at once: it
+   * is woken and its app asks. In deep sleep it is out of reach and takes the
+   * change at its next alarm. A panel going down gets its packets once it is
+   * down, unless it asked meanwhile (and took the change then, or the change
+   * is undone). Whether the packets went out or wait for it. `extra`: a wake
+   * the scheduler did not set, counted for the battery estimate (not an alarm
+   * the panel missed).
+   */
+  async wakeForChange(panel: Panel, what: string, { extra = true } = {}): Promise<boolean> {
+    if (!panel.mac || !this.watch.inStandby(panel.id)) return false
+    const sent = await this.wake(panel, panel.mac, what, () => {
+      if (this.watch.pending(panel.id)) void this.wakeForChange(panel, what, { extra })
+    })
+    if (sent && extra) this.battery.sent(panel.id, this.clock.now())
+    return sent
   }
 
   /**
