@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
 import type { AppState } from '../../src/lib/panel-app/service.js'
-import { KICK_AFTER_MS, SILENT_AFTER_MS, Supervisor } from '../../src/lib/panel-app/supervisor.js'
+import { Supervisor } from '../../src/lib/panel-app/supervisor.js'
+import { TIMINGS } from '../../src/lib/panel-app/timings.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { panels } from '../../src/lib/schema.js'
 import { tempDir, testCertificates } from '../helpers/certs.js'
@@ -40,9 +41,7 @@ async function setup({ answers = true } = {}) {
       mdc: { port, commandIntervalMs: 0, timeoutMs: 1000 },
       log,
       wake: async () => void woken++,
-      wakeBurst: { everyMs: 5, forMs: 30 },
-      mdcRetryMs: 5,
-      mdcWakeWindowMs: 30,
+      timings: { wake: { everyMs: 5, burstMs: 30 }, mdc: { retryMs: 5, wakeWindowMs: 30 } },
     },
   })
   ctx.certs.save({ ...testCertificates(['ABCDEFGHIJ12']), newAuthor: true })
@@ -78,10 +77,10 @@ afterEach(async () => {
 describe('an app awake', () => {
   it('is started over MDC once silent for SILENT_AFTER, not before', async () => {
     await setup()
-    given({ asleep: false }, { seen: SILENT_AFTER_MS - 10_000 })
+    given({ asleep: false }, { seen: TIMINGS.supervisor.silentAfterMs - 10_000 })
     await tick()
     expect(sent()).toEqual([])
-    given({ asleep: false }, { seen: SILENT_AFTER_MS + 10_000 })
+    given({ asleep: false }, { seen: TIMINGS.supervisor.silentAfterMs + 10_000 })
     await tick()
     expect(sent()).toEqual(START)
     expect(ctx.apps.runtime(panel.id).unanswered).toBe(1)
@@ -107,7 +106,7 @@ describe('after an alarm', () => {
     given({ asleep: true, standby: false, wakes: [iso(alarm)], sleptAt: iso(alarm - 8 * 60 * MIN) })
     await tick()
     expect(sent()).toEqual([])
-    await tick(KICK_AFTER_MS)
+    await tick(TIMINGS.supervisor.kickAfterMs)
     expect(sent()).toEqual(START)
   })
 
@@ -130,7 +129,7 @@ describe('after an alarm', () => {
     expect(woken).toBeGreaterThan(0)
     expect(logs.some((l) => l.includes('did not wake at its alarm'))).toBe(true)
     const after = woken
-    await tick(KICK_AFTER_MS * 3)
+    await tick(TIMINGS.supervisor.kickAfterMs * 3)
     await new Promise((r) => setTimeout(r, 50))
     expect(woken).toBe(after)
   })

@@ -6,17 +6,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
 import { defaultScheduler, nowEntry, sameScheduler, type Scheduler } from '../../src/lib/panel-app/scheduler.js'
 import {
-  CLOCK_GAIN,
   CODE_VERSION,
   DEFAULT_IMAGE_TITLE,
   MAX_AHEAD_MS,
   NoSuchEntry,
   PanelApps,
-  REBOOT_RETRY_MS,
-  REBOOT_TRIES,
   rotationOf,
   type SchedulerChange,
 } from '../../src/lib/panel-app/service.js'
+import { TIMINGS } from '../../src/lib/panel-app/timings.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { panels } from '../../src/lib/schema.js'
 import { tempDir, testCertificates } from '../helpers/certs.js'
@@ -178,11 +176,11 @@ describe('answer', () => {
     expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, t0).action).toBe('reboot')
     expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, new Date(t0.getTime() + 60_000)).action).not.toBe('reboot')
     let t = t0.getTime()
-    for (let i = 1; i < REBOOT_TRIES; i++) {
-      t += REBOOT_RETRY_MS
+    for (let i = 1; i < TIMINGS.reboot.tries; i++) {
+      t += TIMINGS.reboot.retryMs
       expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, new Date(t)).action).toBe('reboot')
     }
-    t += REBOOT_RETRY_MS
+    t += TIMINGS.reboot.retryMs
     expect(ctx.apps.answer(panel, { reason: 'start', build: '1.0.0' }, new Date(t)).action).not.toBe('reboot')
     expect(ctx.apps.answer(panel, { reason: 'start', build: version }).action).not.toBe('reboot')
   })
@@ -479,7 +477,7 @@ describe('the scheduler', () => {
     const answer = ctx.apps.answer(panel, BATTERY, now)
     expect(answer).toMatchObject({ action: 'sleep', standby: 'OFF' })
     const due = at('2026-11-17T21:00')
-    const gained = CLOCK_GAIN * (due.getTime() - now.getTime())
+    const gained = TIMINGS.clock.gain * (due.getTime() - now.getTime())
     expect(answer.wake_ms).toBe(Math.floor(due.getTime() - 30_000 + gained))
     expect(gained / 1000).toBeGreaterThan(650)
     expect(gained / 1000).toBeLessThan(660)
@@ -511,7 +509,7 @@ describe('waking for a change', () => {
       dataDir: ctx.apps.panelDir('x').replace(/panels.x$/, ''),
       dbPath: ':memory:',
       env: { PUBLIC_URL: URL_ },
-      apps: { log: () => {}, wake: async (mac, host) => void sent.push(`${mac}@${host}`), wakeBurst: { everyMs: 5, forMs: 1000 } },
+      apps: { log: () => {}, wake: async (mac, host) => void sent.push(`${mac}@${host}`), timings: { wake: { everyMs: 5, burstMs: 1000 } } },
     })
     const added = apps.panels.add({ name: 'P', host: '10.0.0.9' })
     apps.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run() // read over MDC at install
@@ -548,7 +546,7 @@ describe('waking for a change', () => {
       dataDir: ctx.apps.panelDir('x').replace(/panels.x$/, ''),
       dbPath: ':memory:',
       env: { PUBLIC_URL: URL_ },
-      apps: { log: () => {}, wake: async () => void sent++, wakeBurst: { everyMs: 5, forMs: 40 } },
+      apps: { log: () => {}, wake: async () => void sent++, timings: { wake: { everyMs: 5, burstMs: 40 } } },
     })
     const added = apps.panels.add({ name: 'P', host: '10.0.0.9' })
     apps.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run() // read over MDC at install
@@ -571,7 +569,7 @@ describe('waking on request', () => {
       dataDir: ctx.apps.panelDir('x').replace(/panels.x$/, ''),
       dbPath: ':memory:',
       env: { PUBLIC_URL: URL_ },
-      apps: { log: () => {}, wake: async (mac, host) => void sent.push(`${mac}@${host}`), wakeBurst: { everyMs: 5, forMs: 1000 } },
+      apps: { log: () => {}, wake: async (mac, host) => void sent.push(`${mac}@${host}`), timings: { wake: { everyMs: 5, burstMs: 1000 } } },
     })
     const added = apps.panels.add({ name: 'P', host: '10.0.0.9' })
     await expect(apps.apps.wakeNow(added)).rejects.toThrow(/MAC/)
@@ -878,7 +876,7 @@ describe('the battery estimate', () => {
       dataDir: ctx.apps.panelDir('x').replace(/panels.x$/, ''),
       dbPath: ':memory:',
       env: { PUBLIC_URL: URL_ },
-      apps: { log: () => {}, wake: async () => {}, wakeBurst: { everyMs: 5, forMs: 20 } },
+      apps: { log: () => {}, wake: async () => {}, timings: { wake: { everyMs: 5, burstMs: 20 } } },
     })
     const added = apps.panels.add({ name: 'P', host: '10.0.0.9' })
     apps.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run()

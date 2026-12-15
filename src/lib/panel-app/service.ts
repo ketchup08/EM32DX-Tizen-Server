@@ -31,6 +31,7 @@ import {
   type SchedulerEntry,
 } from './scheduler.js'
 import { BatteryLog } from './battery-log.js'
+import { type Timings, type TimingsChange, withTimings } from './timings.js'
 import { FILL, parsePresentationKey, type Presentation, presentationKey, presentationOf, type PresentationType } from './presentation.js'
 import { LIFT_MOST, liftForLux, renderPicture, type Target } from './render/index.js'
 import { nextVersion, signPackage } from './signing.js'
@@ -52,52 +53,9 @@ import { nextVersion, signPackage } from './signing.js'
 
 export const WIDGET = 'EM32DX'
 export const CODE_VERSION = createHash('sha256').update(appJs).digest('hex').slice(0, 10)
-/** On the charger the app stays awake and asks this often. */
-export const POLL_S = 10
-// The sleep timings below are Frame's (panel_app.py, power.py), with its reasons.
-/** The next wake is too close to sleep for: ask again after this at least. */
-export const RETRY_S = 15
 export { MAX_AHEAD_MS }
-/** JS keeps running up to ~130 s after goToSleep(), and an alarm due before the panel is really down is lost: never sleep for less. */
-export const MIN_SLEEP_MS = 5 * 60_000
-/** An entry due this soon is this wake's (alarms ring early, the clock runs fast): no new wake for it. */
-export const CHANGE_EARLY_MS = 3 * 60_000
-/** ...and in deep sleep, where the clock gains most and every wake is a cold boot (~4 min up). */
-export const CHANGE_EARLY_DEEP_MS = 15 * 60_000
-/**
- * Unplugged, the panel sleeps at once without the Wi-Fi and without a word
- * to the app: so on the charger the app keeps spare alarms (in deep sleep
- * just its next wake) at every half hour, at least SPARE_LEAD ahead, and
- * unplugged the next one wakes it.
- */
-export const SPARE_EVERY_MS = 30 * 60_000
-export const SPARE_LEAD_MS = 5 * 60_000
-export const SPARE_ALARMS = 2
-/**
- * The panel's clock (the one its alarms go by) gains asleep with the Wi-Fi
- * off: ~0.76 % until its "clock" reports teach the rate. Each such alarm is
- * set later by what the clock gains until then, and ALARM_LEAD early.
- */
-export const CLOCK_GAIN = 0.0076
-export const CLOCK_LEARN_AFTER_MS = 6 * 3_600_000
-export const CLOCK_GAIN_MAX = 0.03
-export const CLOCK_SET_OFF_MS = 2 * 60_000
-export const ALARM_LEAD_MS = 30_000
-/** A reboot for a newer package that did not happen is asked again this much later, at most this often. */
-export const REBOOT_RETRY_MS = 10 * 60_000
-export const REBOOT_TRIES = 3
+/** The app's reports kept per panel. */
 export const KEEP_LOG = 200
-/**
- * A url entry's picture is downloaded when the panel asks for it: the answer
- * waits this long for it at most (the app gives up on an answer after 15 s).
- * A slower download goes on, up to FETCH_TIMEOUT, and the panel is told to
- * ask again meanwhile rather than sleep. One that failed is tried again
- * FETCH_RETRY later at the earliest.
- */
-export const FETCH_WAIT_MS = 10_000
-export const FETCH_TIMEOUT_MS = 60_000
-export const FETCH_RETRY_MS = 60_000
-export const FETCH_MAX_BYTES = 40 * 1024 * 1024
 // The panel needs an icon; any small PNG will do (1x1 white).
 const ICON = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC', 'base64')
 const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg' }
@@ -174,26 +132,6 @@ export interface NextAnswer {
 
 export type { AppState, AppStatus, ImageInfo, LogEntry, PackageInfo, UrlPicture } from '../api-schemas.js'
 
-/**
- * A panel asleep in Wi-Fi standby on battery answered 60 s to 2.5 min into a
- * burst of one magic packet a second (Frame, E13), and not to a single one
- * (2026-12-14: woken 14 s into a burst after a lone packet did nothing): keep
- * sending this often until its app asks, for this long at most.
- */
-export const WAKE_EVERY_MS = 1_000
-export const WAKE_BURST_MS = 3 * 60_000
-/**
- * Told to sleep, the app's JS runs on up to ~130 s after goToSleep() (and it
- * may first wait a minute for a refresh): magic packets or a start over MDC
- * in that time race the sleep (Frame 2026-10-30/11-01: the app never asked
- * again). Nothing is sent this long after a sleep answer, or after the app's
- * sleep report.
- */
-export const GOING_DOWN_MS = 3 * 60_000
-export const DOWN_AFTER_REPORT_MS = 150_000
-/** An MDC session with a panel that does not answer: connected again every few seconds this long, magic packets meanwhile (on battery it answers 1-3 min into them, Frame E13). */
-export const MDC_WAKE_WINDOW_MS = WAKE_BURST_MS + 10_000
-export const MDC_RETRY_MS = 5_000
 
 /**
  * What the server knows of a panel's app between its questions, kept in
@@ -206,7 +144,7 @@ export interface AppRuntime {
   heardAt: number | null
   /** The app's last "sleep" or "reboot" report (ms): what is heard after it comes from the next wake. */
   wentDownAt: number | null
-  /** The app's "sleep" report (ms): the panel is down DOWN_AFTER_REPORT_MS later. */
+  /** The app's "sleep" report (ms): the panel is down `timings.wake.downAfterReportMs` later. */
   sleepReportedAt: number | null
   /** That sleep set Tizen's alarm that starts the app at its wake (Wi-Fi off). */
   selfStart: boolean
@@ -249,12 +187,10 @@ const newRuntime = (): AppRuntime => ({
 export interface PanelAppsOptions {
   /** For tests: MDC timeouts and pacing. */
   mdc?: MdcClientOptions
-  /** For tests: how a magic packet goes out, and the burst's pacing. */
+  /** For tests: how a magic packet goes out. */
   wake?: (mac: string, host: string) => Promise<void>
-  wakeBurst?: { everyMs: number; forMs: number }
-  /** For tests: how soon a session that failed is tried again, and how long with magic packets. */
-  mdcRetryMs?: number
-  mdcWakeWindowMs?: number
+  /** For tests: timings other than TIMINGS (the wake bursts' pacing, MDC retries, ...). */
+  timings?: TimingsChange
   /** For tests: how a url entry's picture is downloaded. */
   download?: (url: string, signal: AbortSignal) => Promise<Uint8Array>
   log?: (panelId: string, message: string) => void
@@ -270,10 +206,11 @@ export class PanelApps {
   private readonly sessions = new Map<string, Promise<unknown>>()
   /** The url entries' downloads going on (and the entry time each is for), per panel and url. */
   private readonly downloads = new PerPanelUrl<{ run: Promise<void>; forAt: number }>()
-  /** When the last download of each url failed (ms), per panel: tried again FETCH_RETRY_MS later at the earliest. */
+  /** When the last download of each url failed (ms), per panel: tried again `timings.fetch.retryMs` later at the earliest. */
   private readonly downloadFailedAt = new PerPanelUrl<number>()
   /** What each panel does and its battery readings, for the battery estimate. */
   readonly battery: BatteryLog
+  readonly timings: Timings
 
   constructor(
     private readonly db: Db,
@@ -285,6 +222,7 @@ export class PanelApps {
     this.log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`))
     this.wake = options.wake ?? wakePanel
     this.battery = new BatteryLog(db)
+    this.timings = withTimings(options.timings)
   }
 
   // -- URLs and files -------------------------------------------------------
@@ -414,16 +352,16 @@ export class PanelApps {
   }
 
   /**
-   * Milliseconds until a panel told to sleep is down for sure (GOING_DOWN_MS
-   * after the sleep answer, DOWN_AFTER_REPORT_MS after the app's sleep
+   * Milliseconds until a panel told to sleep is down for sure (`timings.wake.goingDownMs`
+   * after the sleep answer, `timings.wake.downAfterReportMs` after the app's sleep
    * report); 0 when it is not going down.
    */
   downIn(panelId: string, now = Date.now()): number {
     const state = this.state(panelId)
     const runtime = this.runtime(panelId)
     const ends = [
-      state.asleep && state.sleptAt ? Date.parse(state.sleptAt) + GOING_DOWN_MS : 0,
-      runtime.sleepReportedAt !== null ? runtime.sleepReportedAt + DOWN_AFTER_REPORT_MS : 0,
+      state.asleep && state.sleptAt ? Date.parse(state.sleptAt) + this.timings.wake.goingDownMs : 0,
+      runtime.sleepReportedAt !== null ? runtime.sleepReportedAt + this.timings.wake.downAfterReportMs : 0,
     ]
     return Math.max(0, ...ends.map((end) => end - now))
   }
@@ -525,7 +463,7 @@ export class PanelApps {
     const answer: NextAnswer = {
       action: 'stay',
       title: showing.image.title,
-      wait_s: POLL_S,
+      wait_s: this.timings.answer.pollS,
       wakes_ms: [],
       standby: 'ON',
       code: CODE_VERSION,
@@ -574,12 +512,12 @@ export class PanelApps {
     if (this.downloading(panel.id)) {
       // A url entry's picture is still on its way: draw what there is, and ask again for it.
       this.save(panel.id, state)
-      return { ...answer, action: 'wait', wait_s: RETRY_S }
+      return { ...answer, action: 'wait', wait_s: this.timings.answer.retryS }
     }
-    if (wake.getTime() - now.getTime() < MIN_SLEEP_MS) {
+    if (wake.getTime() - now.getTime() < this.timings.sleep.minMs) {
       // Too close to sleep for: stay up for it.
       this.save(panel.id, state)
-      const wait = Math.min(60, Math.max(RETRY_S, Math.floor((wake.getTime() - now.getTime()) / 1000)))
+      const wait = Math.min(60, Math.max(this.timings.answer.retryS, Math.floor((wake.getTime() - now.getTime()) / 1000)))
       return { ...answer, action: 'wait', wait_s: wait }
     }
     // One alarm: the app starts itself at it (its Tizen alarm), so every wake runs the app.
@@ -819,7 +757,7 @@ export class PanelApps {
 
   /** How soon an entry counts as the current wake's. */
   private early(scheduler: Scheduler): number {
-    return scheduler.standby === 'deep' ? CHANGE_EARLY_DEEP_MS : CHANGE_EARLY_MS
+    return scheduler.standby === 'deep' ? this.timings.sleep.earlyDeepMs : this.timings.sleep.earlyMs
   }
 
   /**
@@ -829,21 +767,21 @@ export class PanelApps {
    * then; else it keeps gaining from the last time it was set.
    */
   private onPanel(state: AppState, alarms: Date[], now: Date): number[] {
-    const gain = state.clockGain ?? CLOCK_GAIN
+    const gain = state.clockGain ?? this.timings.clock.gain
     let since = now.getTime()
     if (state.clockSetAt !== null) {
       const setAt = Math.min(Date.parse(state.clockSetAt), now.getTime())
       const off = gain * (now.getTime() - setAt)
-      if (Math.abs(off) < CLOCK_SET_OFF_MS) since = setAt
+      if (Math.abs(off) < this.timings.clock.setOffMs) since = setAt
     }
-    return alarms.map((a) => Math.floor(a.getTime() - ALARM_LEAD_MS + gain * (a.getTime() - since)))
+    return alarms.map((a) => Math.floor(a.getTime() - this.timings.clock.alarmLeadMs + gain * (a.getTime() - since)))
   }
 
   /**
    * The spare alarms the app on the charger keeps set, so that unplugged
    * (it then sleeps at once, with the Wi-Fi off) it still wakes: its next
    * wake at least SPARE_LEAD ahead, and in Wi-Fi sleep also the next
-   * SPARE_ALARMS half hours. Charging is no reason for the panel to stay up
+   * `timings.spare.count` half hours. Charging is no reason for the panel to stay up
    * either: woken by an alarm or Samsung's screen refresh, it goes back to
    * sleep (Wi-Fi off) after its auto sleep time on the charger too, and
    * without its next wake among the alarms an entry came at the next half
@@ -851,11 +789,11 @@ export class PanelApps {
    */
   private spare(scheduler: Scheduler, now: Date): Date[] {
     const wake = this.nextWake(scheduler, now)
-    const next = wake.getTime() - now.getTime() >= SPARE_LEAD_MS ? [wake] : []
+    const next = wake.getTime() - now.getTime() >= this.timings.spare.leadMs ? [wake] : []
     if (scheduler.standby === 'deep') return next
-    const step = SPARE_EVERY_MS / 1000
-    const first = Math.floor((now.getTime() + SPARE_LEAD_MS) / 1000 / step) * step + step
-    const halves = Array.from({ length: SPARE_ALARMS }, (_, i) => new Date((first + i * step) * 1000))
+    const step = this.timings.spare.everyMs / 1000
+    const first = Math.floor((now.getTime() + this.timings.spare.leadMs) / 1000 / step) * step + step
+    const halves = Array.from({ length: this.timings.spare.count }, (_, i) => new Date((first + i * step) * 1000))
     const all = [...next, ...halves].map((d) => d.getTime())
     return [...new Set(all)].sort((a, b) => a - b).map((ms) => new Date(ms))
   }
@@ -872,27 +810,27 @@ export class PanelApps {
     if (typeof before !== 'number') return
     if (state.clockSetAt !== null) {
       const spent = now.getTime() - Date.parse(state.clockSetAt)
-      if (spent >= CLOCK_LEARN_AFTER_MS) {
+      if (spent >= this.timings.clock.learnAfterMs) {
         const gain = before / (spent / 1000)
-        if (Math.abs(gain) <= CLOCK_GAIN_MAX) {
+        if (Math.abs(gain) <= this.timings.clock.gainMax) {
           state.clockGain = state.clockGain === null ? gain : (state.clockGain + gain) / 2
           this.log(panelId, `the panel's clock gained ${Math.round(before)} s in ${(spent / 3_600_000).toFixed(1)} h, counted as ${(state.clockGain * 100).toFixed(2)} %`)
         }
       }
     }
-    if (data.ok === true && typeof after === 'number' && Math.abs(after) < CLOCK_SET_OFF_MS / 1000) state.clockSetAt = toIso(now)
+    if (data.ok === true && typeof after === 'number' && Math.abs(after) < this.timings.clock.setOffMs / 1000) state.clockSetAt = toIso(now)
     this.save(panelId, state)
   }
 
   /**
-   * Reboot for `version`: once, and again `REBOOT_RETRY_MS` later while the
-   * app still runs the older one, at most `REBOOT_TRIES` times, so a package
+   * Reboot for `version`: once, and again `timings.reboot.retryMs` later while the
+   * app still runs the older one, at most `timings.reboot.tries` times, so a package
    * that does not install cannot keep the panel rebooting.
    */
   private rebootDue(state: AppState, version: string, now: Date): boolean {
     if (state.rebootFor !== version) return true
-    if (state.rebootTries >= REBOOT_TRIES || state.rebootAt === null) return false
-    return now.getTime() - Date.parse(state.rebootAt) >= REBOOT_RETRY_MS
+    if (state.rebootTries >= this.timings.reboot.tries || state.rebootAt === null) return false
+    return now.getTime() - Date.parse(state.rebootAt) >= this.timings.reboot.retryMs
   }
 
   /** What the app did: drew a picture, set its alarm, fell asleep, failed. */
@@ -905,7 +843,7 @@ export class PanelApps {
     if (event === 'sleep' || event === 'reboot') runtime.wentDownAt = now.getTime()
     else runtime.heardAt = now.getTime()
     if (event === 'sleep') {
-      // Down within DOWN_AFTER_REPORT_MS; with the Wi-Fi off, Tizen's alarm starts the app at its wake.
+      // Down within `timings.wake.downAfterReportMs`; with the Wi-Fi off, Tizen's alarm starts the app at its wake.
       runtime.sleepReportedAt = now.getTime()
       const launch = data.launch as { ok?: unknown; set?: unknown } | undefined
       runtime.selfStart = launch?.ok === true && Array.isArray(launch.set) && launch.set.length > 0
@@ -1060,7 +998,7 @@ export class PanelApps {
     if (!due.size) return
     let timer: ReturnType<typeof setTimeout> | undefined
     const waited = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, FETCH_WAIT_MS)
+      timer = setTimeout(resolve, this.timings.fetch.waitMs)
       timer.unref?.()
     })
     await Promise.race([Promise.all([...due].map(([url, forAt]) => this.fetchUrl(panelId, url, forAt))), waited])
@@ -1077,9 +1015,9 @@ export class PanelApps {
     if (going && going.forAt >= forAt.getTime()) return going.run
     if (going) return going.run.then(() => this.fetchUrl(panelId, url, forAt))
     const failed = this.downloadFailedAt.get(panelId, url)
-    if (failed !== undefined && Date.now() - failed < FETCH_RETRY_MS) return Promise.resolve()
-    const download = this.options.download ?? downloadPicture
-    const run = download(url, AbortSignal.timeout(FETCH_TIMEOUT_MS))
+    if (failed !== undefined && Date.now() - failed < this.timings.fetch.retryMs) return Promise.resolve()
+    const download = this.options.download ?? ((url: string, signal: AbortSignal) => downloadPicture(url, signal, this.timings.fetch.maxBytes))
+    const run = download(url, AbortSignal.timeout(this.timings.fetch.timeoutMs))
       .then(asPicture)
       .then((data) => {
         const picture = { data, title: url, ...checkImage(data) }
@@ -1243,7 +1181,7 @@ export class PanelApps {
    * A new picture (or scheduler) reaches a panel in Wi-Fi sleep at once: it
    * is woken (Wake-on-LAN) and its app asks. In deep sleep it is out of
    * reach and takes the change at its next alarm. The magic packets go on in
-   * the background (WAKE_EVERY_MS) until the app asks, WAKE_BURST_MS at most.
+   * the background (`timings.wake.everyMs`) until the app asks, `timings.wake.burstMs` at most.
    * A panel told to sleep moments ago is still going down: the packets wait
    * until it is (downIn), as packets that came seconds after it went down
    * woke it too soon for the app to notice, and it never asked again (Frame,
@@ -1297,7 +1235,7 @@ export class PanelApps {
       return false
     }
     this.log(panel.id, `woken for ${what}`)
-    const { everyMs, forMs } = this.options.wakeBurst ?? { everyMs: WAKE_EVERY_MS, forMs: WAKE_BURST_MS }
+    const { everyMs, burstMs: forMs } = this.timings.wake
     const since = Date.now()
     const handle = setInterval(() => {
       let asked: boolean
@@ -1423,7 +1361,7 @@ export class PanelApps {
    * An MDC session with the panel, never at the same time as another one with
    * it (the panel takes one at a time and holds a dead one up to a minute).
    * `waking`: when it does not answer and its MAC is known, magic packets go
-   * out and the session is tried again every few seconds, MDC_WAKE_WINDOW_MS
+   * out and the session is tried again every few seconds, `timings.mdc.wakeWindowMs`
    * at most (Frame's waking_session); else one attempt.
    */
   async session<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, { waking = true } = {}): Promise<T> {
@@ -1441,7 +1379,7 @@ export class PanelApps {
   private async openSession<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, waking: boolean): Promise<T> {
     if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
     const mdc = new MdcClient(panel.host, panel.pin, this.options.mdc)
-    const retryMs = this.options.mdcRetryMs ?? MDC_RETRY_MS
+    const retryMs = this.timings.mdc.retryMs
     try {
       await mdc.connect({ attempts: waking ? 2 : 1, retryDelayMs: retryMs })
     } catch (err) {
@@ -1455,14 +1393,14 @@ export class PanelApps {
     }
   }
 
-  /** Magic packets (WAKE_EVERY_MS) while the session is tried again every `retryMs`, until it opens. */
+  /** Magic packets (`timings.wake.everyMs`) while the session is tried again every `retryMs`, until it opens. */
   private async connectWaking(panel: Panel, mac: string, mdc: MdcClient, retryMs: number): Promise<void> {
     this.log(panel.id, 'the panel does not answer MDC: Wake-on-LAN until it does')
     const send = () =>
       this.wake(mac, panel.host).catch((err: Error) => this.log(panel.id, `Wake-on-LAN failed: ${err.message}`))
     void send()
-    const burst = setInterval(send, this.options.wakeBurst?.everyMs ?? WAKE_EVERY_MS)
-    const deadline = Date.now() + (this.options.mdcWakeWindowMs ?? MDC_WAKE_WINDOW_MS)
+    const burst = setInterval(send, this.timings.wake.everyMs)
+    const deadline = Date.now() + this.timings.mdc.wakeWindowMs
     try {
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, retryMs))
@@ -1600,12 +1538,12 @@ function checkUrl(what: string, url: string | null | undefined): string {
  * A picture from a URL, never from a cache on the way: the same URL may give
  * a different picture every time.
  */
-async function downloadPicture(url: string, signal: AbortSignal): Promise<Uint8Array> {
+async function downloadPicture(url: string, signal: AbortSignal, maxBytes: number): Promise<Uint8Array> {
   const res = await fetch(url, { signal, headers: { Accept: 'image/*', 'Cache-Control': 'no-cache', Pragma: 'no-cache' } })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  if (Number(res.headers.get('content-length') ?? 0) > FETCH_MAX_BYTES) throw new Error('the picture is too large')
+  if (Number(res.headers.get('content-length') ?? 0) > maxBytes) throw new Error('the picture is too large')
   const data = new Uint8Array(await res.arrayBuffer())
-  if (data.length > FETCH_MAX_BYTES) throw new Error('the picture is too large')
+  if (data.length > maxBytes) throw new Error('the picture is too large')
   return data
 }
 
