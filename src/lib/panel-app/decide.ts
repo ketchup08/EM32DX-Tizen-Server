@@ -1,5 +1,6 @@
 import type { AppState } from '../api-schemas.js'
 import { toIso } from '../time.js'
+import type { Hello } from './protocol/hello.js'
 import type { Scheduler } from './scheduler.js'
 import { earlyMs, type Timeline, wakeAfter } from './timeline.js'
 import type { Timings } from './timings.js'
@@ -60,6 +61,26 @@ export function decideNext(f: Facts, t: Timings): Decision {
   // One alarm: the app starts itself at it (its Tizen alarm), so every wake runs the app.
   const deep = f.scheduler.standby === 'deep'
   return { action: 'sleep', wakeAt: wake, alarm: deep ? alarmOnPanel(f.clock, wake, f.now, t) : wake, standby: !deep }
+}
+
+/**
+ * The state as the app asks: it runs and is awake, and what it read of the
+ * panel. What it did not say this time (it could not read it) stays as it
+ * was last.
+ */
+export function withHello(state: AppState, hello: Hello, now: number): AppState {
+  return {
+    ...state,
+    active: true,
+    seenAt: toIso(now),
+    asleep: false,
+    build: hello.build || state.build,
+    code: hello.code || state.code,
+    screen: hello.screen || state.screen,
+    battery: hello.battery ?? state.battery,
+    charging: hello.charging ?? state.charging,
+    shown: hello.shown === undefined ? state.shown : hello.shown || null,
+  }
 }
 
 /** The state that goes with the decision. */

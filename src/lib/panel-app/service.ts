@@ -31,7 +31,7 @@ import {
 import { BatteryLog } from './battery-log.js'
 import { type Current, dueDownloads, type Downloads, evaluate, type Timeline } from './timeline.js'
 import { type AnswerPicture, type NextAnswer, toWire } from './protocol/answer.js'
-import { decideNext, withDecision } from './decide.js'
+import { decideNext, withDecision, withHello } from './decide.js'
 import { formatGap, type Hello, isFreshWake } from './protocol/hello.js'
 import { type KnownReport, logChars, type Report, type ReportOf } from './protocol/report.js'
 import { type Timings, type TimingsChange, withTimings } from './timings.js'
@@ -388,19 +388,11 @@ export class PanelApps {
       this.log(panel.id, `the app says the screen is at ${rotation}° (${hello.orientation})`)
       panel = { ...panel, rotation }
     }
-    const state = this.state(panel.id)
-    if (!state.active) this.log(panel.id, `the panel runs the app (${hello.build ?? 'unknown build'})`)
+    const before = this.state(panel.id)
+    if (!before.active) this.log(panel.id, `the panel runs the app (${hello.build ?? 'unknown build'})`)
     if (hello.unknownReason !== undefined) this.log(panel.id, `the app asks for an unknown reason (${hello.unknownReason}): taken as a start`)
     if (hello.gap !== undefined) this.log(panel.id, `the app asks (${hello.reason}) after ${formatGap(hello.gap)} down`)
-    state.active = true
-    state.seenAt = toIso(now)
-    state.build = hello.build || state.build
-    state.code = hello.code || state.code
-    state.screen = hello.screen || state.screen
-    if (hello.battery !== undefined) state.battery = hello.battery
-    if (hello.charging !== undefined) state.charging = hello.charging
-    if (hello.shown !== undefined) state.shown = hello.shown || null
-    state.asleep = false
+    const asked = withHello(before, hello, now)
     // It asked: it runs, whatever was started or reinstalled for it.
     const runtime = this.runtime(panel.id)
     runtime.contacts++
@@ -413,16 +405,17 @@ export class PanelApps {
     runtime.selfStart = false
     runtime.refreshFor = null
     // Awake (a wake, after a sleep), and the level it read; on the charger the run on battery ends.
-    const onBattery = state.charging === false
+    const onBattery = asked.charging === false
     this.battery.track(panel.id, now, 'awake', onBattery)
     if (hello.battery !== undefined) this.battery.note(panel.id, now, hello.battery, onBattery)
 
     // From this question on the panel follows the configured scheduler: a copy goes into its state.
     // Just woken (or started): an entry due within the early window is this wake's (timeline.ts).
-    const followed = this.follow(state.scheduler, this.scheduler(panel.id), now)
-    const { timeline, showing } = this.evaluate(panel, state, followed, now, isFreshWake(hello.reason))
-    const scheduler = timeline.nowExpired ? this.endNow(panel.id, followed) : followed
-    state.scheduler = scheduler
+    const followed = this.follow(asked.scheduler, this.scheduler(panel.id), now)
+    const { timeline, showing } = this.evaluate(panel, asked, followed, now, isFreshWake(hello.reason))
+    // An image entry came after the now entry: it is gone, here and in the configured scheduler (commit).
+    const ended = timeline.nowExpired ? nowEntry(followed) : null
+    const scheduler = ended ? { ...followed, entries: followed.entries.filter((e) => e.id !== ended.id) } : followed
     const picture: AnswerPicture = {
       fileId: showing.file,
       title: showing.image.title,
@@ -436,16 +429,16 @@ export class PanelApps {
         now,
         build: hello.build,
         offered: this.packageInfo(panel.id)?.version ?? null,
-        charging: state.charging,
+        charging: asked.charging,
         scheduler,
         timeline,
         downloading: this.downloading(panel.id),
-        reboot: { for: state.rebootFor, tries: state.rebootTries, at: state.rebootAt === null ? null : Date.parse(state.rebootAt) },
-        clock: { gain: state.clockGain, setAt: state.clockSetAt === null ? null : Date.parse(state.clockSetAt) },
+        reboot: { for: asked.rebootFor, tries: asked.rebootTries, at: asked.rebootAt === null ? null : Date.parse(asked.rebootAt) },
+        clock: { gain: asked.clockGain, setAt: asked.clockSetAt === null ? null : Date.parse(asked.clockSetAt) },
       },
       this.timings,
     )
-    this.save(panel.id, withDecision(state, decision, now))
+    this.commit(panel.id, withDecision({ ...asked, scheduler }, decision, now), ended)
     if (decision.action === 'reboot') this.log(panel.id, `app ${hello.build} reboots the panel to install ${decision.version}`)
     if (decision.action === 'sleep') this.battery.track(panel.id, now, decision.standby ? 'standby' : 'deep', onBattery)
     return toWire(decision, picture, { code: CODE_VERSION, pollS: this.timings.answer.pollS })
@@ -627,19 +620,24 @@ export class PanelApps {
     return { ...config, entries: config.entries.map((e) => (e.id === now.id ? { ...e, takenAt } : e)) }
   }
 
-  /** The now entry is over (Timeline.nowExpired): gone here and in the configured scheduler, with its picture. */
-  private endNow(panelId: string, followed: Scheduler): Scheduler {
-    const now = nowEntry(followed)!
-    this.db
-      .delete(schedulerEntries)
-      .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, now.id), eq(schedulerEntries.setAt, now.setAt!)))
-      .run()
+  /**
+   * The state after the app's question, in one write: with `ended`, the now
+   * entry that is over (Timeline.nowExpired) goes from the configured
+   * scheduler too, and its picture with it.
+   */
+  private commit(panelId: string, state: AppState, ended: SchedulerEntry | null): void {
+    this.db.transaction(() => {
+      if (ended) {
+        this.db
+          .delete(schedulerEntries)
+          .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, ended.id), eq(schedulerEntries.setAt, ended.setAt!)))
+          .run()
+      }
+      this.save(panelId, state)
+    })
+    if (!ended) return
     this.log(panelId, 'the now picture gave way to the next image entry')
-    // The panel follows it no longer either: its picture can go.
-    const taken: Scheduler = { ...followed, entries: followed.entries.filter((e) => e.id !== now.id) }
-    this.db.update(panelState).set({ scheduler: taken }).where(eq(panelState.panelId, panelId)).run()
     this.pruneSchedulerImages(panelId)
-    return taken
   }
 
   /**

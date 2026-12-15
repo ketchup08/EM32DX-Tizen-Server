@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AppState } from '../../src/lib/api-schemas.js'
-import { type Decision, decideNext, type Facts, withDecision } from '../../src/lib/panel-app/decide.js'
+import { type Decision, decideNext, type Facts, withDecision, withHello } from '../../src/lib/panel-app/decide.js'
 import { DEFAULT_PRESENTATION } from '../../src/lib/panel-app/presentation.js'
 import type { Scheduler, Standby } from '../../src/lib/panel-app/scheduler.js'
 import { TIMINGS } from '../../src/lib/panel-app/timings.js'
@@ -134,5 +134,19 @@ describe('the state that goes with it', () => {
   it('stays with its spare alarms; waits without a change', () => {
     expect(withDecision(state, { action: 'stay', alarms: [NOW + HOUR] }, NOW)).toEqual({ ...state, wakes: [toIso(NOW + HOUR)] })
     expect(withDecision(state, { action: 'wait', waitS: 15, why: 'download' }, NOW)).toBe(state)
+  })
+})
+
+describe('the state as the app asks', () => {
+  const last = { active: false, seenAt: null, asleep: true, build: '1.0.2', code: 'c0de', screen: '2560x1440@1', battery: 70, charging: false, shown: 'abc' } as unknown as AppState
+
+  it('runs and is awake, with what it read of the panel', () => {
+    const hello = { reason: 'wake' as const, build: '1.0.3', code: 'd00d', screen: '1440x2560@1', battery: 64, charging: true, shown: 'def' }
+    expect(withHello(last, hello, NOW)).toEqual({ ...last, active: true, seenAt: toIso(NOW), asleep: false, build: '1.0.3', code: 'd00d', screen: '1440x2560@1', battery: 64, charging: true, shown: 'def' })
+  })
+
+  it('keeps what it did not say as it was last; an empty shown is nothing on the screen', () => {
+    expect(withHello(last, { reason: 'poll' }, NOW)).toEqual({ ...last, active: true, seenAt: toIso(NOW), asleep: false })
+    expect(withHello(last, { reason: 'poll', build: '', shown: '' }, NOW)).toMatchObject({ build: '1.0.2', shown: null })
   })
 })
