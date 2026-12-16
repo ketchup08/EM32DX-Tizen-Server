@@ -13,6 +13,7 @@ import { PanelScreen } from './panel-app/panel-screen.js'
 import { PictureLibrary } from './panel-app/picture-library.js'
 import { PicturePruner } from './panel-app/picture-pruner.js'
 import { RenderCache } from './panel-app/render-cache.js'
+import { RenderSpecs } from './panel-app/render-specs.js'
 import { SchedulerEditor } from './panel-app/scheduler-editor.js'
 import { BatteryRepo } from './panel-app/store/battery-repo.js'
 import { PackageRepo } from './panel-app/store/package-repo.js'
@@ -46,6 +47,8 @@ export interface PanelApp {
   states: PanelStateStore
   /** The uploaded pictures and the built-in defaults. */
   pictures: PictureLibrary
+  /** What each panel's screen may be given, and the names of those renders. */
+  renderSpecs: RenderSpecs
   /** The pictures as rendered for the screen, and previews. */
   renders: RenderCache
   /** What happened, for whatever follows (wired in panelApp()). */
@@ -140,12 +143,13 @@ export function panelApp(
   const states = new PanelStateStore(new PanelStateRepo(db), timings.wake)
   const transaction = transactionOf(db)
   const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock)
-  const renders = new RenderCache(dataDir, pictures, (panelId) => panels.get(panelId)?.roomLux ?? null)
   const schedulerRepo = new SchedulerRepo(db)
-  const schedulers = new SchedulerEditor(schedulerRepo, transaction, pictures, clock, events)
   const downloads = new UrlPictureRepo(db)
+  const renderSpecs = new RenderSpecs(panels, schedulerRepo, states, downloads, pictures)
+  const renders = new RenderCache(dataDir, pictures, renderSpecs)
+  const schedulers = new SchedulerEditor(schedulerRepo, transaction, pictures, clock, events)
   const urls = new UrlPictureFetcher(downloads, transaction, pictures, panelLog, clock, timings.fetch, log, events, { download: options.download })
-  const pruner = new PicturePruner(panels, schedulerRepo, states, downloads, pictures, renders)
+  const pruner = new PicturePruner(schedulerRepo, states, downloads, pictures, renderSpecs, renders)
   const screen = new PanelScreen(pictures, downloads, timings.sleep)
   const wol = new WakeOnLan(
     options.wake ?? wakePanel,
@@ -189,5 +193,5 @@ export function panelApp(
   events.on('pictureDrawn', (e) => battery.drew(e.panelId))
   events.on('wokenForChange', (e) => battery.sent(e.panelId, e.at))
 
-  return { clock, timings, battery, packages, panelLog, states, events, pictures, renders, schedulers, urls, screen, wol, device, conversation, status, installer }
+  return { clock, timings, battery, packages, panelLog, states, events, pictures, renderSpecs, renders, schedulers, urls, screen, wol, device, conversation, status, installer }
 }

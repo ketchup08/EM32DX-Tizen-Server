@@ -43,20 +43,10 @@ export const DEFAULT_CONFIGS: PresentationConfigs = { fill: {}, mat: { colour: '
 export const DEFAULT_PRESENTATION: Presentation = { presentationType: 'mat', presentationConfig: DEFAULT_CONFIGS.mat }
 export const FILL: Presentation = { presentationType: 'fill', presentationConfig: DEFAULT_CONFIGS.fill }
 
-/** What changes the picture, as a name: "fill" or "mat-white-20". */
-export function presentationKey(p: Presentation): string {
-  if (p.presentationType === 'fill') return 'fill'
-  return `mat-${p.presentationConfig.colour}-${Math.round(p.presentationConfig.margin * 10) / 10}`
-}
-
-/** A presentation from its key; null when it is not one. */
-export function parsePresentationKey(key: string): Presentation | null {
-  if (key === 'fill') return FILL
-  const m = /^mat-([a-z]+)-(\d+(?:\.\d)?)$/.exec(key)
-  if (!m || !(MAT_COLOURS as readonly string[]).includes(m[1]!)) return null
-  const margin = Number(m[2])
-  if (margin < MARGIN_MM.min || margin > MARGIN_MM.max) return null
-  return { presentationType: 'mat', presentationConfig: { colour: m[1] as MatColour, margin } }
+/** Whether two presentations show a picture the same. */
+export function samePresentation(a: Presentation, b: Presentation): boolean {
+  if (a.presentationType === 'fill' || b.presentationType === 'fill') return a.presentationType === b.presentationType
+  return a.presentationConfig.colour === b.presentationConfig.colour && a.presentationConfig.margin === b.presentationConfig.margin
 }
 
 /**

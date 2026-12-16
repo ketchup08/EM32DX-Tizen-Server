@@ -2,8 +2,7 @@ import type { AppState, ImageInfo, Showing } from '../api-schemas.js'
 import type { Panel } from '../panels/registry.js'
 import type { PictureLibrary } from './picture-library.js'
 import { FILL, type Presentation, presentationOf } from './presentation.js'
-import { liftForLux } from './render/index.js'
-import { renderName, SCREEN, type ScreenSize } from './render-cache.js'
+import { renderName, SCREEN, type ScreenSize, specOf } from './render-specs.js'
 import type { Scheduler } from './scheduler.js'
 import { type Current, evaluate, type Timeline } from './timeline.js'
 import type { Timings } from './timings.js'
@@ -33,12 +32,11 @@ export class PanelScreen {
    */
   evaluate(panel: Panel, state: AppState, scheduler: Scheduler, now: number, fresh = false): { timeline: Timeline; showing: Showing } {
     const size = this.size(panel, state)
-    const lift = liftForLux(panel.roomLux)
     const images = new Map(this.pictures.list(panel.id).map((i) => [i.fileId, i]))
     const fallback = this.pictures.defaultFor(size.width < size.height)
     const imageOf = (pick: Current): ImageInfo => (pick.from === 'default' ? fallback : images.get(pick.fileId)!)
     const shownAs = (pick: Current): Presentation => (pick.from === 'default' ? FILL : pick.entry)
-    const nameOf = (pick: Current): string => renderName(imageOf(pick).fileId, shownAs(pick), size, lift)
+    const nameOf = (pick: Current): string => renderName(specOf(panel, imageOf(pick).fileId, shownAs(pick), size))
     const timeline = evaluate({
       scheduler,
       now,

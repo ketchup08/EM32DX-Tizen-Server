@@ -49,14 +49,9 @@ export async function render(source: Uint8Array, target: Target, size: { width: 
 /** The values for `target`: the defaults with `layers` over them, in order. */
 export const resolveValues = (target: Target, ...layers: RenderOverrides[]): RenderValues => resolve(PIPELINE, target, ...layers)
 
-/**
- * A presentation and the room's light as overrides: until the entries and
- * the panels store their options (proposal 14, step 4).
- */
-export function overridesOf(presentation: Presentation, roomLux: number | null = null): RenderOverrides {
-  const shown: RenderOverrides['layout'] =
-    presentation.presentationType === 'fill' ? { type: 'fill' } : { type: 'mat', mat: presentation.presentationConfig }
-  return { layout: shown, lift: { roomLux } }
+/** A presentation as overrides: until the entries store their options (proposal 14, step 4). */
+export function overridesOf(presentation: Presentation): RenderOverrides {
+  return { layout: presentation.presentationType === 'fill' ? { type: 'fill' } : { type: 'mat', mat: presentation.presentationConfig } }
 }
 
 export interface RenderOptions {
@@ -72,5 +67,5 @@ export interface RenderOptions {
  */
 export function renderPicture(source: Uint8Array, presentation: Presentation, width: number, height: number, options: RenderOptions = {}): Promise<Buffer> {
   const target = options.target ?? 'view'
-  return render(source, target, { width, height }, resolveValues(target, overridesOf(presentation, options.roomLux ?? null)))
+  return render(source, target, { width, height }, resolveValues(target, { lift: { roomLux: options.roomLux ?? null } }, overridesOf(presentation)))
 }

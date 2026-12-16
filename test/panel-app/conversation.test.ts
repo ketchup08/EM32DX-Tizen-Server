@@ -11,7 +11,7 @@ import { TIMINGS } from '../../src/lib/panel-app/timings.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { panels } from '../../src/lib/schema.js'
 import { toIso } from '../../src/lib/time.js'
-import { BATTERY, type Entry, fresh, image, JPEG, pictureIn, PNG, setup, TEST_PICTURE, URL_, wake, withCerts as certify } from '../helpers/panel-app.js'
+import { BATTERY, type Entry, FILL, fresh, image, JPEG, nameFor, pictureIn, PNG, setup, TEST_PICTURE, URL_, wake, withCerts as certify } from '../helpers/panel-app.js'
 import { at } from '../helpers/time.js'
 
 let ctx: Context
@@ -32,7 +32,7 @@ describe('answer', () => {
     const answer = ctx.conversation.answer(panel, { ...BATTERY, shown: '' }, at('2026-10-28T12:00'))
     expect(answer).toMatchObject({ action: 'sleep', standby: 'ON', code: CODE_VERSION, title: 'Sunset', redraw: false, wakes_ms: [] })
     expect(answer.wake_ms).toBe(at('2026-10-28T19:00'))
-    expect(answer.file_id).toBe(`${nowEntry(ctx.schedulers.get(panel.id))!.image}-mat-white-20-2560x1440`)
+    expect(answer.file_id).toBe(nameFor(panel, nowEntry(ctx.schedulers.get(panel.id))!.image!))
     expect(answer.image).toBe(`${URL_}/p/${panel.id}/panel/images/${answer.file_id}.jpg`)
     expect(ctx.states.get(panel.id)).toMatchObject({ active: true, asleep: true, standby: true, wakeAt: toIso(at('2026-10-28T19:00')) })
   })
@@ -40,7 +40,8 @@ describe('answer', () => {
   it('shows the built-in default until a picture comes, filling the screen', async () => {
     const answer = ctx.conversation.answer(panel, { reason: 'start' })
     expect(answer.title).toBe(DEFAULT_IMAGE_TITLE)
-    expect(answer.file_id).toMatch(/^[0-9a-f]{16}-fill-2560x1440$/)
+    expect(answer.file_id).toMatch(/^[0-9a-f]{16}-2560x1440-[0-9a-f]{8}$/)
+    expect(answer.file_id).toBe(nameFor(panel, pictureIn(answer), FILL))
     expect(ctx.status.of(panel).showing).toMatchObject({ from: 'default', presentationType: 'fill', file: answer.file_id, image: { fileId: pictureIn(answer) } })
     const file = ctx.pictures.file(panel.id, `${pictureIn(answer)}.png`)!
     expect(file.mime).toBe('image/png')
@@ -48,8 +49,9 @@ describe('answer', () => {
     expect(ctx.pictures.file(panel.id, 'abcdef0123456789.png')).toBeNull()
     const jpeg = (await ctx.renders.rendered(panel.id, answer.file_id))!
     expect(await sharp(jpeg).metadata()).toMatchObject({ format: 'jpeg', width: 2560, height: 1440 })
-    expect(await ctx.renders.rendered(panel.id, 'abcdef0123456789-fill-2560x1440')).toBeNull()
-    expect(await ctx.renders.rendered(panel.id, `${pictureIn(answer)}-fill-100x100`)).toBeNull()
+    expect(await ctx.renders.rendered(panel.id, nameFor(panel, 'abcdef0123456789', FILL))).toBeNull() // not one of its pictures
+    expect(await ctx.renders.rendered(panel.id, nameFor(panel, pictureIn(answer), FILL, { width: 100, height: 100 }))).toBeNull() // not its screen
+    expect(await ctx.renders.rendered(panel.id, nameFor(panel, pictureIn(answer)))).toBeNull() // not how it is shown
   })
 
   it('stays up on the charger and sleeps on battery', () => {
@@ -219,10 +221,10 @@ describe('the scheduler, as the panel follows it', () => {
     const [morning, evening] = [pictureOf(0), pictureOf(1)]
     const shown = (local: string) => ctx.conversation.answer(panel, BATTERY, at(local))
 
-    expect(shown('2026-10-28T12:00')).toMatchObject({ file_id: `${morning.fileId}-mat-white-20-2560x1440`, title: 'morning.png' })
+    expect(shown('2026-10-28T12:00')).toMatchObject({ file_id: nameFor(panel, morning.fileId), title: 'morning.png' })
     expect(shown('2026-10-28T20:00')).toMatchObject({
-      file_id: `${evening.fileId}-fill-2560x1440`,
-      image: `${URL_}/p/${panel.id}/panel/images/${evening.fileId}-fill-2560x1440.jpg`,
+      file_id: nameFor(panel, evening.fileId, FILL),
+      image: `${URL_}/p/${panel.id}/panel/images/${nameFor(panel, evening.fileId, FILL)}.jpg`,
     })
     // Awake on the charger, asking every few seconds: an entry comes at its time, not before.
     const polled = (local: string, shown_ = '') => ctx.conversation.answer(panel, { reason: 'poll', charging: true, battery: 100, shown: shown_ }, at(local))
@@ -254,7 +256,7 @@ describe('the scheduler, as the panel follows it', () => {
     const now = nowIn(ctx.schedulers.get(panel.id))!
     expect(now).toMatchObject({ type: 'now', cron: null, setAt: toIso(at('2026-10-28T15:00')), takenAt: null })
     expect(ctx.status.of(panel, at('2026-10-28T15:01')).showing.from).toBe('entry') // the panel has not taken it yet
-    expect(shown('2026-10-28T18:46')).toMatchObject({ title: 'now', file_id: `${now.image}-mat-white-20-2560x1440` })
+    expect(shown('2026-10-28T18:46')).toMatchObject({ title: 'now', file_id: nameFor(panel, now.image!) })
     expect(nowIn(ctx.states.get(panel.id).scheduler)!.takenAt).toBe(toIso(at('2026-10-28T18:46')))
     expect(ctx.status.of(panel, at('2026-10-28T18:50'))).toMatchObject({ schedulerPending: false, showing: { from: 'now' } })
 

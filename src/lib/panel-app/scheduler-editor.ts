@@ -4,7 +4,7 @@ import { NoSuchEntry, PanelAppError } from './errors.js'
 import type { PanelEvents } from './events.js'
 import { checkImage } from './image-file.js'
 import type { NewPicture, PictureLibrary } from './picture-library.js'
-import { presentationKey, presentationOf, type PresentationType } from './presentation.js'
+import { presentationOf, type PresentationType, samePresentation } from './presentation.js'
 import { MAX_ENTRIES, nowEntry, type Scheduler, type SchedulerEntry } from './scheduler.js'
 import type { SchedulerRepo } from './store/scheduler-repo.js'
 import type { Transaction } from './store/transaction.js'
@@ -158,7 +158,7 @@ export class SchedulerEditor {
     const shown = presentationOf(e)
     if (e.type === 'now') {
       const image = resolve.picture(what, e)
-      const same = oldNow && oldNow.image === image && presentationKey(presentationOf(oldNow)) === presentationKey(shown)
+      const same = oldNow && oldNow.image === image && samePresentation(presentationOf(oldNow), shown)
       const setAt = same && oldNow.setAt ? oldNow.setAt : toIso(at)
       return { id: 0, type: 'now', cron: null, image, url: null, ...shown, setAt, takenAt: null }
     }

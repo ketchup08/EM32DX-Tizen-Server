@@ -1,7 +1,7 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 import { liftForLux, matWindow, PIXEL_PITCH_MM, renderPicture } from '../../src/lib/panel-app/render/index.js'
-import { parsePresentationKey, presentationKey, presentationOf } from '../../src/lib/panel-app/presentation.js'
+import { presentationOf, samePresentation } from '../../src/lib/panel-app/presentation.js'
 
 const LANDSCAPE = { width: 2560, height: 1440 }
 
@@ -149,13 +149,15 @@ describe('the room’s lift', () => {
   })
 })
 
-describe('presentation keys', () => {
-  it('name a presentation and read back', () => {
-    expect(presentationKey({ presentationType: 'fill', presentationConfig: {} })).toBe('fill')
-    expect(presentationKey({ presentationType: 'mat', presentationConfig: { colour: 'cream', margin: 12.34 } })).toBe('mat-cream-12.3')
-    expect(parsePresentationKey('mat-cream-12.3')).toEqual({ presentationType: 'mat', presentationConfig: { colour: 'cream', margin: 12.3 } })
-    expect(parsePresentationKey('mat-pink-12')).toBeNull()
-    expect(parsePresentationKey('mat-white-500')).toBeNull()
+describe('presentations', () => {
+  it('are the same when they show a picture the same', () => {
+    const mat = (colour: 'white' | 'cream', margin: number) => ({ presentationType: 'mat', presentationConfig: { colour, margin } }) as const
+    const fill = { presentationType: 'fill', presentationConfig: {} } as const
+    expect(samePresentation(mat('cream', 12), mat('cream', 12))).toBe(true)
+    expect(samePresentation(mat('cream', 12), mat('cream', 13))).toBe(false)
+    expect(samePresentation(mat('cream', 12), mat('white', 12))).toBe(false)
+    expect(samePresentation(fill, fill)).toBe(true)
+    expect(samePresentation(fill, mat('white', 20))).toBe(false)
   })
 
   it('fill in a presentation from what is given', () => {

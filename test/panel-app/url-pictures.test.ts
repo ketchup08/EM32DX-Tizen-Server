@@ -8,7 +8,7 @@ import { toReport } from '../../src/lib/panel-app/protocol/report.js'
 import type { SchedulerChange } from '../../src/lib/panel-app/scheduler-editor.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { toIso } from '../../src/lib/time.js'
-import { BATTERY, picture, pictureIn, setup } from '../helpers/panel-app.js'
+import { BATTERY, FILL, nameFor, picture, pictureIn, setup } from '../helpers/panel-app.js'
 import { at } from '../helpers/time.js'
 
 let ctx: Context
@@ -52,7 +52,7 @@ describe('url entries', () => {
     const first = await ask('2026-10-28T12:00') // never downloaded: for the 07:00 that came
     expect(asked).toEqual([URL_A])
     expect(first).toMatchObject({ action: 'sleep', title: URL_A })
-    expect(first.file_id).toMatch(/-fill-2560x1440$/)
+    expect(first.file_id).toBe(nameFor(panel, pictureIn(first), FILL))
 
     // Woken a little early for 19:00: a new download, a new picture.
     const evening = await ask('2026-10-28T18:59')

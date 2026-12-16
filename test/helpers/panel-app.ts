@@ -1,7 +1,9 @@
 import sharp from 'sharp'
 import type { Clock } from '../../src/lib/clock.js'
 import { type Context, createContext } from '../../src/lib/context.js'
+import { DEFAULT_PRESENTATION, FILL, type Presentation } from '../../src/lib/panel-app/presentation.js'
 import type { Hello } from '../../src/lib/panel-app/protocol/hello.js'
+import { renderName, SCREEN, type ScreenSize, specOf } from '../../src/lib/panel-app/render-specs.js'
 import type { SchedulerChange } from '../../src/lib/panel-app/scheduler-editor.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { tempDir, testCertificates } from './certs.js'
@@ -18,6 +20,10 @@ export const BATTERY: Hello = { reason: 'wake', charging: false, battery: 80 }
 
 /** The picture of a rendered file id: its first 16 characters. */
 export const pictureIn = (answer: { file_id: string }) => answer.file_id.slice(0, 16)
+/** The name of the panel's copy of a picture in a presentation (render-specs.ts), as an answer gives it; in the panel's room. */
+export const nameFor = (panel: Pick<Panel, 'roomLux'>, fileId: string, presentation: Presentation = DEFAULT_PRESENTATION, size: ScreenSize = SCREEN.landscape) =>
+  renderName(specOf(panel, fileId, presentation, size))
+export { FILL }
 /** A real picture, for rendering. */
 export const picture = (width: number, height: number, background = '#3a6') =>
   sharp({ create: { width, height, channels: 3, background } }).png().toBuffer()

@@ -7,7 +7,7 @@ import { panelDir } from '../../src/lib/panel-app/paths.js'
 import type { Presentation } from '../../src/lib/panel-app/presentation.js'
 import { nowEntry } from '../../src/lib/panel-app/scheduler.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
-import { BATTERY, picture, setup } from '../helpers/panel-app.js'
+import { BATTERY, FILL, nameFor, picture, pictureIn, setup } from '../helpers/panel-app.js'
 
 let ctx: Context
 let panel: Panel
@@ -32,7 +32,7 @@ describe('pictures', () => {
     ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'now', upload: 0, presentationConfig: { colour: 'black', margin: 30 } }] }, [{ data: await picture(300, 200) }])
     const fileId = nowEntry(ctx.schedulers.get(panel.id))!.image!
     const file = ctx.conversation.answer(panel, BATTERY).file_id
-    expect(file).toBe(`${fileId}-mat-black-30-2560x1440`)
+    expect(file).toBe(nameFor(panel, fileId, { presentationType: 'mat', presentationConfig: { colour: 'black', margin: 30 } }))
     const jpeg = (await ctx.renders.rendered(panel.id, file))!
     expect(await sharp(jpeg).metadata()).toMatchObject({ width: 2560, height: 1440 })
     expect(await ctx.renders.rendered(panel.id, file)).toEqual(jpeg) // kept
@@ -60,11 +60,12 @@ describe('pictures', () => {
     panel = ctx.panels.update(panel.id, { name: panel.name, host: panel.host, roomLux: 28 })
     expect(ctx.panels.update(panel.id, { name: panel.name, host: panel.host }).roomLux).toBe(28) // left out: kept
     const lifted = ctx.conversation.answer(panel, BATTERY).file_id
-    expect(lifted).toBe(`${plain}-lift1.05`)
+    expect(lifted).toBe(nameFor(panel, pictureIn({ file_id: plain }), FILL))
+    expect(lifted).not.toBe(plain)
     const jpeg = (await ctx.renders.rendered(panel.id, lifted))!
     expect(await sharp(jpeg).metadata()).toMatchObject({ width: 2560, height: 1440 })
-    expect(jpeg).not.toEqual(await ctx.renders.rendered(panel.id, plain))
-    expect(await ctx.renders.rendered(panel.id, `${plain}-lift9`)).toBeNull() // more than any room gets
+    expect(await ctx.renders.rendered(panel.id, plain)).toBeNull() // the name before the light changed: not given any more
+    expect(await ctx.renders.rendered(panel.id, nameFor({ roomLux: 5 }, pictureIn({ file_id: plain }), FILL))).toBeNull() // not the panel's room
     panel = ctx.panels.update(panel.id, { name: panel.name, host: panel.host, roomLux: null })
     expect(ctx.conversation.answer(panel, BATTERY).file_id).toBe(plain)
   }, 30_000) // two of the panel's renders of the whole screen
