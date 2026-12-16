@@ -281,8 +281,6 @@ export function panelsRoutes(ctx: Context) {
       const input = SchedulerInput.safeParse(body.raw)
       if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
       ctx.schedulers.replace(panel.id, input.data, body.pictures)
-      void ctx.conversation.fetchDue(panel.id) // a new url entry's first picture, for the web UI
-      await ctx.wol.wakeForChange(panel, 'its new scheduler')
       return c.json(fresh(panel.id), 200)
     })
     .openapi(addEntry, async (c) => {
@@ -292,8 +290,6 @@ export function panelsRoutes(ctx: Context) {
       const input = EntryInput.safeParse(oneUpload(body.raw, body.pictures))
       if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
       const entry = ctx.schedulers.add(panel.id, input.data, body.pictures)
-      void ctx.conversation.fetchDue(panel.id)
-      await ctx.wol.wakeForChange(panel, 'a new scheduler entry')
       return c.json(entry, 201)
     })
     .openapi(updateEntry, async (c) => {
@@ -304,14 +300,10 @@ export function panelsRoutes(ctx: Context) {
       const input = EntryInput.safeParse(oneUpload(body.raw, body.pictures))
       if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
       const entry = ctx.schedulers.update(panel.id, entryId, input.data, body.pictures)
-      void ctx.conversation.fetchDue(panel.id)
-      await ctx.wol.wakeForChange(panel, 'a changed scheduler entry')
       return c.json(entry, 200)
     })
-    .openapi(removeEntry, async (c) => {
-      const panel = c.var.panel
-      ctx.schedulers.remove(panel.id, c.req.valid('param').entryId)
-      await ctx.wol.wakeForChange(panel, 'a removed scheduler entry')
+    .openapi(removeEntry, (c) => {
+      ctx.schedulers.remove(c.var.panel.id, c.req.valid('param').entryId)
       return c.body(null, 204)
     })
     .openapi(events, (c) => c.json(ctx.panelLog.latest(c.var.panel.id, c.req.valid('query').limit), 200))

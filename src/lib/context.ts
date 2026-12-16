@@ -5,6 +5,7 @@ import { type Db, openDb } from './db.js'
 import { type MdcClientOptions, wakePanel } from './mdc/index.js'
 import { BatteryLog } from './panel-app/battery-log.js'
 import { AppConversation } from './panel-app/conversation.js'
+import { PanelEvents } from './panel-app/events.js'
 import { AppInstaller } from './panel-app/installer.js'
 import { AppPackages } from './panel-app/packages.js'
 import { PanelDevice } from './panel-app/panel-device.js'
@@ -47,7 +48,9 @@ export interface PanelApp {
   pictures: PictureLibrary
   /** The pictures as rendered for the screen, and previews. */
   renders: RenderCache
-  /** The configured scheduler; each edit prunes the pictures left unused. */
+  /** What happened, for whatever follows (wired in panelApp()). */
+  events: PanelEvents
+  /** The configured scheduler as the web UI edits it. */
   schedulers: SchedulerEditor
   /** The url entries' downloads going on (what they gave: PanelStatus, the screen). */
   urls: UrlPictureFetcher
@@ -118,7 +121,10 @@ export function createContext(options: ContextOptions = {}): Context {
   }
 }
 
-/** Wires the panel app's services (the callbacks break the cycles: pruning needs the scheduler and the downloads, which prune after a change). */
+/**
+ * Wires the panel app's services, and at the end what follows which event.
+ * (The `stored` callback breaks a cycle: pruning needs the downloads, which prune after a download.)
+ */
 export function panelApp(
   db: Db,
   dataDir: string,
@@ -137,9 +143,10 @@ export function panelApp(
   const transaction = transactionOf(db)
   const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock)
   const renders = new RenderCache(dataDir, pictures)
+  const events = new PanelEvents(log)
   const prune = (panelId: string): void => pruner.prune(panelId)
   const schedulerRepo = new SchedulerRepo(db)
-  const schedulers = new SchedulerEditor(schedulerRepo, transaction, pictures, clock, prune)
+  const schedulers = new SchedulerEditor(schedulerRepo, transaction, pictures, clock, events)
   const downloads = new UrlPictureRepo(db)
   const urls = new UrlPictureFetcher(downloads, transaction, pictures, panelLog, clock, timings.fetch, log, { download: options.download, stored: prune })
   const pruner = new PicturePruner(panels, schedulerRepo, states, downloads, pictures, renders)
@@ -168,5 +175,14 @@ export function panelApp(
   const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, battery, panelLog, pruner, clock, timings, log })
   const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log })
-  return { clock, timings, battery, packages, panelLog, states, pictures, renders, schedulers, urls, screen, wol, device, conversation, status, installer }
+
+  // What follows what.
+  events.on('schedulerChanged', (e) => pruner.prune(e.panelId))
+  events.on('schedulerChanged', (e) => void conversation.fetchDue(e.panelId)) // a new url entry's first picture, for the web UI
+  events.on('schedulerChanged', async (e) => {
+    const panel = panels.get(e.panelId)
+    if (panel) await wol.wakeForChange(panel, e.what)
+  })
+
+  return { clock, timings, battery, packages, panelLog, states, events, pictures, renders, schedulers, urls, screen, wol, device, conversation, status, installer }
 }

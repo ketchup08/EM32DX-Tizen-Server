@@ -1,6 +1,7 @@
 import type { Clock } from '../clock.js'
 import { toIso } from '../time.js'
 import { NoSuchEntry, PanelAppError } from './errors.js'
+import type { PanelEvents } from './events.js'
 import { checkImage } from './image-file.js'
 import type { NewPicture, PictureLibrary } from './picture-library.js'
 import { presentationKey, presentationOf, type PresentationType } from './presentation.js'
@@ -12,8 +13,8 @@ import type { Transaction } from './store/transaction.js'
  * The panel's configured scheduler as the web UI edits it, with the new
  * pictures a change brings: what a change may be (at most MAX_ENTRIES, one
  * now entry, a time and a picture or URL where the entry needs them). The
- * panel takes it at its next question. Stored by SchedulerRepo; after each
- * edit, `changed` prunes the pictures left unused.
+ * panel takes it at its next question. Stored by SchedulerRepo; each edit
+ * announces `schedulerChanged` (what follows is wired in panelApp()).
  */
 
 /** A picture as it is saved: a stored one (`image`) or a new one (`upload`), and how it is shown. */
@@ -45,8 +46,7 @@ export class SchedulerEditor {
     private readonly pictures: PictureLibrary,
     /** When an edit happens: a now entry's `setAt`. */
     private readonly clock: Clock,
-    /** After each edit: the pictures left unused are pruned (PicturePruner). */
-    private readonly changed: (panelId: string) => void = () => {},
+    private readonly events: PanelEvents,
   ) {}
 
   /** The panel's configured scheduler. */
@@ -70,7 +70,7 @@ export class SchedulerEditor {
       resolve.store()
       this.repo.replace(panelId, { standby: input.standby, entries })
     })
-    this.changed(panelId)
+    this.changed(panelId, 'its new scheduler')
     return this.repo.get(panelId)
   }
 
@@ -89,7 +89,7 @@ export class SchedulerEditor {
       resolve.store()
       return this.repo.append(panelId, entry)
     })
-    this.changed(panelId)
+    this.changed(panelId, 'a new scheduler entry')
     return { ...entry, id }
   }
 
@@ -108,14 +108,18 @@ export class SchedulerEditor {
       resolve.store()
       this.repo.update(panelId, entryId, entry, { replacingNow: entry.type === 'now' && other && other.id !== entryId ? other.id : undefined })
     })
-    this.changed(panelId)
+    this.changed(panelId, 'a changed scheduler entry')
     return { ...entry, id: entryId }
   }
 
   /** Removes one entry. */
   remove(panelId: string, entryId: number): void {
     if (!this.repo.remove(panelId, entryId)) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
-    this.changed(panelId)
+    this.changed(panelId, 'a removed scheduler entry')
+  }
+
+  private changed(panelId: string, what: string): void {
+    this.events.emit({ type: 'schedulerChanged', panelId, what })
   }
 
   /**

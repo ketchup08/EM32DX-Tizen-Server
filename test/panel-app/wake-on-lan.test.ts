@@ -52,6 +52,32 @@ describe('waking for a change', () => {
     expect(await other.wol.wakeForChange(p, 'a test')).toBe(false)
   })
 
+  it('wakes the panel when its scheduler is edited (schedulerChanged)', async () => {
+    const sent: string[] = []
+    const logged: string[] = []
+    const other = createContext({
+      dataDir: ctx.dataDir,
+      dbPath: ':memory:',
+      env: { PUBLIC_URL: URL_ },
+      app: { log: (_, m) => void logged.push(m), wake: async (mac) => void sent.push(mac), timings: { wake: { everyMs: 5, burstMs: 1000 } } },
+    })
+    const added = other.panels.add({ name: 'P', host: '10.0.0.9' })
+    other.db.update(panels).set({ mac: '28:07:08:EF:18:C5' }).run() // read over MDC at install
+    const p = other.panels.get(added.id)!
+    other.schedulers.replace(p.id, { standby: 'wifi', entries: [{ type: 'wake', cron: '0 7 * * *' }] })
+    other.conversation.answer(p, { reason: 'wake', charging: false, battery: 80 }, at('2026-10-28T12:00'))
+    expect(other.wol.waking(p.id)).toBe(false)
+
+    other.schedulers.add(p.id, { type: 'wake', cron: '0 8 * * *' })
+    expect(other.wol.waking(p.id)).toBe(true) // already when the edit returns: the route's answer shows it
+    await new Promise((r) => setTimeout(r, 30))
+    expect(sent.length).toBeGreaterThan(0)
+    expect(logged).toContain('woken for a new scheduler entry')
+    other.conversation.answer(p, { reason: 'resume', charging: false, battery: 80 })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(other.wol.waking(p.id)).toBe(false)
+  })
+
   it('gives up after the burst', async () => {
     let sent = 0
     const other = createContext({
