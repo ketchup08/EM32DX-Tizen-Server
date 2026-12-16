@@ -92,13 +92,6 @@ export class PanelDevice {
     await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
   }
 
-  /** Reads the screen's rotation over MDC and keeps it. */
-  async readRotation(panel: Panel): Promise<Rotation> {
-    const rotation = await this.session(panel, (mdc) => mdc.rotation())
-    this.storeRotation(panel.id, rotation)
-    return rotation
-  }
-
   /**
    * Turns the screen's content over MDC. The app's page turns with it, and
    * pictures are laid out for the new shape: the panel draws its picture

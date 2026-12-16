@@ -203,13 +203,14 @@ describe('MDC sessions', () => {
   it('never overlap with the same panel', async () => {
     await setup()
     given({ asleep: false })
-    await Promise.all([ctx.device.readRotation(panel), ctx.device.readRotation(panel), ctx.installer.install(panel)])
+    const read = () => ctx.device.session(panel, (mdc) => mdc.rotation())
+    await Promise.all([read(), read(), ctx.installer.install(panel)])
     expect(fake!.maxConcurrentSessions).toBe(1)
   })
 
   it('wake a panel that does not answer and try again until it does, for the waking window', async () => {
     await setup({ answers: false })
-    await expect(ctx.device.readRotation(panel)).rejects.toThrow()
+    await expect(ctx.device.session(panel, (mdc) => mdc.rotation())).rejects.toThrow()
     expect(woken).toBeGreaterThan(0)
   })
 })

@@ -87,16 +87,6 @@ const installApp = createRoute({
   responses: { 200: json(AppStatus, 'Installed and started'), 502: json(ErrorSchema, 'The panel did not answer over MDC'), ...errors },
 })
 
-const readRotation = createRoute({
-  method: 'post',
-  path: '/{id}/rotation/read',
-  summary: "Read the screen's rotation",
-  description: 'Reads it over MDC, waking the panel first when its MAC is known.',
-  tags,
-  request: { params: Id },
-  responses: { 200: json(PanelWithStatus, 'Read and stored'), 502: json(ErrorSchema, 'The panel did not answer over MDC'), ...errors },
-})
-
 const wakePanel = createRoute({
   method: 'post',
   path: '/{id}/wake',
@@ -314,10 +304,6 @@ export function panelsRoutes(ctx: Context) {
       return c.body(null, 204)
     })
     .openapi(installApp, async (c) => c.json(await ctx.installer.install(c.var.panel), 200))
-    .openapi(readRotation, async (c) => {
-      await ctx.device.readRotation(c.var.panel)
-      return c.json(fresh(c.var.panel.id), 200)
-    })
     .openapi(wakePanel, async (c) => {
       await ctx.wol.wakeNow(c.var.panel)
       return c.json(fresh(c.var.panel.id), 200)

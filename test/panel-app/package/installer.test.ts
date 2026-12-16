@@ -63,7 +63,7 @@ describe('install', () => {
         return reply(command, [0x81, code])
       },
     })
-    expect(await apps().device.readRotation(panel)).toBe(0)
+    expect(await apps().device.session(panel, (mdc) => mdc.rotation())).toBe(0)
     expect(await apps().device.setRotation(panel, 270)).toBe(270)
     expect(fake.received.map((c) => c.data.toString('hex'))).toEqual(['81', '8101', '81'])
     expect(ctx.panels.get(panel.id)!.rotation).toBe(270)
