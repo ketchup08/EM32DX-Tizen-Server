@@ -1,4 +1,5 @@
 import sharp from 'sharp'
+import type { Clock } from '../../src/lib/clock.js'
 import { type Context, createContext } from '../../src/lib/context.js'
 import type { Hello } from '../../src/lib/panel-app/protocol/hello.js'
 import type { SchedulerChange } from '../../src/lib/panel-app/scheduler-editor.js'
@@ -40,14 +41,14 @@ export interface AppTest {
 }
 
 /** A fresh server in a temporary folder, with one panel; `download`: how url entries download their pictures. */
-export function setup({ download }: { download?: (url: string) => Promise<Uint8Array> } = {}): AppTest {
+export function setup({ download, clock }: { download?: (url: string) => Promise<Uint8Array>; clock?: Clock } = {}): AppTest {
   const tmp = tempDir()
   const env: NodeJS.ProcessEnv = { PUBLIC_URL: URL_ }
   const ctx = createContext({
     dataDir: tmp.dir,
     dbPath: ':memory:',
     env,
-    app: { mdc: { commandIntervalMs: 0, timeoutMs: 1000 }, log: () => {}, download: download ?? (() => Promise.reject(new Error('no downloads here'))) },
+    app: { mdc: { commandIntervalMs: 0, timeoutMs: 1000 }, log: () => {}, clock, download: download ?? (() => Promise.reject(new Error('no downloads here'))) },
   })
   const panel = ctx.panels.add({ name: 'Living room', host: '127.0.0.1', pin: '0000' })
   return { ctx, env, panel, cleanup: tmp.cleanup }

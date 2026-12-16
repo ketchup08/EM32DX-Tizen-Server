@@ -97,6 +97,7 @@ describe('an app awake', () => {
     await tick()
     expect(ctx.states.get(panel.id)).toMatchObject({ asleep: true, standby: false, wakes: [spare], wakeAt: spare, sleptAt: null })
     expect(woken).toBe(0) // no Wake-on-LAN for a panel with the Wi-Fi off
+    expect(ctx.battery.record(panel.id).activity).toMatchObject({ mode: 'deep' }) // for the battery estimate (panelModeChanged)
   })
 })
 

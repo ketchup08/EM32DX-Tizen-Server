@@ -1,5 +1,6 @@
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { systemClock } from '../../src/lib/clock.js'
 import { type Context } from '../../src/lib/context.js'
 import { DEFAULT_IMAGE_TITLE } from '../../src/lib/panel-app/picture-library.js'
 import { type Hello, isFreshWake } from '../../src/lib/panel-app/protocol/hello.js'
@@ -15,9 +16,12 @@ let panel: Panel
 let cleanup: () => void
 /** How the tests' url entries download their pictures. */
 let download: (url: string) => Promise<Uint8Array>
+/** The time an edit happens at (it fetches what is due then), as the last ask set it; the timers are the system's. */
+let now: number
 beforeEach(() => {
   download = () => Promise.reject(new Error('no downloads here'))
-  ;({ ctx, panel, cleanup } = setup({ download: (url) => download(url) }))
+  now = at('2026-10-28T12:00')
+  ;({ ctx, panel, cleanup } = setup({ download: (url) => download(url), clock: { ...systemClock, now: () => now } }))
 })
 afterEach(() => cleanup())
 
@@ -27,6 +31,7 @@ describe('url entries', () => {
   const wifi = (...entries: SchedulerChange['entries']) => ctx.schedulers.replace(panel.id, { standby: 'wifi', entries })
   /** What the panel's app gets when it asks: the due url pictures downloaded first, as the route does. */
   const ask = async (local: string, hello: Hello = BATTERY) => {
+    now = at(local)
     await ctx.conversation.fetchDue(panel.id, { now: at(local), fresh: isFreshWake(hello.reason) })
     return ctx.conversation.answer(panel, hello, at(local))
   }
