@@ -1,6 +1,6 @@
 import type { Clock } from '../clock.js'
 import { toIso } from '../time.js'
-import { NoSuchEntry, PanelAppError } from './errors.js'
+import { InvalidInput, NoSuchEntry } from './errors.js'
 import type { PanelEvents } from './events.js'
 import { checkImage } from './image-file.js'
 import type { NewPicture, PictureLibrary } from './picture-library.js'
@@ -60,8 +60,8 @@ export class SchedulerEditor {
    * checked before anything is stored.
    */
   replace(panelId: string, input: SchedulerChange, pictures: NewPicture[] = [], at = this.clock.now()): Scheduler {
-    if (input.entries.length > MAX_ENTRIES) throw new PanelAppError(`at most ${MAX_ENTRIES} entries`)
-    if (input.entries.filter((e) => e.type === 'now').length > 1) throw new PanelAppError('at most one now entry')
+    if (input.entries.length > MAX_ENTRIES) throw new InvalidInput(`at most ${MAX_ENTRIES} entries`)
+    if (input.entries.filter((e) => e.type === 'now').length > 1) throw new InvalidInput('at most one now entry')
     const resolve = this.intake(panelId, pictures)
     const oldNow = nowEntry(this.repo.get(panelId))
     const entries = input.entries.map((e, i) => this.entryOf(`entry ${i + 1}`, e, resolve, oldNow, at))
@@ -81,7 +81,7 @@ export class SchedulerEditor {
     const scheduler = this.repo.get(panelId)
     const oldNow = nowEntry(scheduler)
     if (input.type === 'now' && oldNow) return this.update(panelId, oldNow.id, input, pictures, at)
-    if (scheduler.entries.length >= MAX_ENTRIES) throw new PanelAppError(`at most ${MAX_ENTRIES} entries`)
+    if (scheduler.entries.length >= MAX_ENTRIES) throw new InvalidInput(`at most ${MAX_ENTRIES} entries`)
     const resolve = this.intake(panelId, pictures)
     const entry = this.entryOf('the entry', input, resolve, null, at)
     const id = this.transaction(() => {
@@ -132,12 +132,12 @@ export class SchedulerEditor {
     return {
       picture: (what: string, e: PictureChange): string => {
         if (e.upload === undefined || e.upload === null) {
-          if (!e.image) throw new PanelAppError(`${what}: a picture entry needs a picture`)
-          if (!known.has(e.image)) throw new PanelAppError(`${what}: no stored picture ${e.image}`)
+          if (!e.image) throw new InvalidInput(`${what}: a picture entry needs a picture`)
+          if (!known.has(e.image)) throw new InvalidInput(`${what}: no stored picture ${e.image}`)
           return e.image
         }
         const picture = checked[e.upload]
-        if (!picture) throw new PanelAppError(`${what}: no new picture ${e.upload} was sent`)
+        if (!picture) throw new InvalidInput(`${what}: no new picture ${e.upload} was sent`)
         return picture.fileId
       },
       store: () => {
@@ -161,7 +161,7 @@ export class SchedulerEditor {
       const setAt = same && oldNow.setAt ? oldNow.setAt : toIso(at)
       return { id: 0, type: 'now', cron: null, image, url: null, setAt, takenAt: null, options }
     }
-    if (!e.cron) throw new PanelAppError(`${what}: ${e.type === 'wake' ? 'a wake' : `an ${e.type}`} entry needs a time (cron)`)
+    if (!e.cron) throw new InvalidInput(`${what}: ${e.type === 'wake' ? 'a wake' : `an ${e.type}`} entry needs a time (cron)`)
     const image = e.type === 'image' ? resolve.picture(what, e) : null
     const url = e.type === 'url' ? checkUrl(what, e.url) : null
     return { id: 0, type: e.type, cron: e.cron, image, url, setAt: null, takenAt: null, options }
@@ -173,7 +173,7 @@ function optionsOf(what: string, options: RenderOptions | undefined): RenderOpti
   const checked = entryOptionsSchema.safeParse(options ?? {})
   if (!checked.success) {
     const issue = checked.error.issues[0]!
-    throw new PanelAppError(`${what}: options.${issue.path.join('.')}: ${issue.message}`)
+    throw new InvalidInput(`${what}: options.${issue.path.join('.')}: ${issue.message}`)
   }
   return activeOptions(checked.data)
 }
@@ -185,8 +185,8 @@ function checkUrl(what: string, url: string | null | undefined): string {
   try {
     parsed = new URL(text)
   } catch {
-    throw new PanelAppError(`${what}: a url entry needs a URL to download its picture from`)
+    throw new InvalidInput(`${what}: a url entry needs a URL to download its picture from`)
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new PanelAppError(`${what}: only http and https URLs`)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new InvalidInput(`${what}: only http and https URLs`)
   return text
 }

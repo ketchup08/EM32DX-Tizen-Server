@@ -1,3 +1,4 @@
+import { canonical } from '../canonical.js'
 import { type Cron, nextRun, parseCron, prevRun } from './cron.js'
 import { readEntryOptions, type RenderOptions } from './render/index.js'
 
@@ -135,8 +136,8 @@ export function lastOccurrence(scheduler: Scheduler, atOrBefore: number, since: 
   return last
 }
 
-/** Whether two schedulers are the same (the panel follows the one it was last given); when the panel took a now entry does not count. */
+/** Whether two schedulers are the same (the panel follows the one it was last given), compared in canonical form, key order aside; when the panel took a now entry does not count. */
 export function sameScheduler(a: Scheduler | null, b: Scheduler | null): boolean {
   const plain = (s: Scheduler | null) => s && normalizeScheduler({ ...s, entries: s.entries.map((e) => ({ ...e, takenAt: null })) })
-  return JSON.stringify(plain(a)) === JSON.stringify(plain(b))
+  return canonical(plain(a)) === canonical(plain(b))
 }

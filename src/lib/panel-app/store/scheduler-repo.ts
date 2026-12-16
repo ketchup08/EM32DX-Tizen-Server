@@ -1,7 +1,7 @@
 import { and, asc, eq, max } from 'drizzle-orm'
 import type { Db } from '../../db.js'
 import { panelSchedulers, schedulerEntries } from '../../schema.js'
-import { PanelAppError } from '../errors.js'
+import { NoSuchPanel } from '../errors.js'
 import { normalizeScheduler, type Scheduler, type SchedulerEntry } from '../scheduler.js'
 
 /*
@@ -17,7 +17,7 @@ export class SchedulerRepo {
   /** The panel's configured scheduler; throws for a panel that is not there. */
   get(panelId: string): Scheduler {
     const row = this.db.select().from(panelSchedulers).where(eq(panelSchedulers.panelId, panelId)).get()
-    if (!row) throw new PanelAppError(`no panel ${panelId}`)
+    if (!row) throw new NoSuchPanel(`no panel ${panelId}`)
     const entries = this.db
       .select({
         id: schedulerEntries.id,

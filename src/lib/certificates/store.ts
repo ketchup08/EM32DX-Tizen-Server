@@ -26,7 +26,6 @@ export class CertificateError extends Error {}
 /** A new author certificate with another key: panels would take the app signed with it for a different app. */
 export class AuthorChangedError extends CertificateError {}
 
-export type { CertificateInfo } from '../api-schemas.js'
 
 export type CertificatesView = CertificatesSchemaView
 

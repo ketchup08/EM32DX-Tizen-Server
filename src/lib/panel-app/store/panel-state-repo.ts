@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm'
 import type { AppState } from '../../api-schemas.js'
 import type { Db } from '../../db.js'
 import { panelState } from '../../schema.js'
-import { PanelAppError } from '../errors.js'
+import { NoSuchPanel } from '../errors.js'
 import { normalizeScheduler } from '../scheduler.js'
 
 /** The panel's app as stored (`panel_state`): every panel gets its row when it is added (PanelRegistry.add); reads never write. */
@@ -12,7 +12,7 @@ export class PanelStateRepo {
   /** Throws for a panel that is not there. */
   get(panelId: string): AppState {
     const row = this.db.select().from(panelState).where(eq(panelState.panelId, panelId)).get()
-    if (!row) throw new PanelAppError(`no panel ${panelId}`)
+    if (!row) throw new NoSuchPanel(`no panel ${panelId}`)
     const { panelId: _, ...state } = row
     return { ...state, scheduler: state.scheduler && normalizeScheduler(state.scheduler) }
   }

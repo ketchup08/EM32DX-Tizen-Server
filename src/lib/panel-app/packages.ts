@@ -19,7 +19,6 @@ import { type PackageRepo, WIDGET } from './store/package-repo.js'
  * need no new package.
  */
 
-export { WIDGET }
 /** The app.js the server serves: a different one makes a running app load it at once. */
 export const CODE_VERSION = createHash('sha256').update(appJs).digest('hex').slice(0, 10)
 

@@ -9,7 +9,6 @@ import type { Options, Target, ValuesOf } from './options.js'
  * mat), the last encodes the file.
  */
 
-export type { Target } from './options.js'
 
 export interface Window {
   x: number

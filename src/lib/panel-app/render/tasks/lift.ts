@@ -5,7 +5,6 @@ import { option } from '../options.js'
 import { type Render, task } from '../pipeline.js'
 import { gaussianBlur } from './sharpen.js'
 
-export { LIFT_MOST, liftForLux } from '../../room-light.js'
 
 /*
  * Room light (Frame's E22, branch claude/low-light-lift): a reflective panel

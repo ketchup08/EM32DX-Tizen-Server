@@ -1,7 +1,8 @@
 import type { z } from 'zod'
 import { choose } from './choose.js'
 import { describe, type OptionInfo } from './describe.js'
-import { newRender, type Target } from './pipeline.js'
+import type { Target } from './options.js'
+import { newRender } from './pipeline.js'
 import { crease } from './tasks/crease.js'
 import { fill } from './tasks/fill.js'
 import { grade } from './tasks/grade.js'
@@ -12,7 +13,8 @@ import { lift } from './tasks/lift.js'
 import { mat } from './tasks/mat.js'
 import { shadow } from './tasks/shadow.js'
 import { sharpen } from './tasks/sharpen.js'
-import { activeOnly, canonical, type Overrides, overridesSchema, type PipelineValues, readOverrides, readValues, resolve } from './values.js'
+import { canonical } from '../../canonical.js'
+import { activeOnly, type Overrides, overridesSchema, type PipelineValues, readOverrides, readValues, resolve } from './values.js'
 
 /*
  * Renders a picture for the screen, as Frame does (imaging/pipeline.py): the
@@ -26,10 +28,10 @@ import { activeOnly, canonical, type Overrides, overridesSchema, type PipelineVa
  *   keeps 1:1. Mat-only tasks do nothing after `fill`.
  */
 
-export type { Target } from './pipeline.js'
+export type { Target } from './options.js'
 export type { OptionInfo, OptionInput } from './describe.js'
 export { matWindow, PIXEL_PITCH_MM } from './tasks/mat.js'
-export { LIFT_MOST, liftForLux } from './tasks/lift.js'
+export { LIFT_MOST, liftForLux } from '../room-light.js'
 
 /** How the picture is laid out: covering the screen, or in a passe-partout. */
 export const layout = choose(

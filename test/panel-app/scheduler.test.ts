@@ -111,6 +111,14 @@ describe('scheduler', () => {
     expect(nowEntry(scheduler)).toBeNull()
   })
 
+  it('compares the options key by key, whatever order they were written in', () => {
+    const shownAs = (options: SchedulerEntry['options']): Scheduler => ({ ...scheduler, entries: [entry({ type: 'image', cron: '0 7 * * *', image: 'abc', options })] })
+    const one = shownAs({ layout: { type: 'mat', mat: { colour: 'cream', margin: 30 } } })
+    const other = shownAs({ layout: { mat: { margin: 30, colour: 'cream' }, type: 'mat' } })
+    expect(sameScheduler(one, other)).toBe(true)
+    expect(sameScheduler(one, shownAs({ layout: { type: 'mat', mat: { colour: 'cream', margin: 31 } } }))).toBe(false)
+  })
+
   it('fills in what an older stored copy lacks', () => {
     const old = { standby: 'deep', entries: [{ type: 'image', cron: '0 7 * * *', image: 'abc' }] } as unknown as Scheduler
     expect(normalizeScheduler(old)).toEqual({ standby: 'deep', entries: [entry({ type: 'image', cron: '0 7 * * *', image: 'abc' })] })

@@ -4,7 +4,7 @@ import type { Clock } from '../clock.js'
 import type { Panel } from '../panels/registry.js'
 import type { Settings } from '../settings.js'
 import { toIso } from '../time.js'
-import { PanelAppError } from './errors.js'
+import { NotReady } from './errors.js'
 import type { AppPackages } from './packages.js'
 import type { PanelDevice } from './panel-device.js'
 import type { PanelLog } from './store/panel-log.js'
@@ -36,9 +36,9 @@ export class AppInstaller {
   async install(panel: Panel, { waking = true } = {}): Promise<AppStatus> {
     const { settings, certs, packages, device, states, panelLog, status, clock, log } = this.p
     settings.requirePublicUrl()
-    if (!certs.present()) throw new PanelAppError('no signing certificates yet: upload them on the Certificates page first')
+    if (!certs.present()) throw new NotReady('no signing certificates yet: upload them on the Certificates page first')
     this.p.device.requirePin(panel)
-    if (!packages.ensure(panel)) throw new PanelAppError('the app package could not be built')
+    if (!packages.ensure(panel)) throw new NotReady('the app package could not be built')
     await device.session(
       panel,
       async (mdc) => {

@@ -12,7 +12,6 @@ import { panels, panelState } from '../schema.js'
 /** A panel as stored, PIN included: never send this to a client (see `PanelView`). */
 export type Panel = typeof panels.$inferSelect
 
-export type { PanelInput, PanelView } from '../api-schemas.js'
 
 export class PanelError extends Error {}
 

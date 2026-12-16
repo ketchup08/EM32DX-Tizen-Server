@@ -1,7 +1,7 @@
 import type { Cancel, Clock } from '../clock.js'
 import type { Panel } from '../panels/registry.js'
 import type { PanelEvents } from './events.js'
-import { PanelAppError } from './errors.js'
+import { NotReady } from './errors.js'
 import type { Timings } from './timings.js'
 
 /*
@@ -141,7 +141,7 @@ export class WakeOnLan {
    * network standby on hears them; one in deep sleep (Wi-Fi off) does not.
    */
   async wakeNow(panel: Panel): Promise<void> {
-    if (!panel.mac) throw new PanelAppError('the MAC is not known yet: install the app once, so it is read over MDC')
+    if (!panel.mac) throw new NotReady('the MAC is not known yet: install the app once, so it is read over MDC')
     const questionsAnswered = this.watch.questionsAnswered(panel.id)
     const burst = this.burst(panel, panel.mac, {
       what: 'a wake from the web UI',
@@ -149,7 +149,7 @@ export class WakeOnLan {
       delayMs: this.watch.msUntilSurelyDown(panel.id),
       stillWanted: () => this.watch.questionsAnswered(panel.id) === questionsAnswered,
     })
-    if (!(await burst.started)) throw new PanelAppError('Wake-on-LAN failed: see the reports')
+    if (!(await burst.started)) throw new NotReady('Wake-on-LAN failed: see the reports')
   }
 
   /** Whether a burst is under way: magic packets going out, or waiting for the panel to be down first. */

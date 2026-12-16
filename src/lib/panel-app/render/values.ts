@@ -94,16 +94,6 @@ export function activeOnly(pipeline: readonly AnyTask[], overrides: Record<strin
   return out
 }
 
-/** JSON with the keys sorted at every level: the same values give the same text. */
-export function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`
-  }
-  return JSON.stringify(value)
-}
-
 /** A task's overrides at `level`: its options of that level, its variants' (and `type`, if of that level); null when it has none. */
 function taskOverrides(t: AnyTask, level: Level | undefined): z.ZodObject | null {
   const shape: Record<string, z.ZodType> = {}

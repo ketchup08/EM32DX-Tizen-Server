@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
-import { PanelAppError } from './errors.js'
+import { InvalidInput } from './errors.js'
 
 /* Picture files as the panel's app takes them: PNG or JPEG, named by their content. */
 
@@ -19,7 +19,7 @@ export interface CheckedImage {
  */
 export function checkImage(data: Uint8Array): CheckedImage {
   const mime = sniff(data)
-  if (!mime) throw new PanelAppError('only PNG and JPEG pictures are supported')
+  if (!mime) throw new InvalidInput('only PNG and JPEG pictures are supported')
   return { fileId: fileIdOf(data), ext: IMAGE_TYPES[mime]!, mime }
 }
 

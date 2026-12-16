@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Context } from '../lib/context.js'
 import { HelloSchema, isFreshWake } from '../lib/panel-app/protocol/hello.js'
 import { parseReport, REPORT_BYTES } from '../lib/panel-app/protocol/report.js'
-import { WIDGET } from '../lib/panel-app/packages.js'
+import { WIDGET } from '../lib/panel-app/store/package-repo.js'
 import type { Panel } from '../lib/panels/registry.js'
 
 /**

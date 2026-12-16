@@ -3,7 +3,7 @@ import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcConnectionE
 import type { Panel, PanelRegistry } from '../panels/registry.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
 import { Serial } from '../serial.js'
-import { PanelAppError } from './errors.js'
+import { NotReady } from './errors.js'
 import type { AppPackages } from './packages.js'
 import type { Timings } from './timings.js'
 import type { WakeOnLan } from './wake-on-lan.js'
@@ -27,7 +27,7 @@ export async function tryMdc<T>(run: () => Promise<T>): Promise<MdcOutcome<T>> {
   } catch (err) {
     if (err instanceof MdcConnectionError) return { ok: false, reason: 'unreachable', message: err.message }
     if (err instanceof MdcError) return { ok: false, reason: 'refused', message: err.message }
-    if (err instanceof PanelAppError) return { ok: false, reason: 'not-ready', message: err.message }
+    if (err instanceof NotReady) return { ok: false, reason: 'not-ready', message: err.message }
     throw err
   }
 }
@@ -63,7 +63,7 @@ export class PanelDevice {
 
   /** MDC needs the panel's PIN. */
   requirePin(panel: Panel): asserts panel is Panel & { pin: string } {
-    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
+    if (!panel.pin) throw new NotReady("set the panel's MDC PIN first")
   }
 
   /** The content source selected (two hex digits), 'unknown' when it cannot be read; a lost connection still throws. */
