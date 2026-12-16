@@ -1,5 +1,6 @@
 import type { Clock } from '../clock.js'
 import { toIso } from '../time.js'
+import type { PanelEvents } from './events.js'
 import { asPicture, checkImage } from './image-file.js'
 import type { PanelLog } from './store/panel-log.js'
 import type { PictureLibrary } from './picture-library.js'
@@ -17,8 +18,6 @@ import type { Timings } from './timings.js'
 export interface UrlPictureFetcherOptions {
   /** How a picture is downloaded; default: fetch, at most `fetch.maxBytes`. */
   download?: (url: string, signal: AbortSignal) => Promise<Uint8Array>
-  /** A download was stored: the pictures it replaced may go. */
-  stored: (panelId: string) => void
 }
 
 export class UrlPictureFetcher {
@@ -36,7 +35,8 @@ export class UrlPictureFetcher {
     private readonly clock: Clock,
     private readonly timings: Timings['fetch'],
     private readonly log: (panelId: string, message: string) => void,
-    private readonly options: UrlPictureFetcherOptions,
+    private readonly events: PanelEvents,
+    options: UrlPictureFetcherOptions = {},
   ) {
     this.download = options.download ?? ((url, signal) => downloadPicture(url, signal, timings.maxBytes))
   }
@@ -80,7 +80,7 @@ export class UrlPictureFetcher {
         })
         this.failedAt.delete(panelId, url)
         this.log(panelId, `downloaded ${url} (${data.length} bytes, picture ${picture.fileId})`)
-        this.options.stored(panelId)
+        this.events.emit({ type: 'urlPictureStored', panelId, url, fileId: picture.fileId })
       })
       .catch((err: Error) => {
         this.failedAt.set(panelId, url, this.clock.now())

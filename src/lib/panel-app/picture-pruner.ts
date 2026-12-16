@@ -11,7 +11,8 @@ import type { UrlPictureRepo } from './store/url-picture-repo.js'
  * Removes what no scheduler uses any more: pictures neither the configured
  * scheduler nor the one the panel still follows shows, url downloads for urls
  * no entry has, and rendered copies (also those of a picture in another
- * presentation). After every change that may leave some unused.
+ * presentation). After every change that may leave some unused (the events
+ * it follows are wired in panelApp()).
  */
 export class PicturePruner {
   constructor(

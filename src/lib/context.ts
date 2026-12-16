@@ -121,10 +121,7 @@ export function createContext(options: ContextOptions = {}): Context {
   }
 }
 
-/**
- * Wires the panel app's services, and at the end what follows which event.
- * (The `stored` callback breaks a cycle: pruning needs the downloads, which prune after a download.)
- */
+/** Wires the panel app's services, and at the end what follows which event. */
 export function panelApp(
   db: Db,
   dataDir: string,
@@ -144,11 +141,10 @@ export function panelApp(
   const transaction = transactionOf(db)
   const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock)
   const renders = new RenderCache(dataDir, pictures)
-  const prune = (panelId: string): void => pruner.prune(panelId)
   const schedulerRepo = new SchedulerRepo(db)
   const schedulers = new SchedulerEditor(schedulerRepo, transaction, pictures, clock, events)
   const downloads = new UrlPictureRepo(db)
-  const urls = new UrlPictureFetcher(downloads, transaction, pictures, panelLog, clock, timings.fetch, log, { download: options.download, stored: prune })
+  const urls = new UrlPictureFetcher(downloads, transaction, pictures, panelLog, clock, timings.fetch, log, events, { download: options.download })
   const pruner = new PicturePruner(panels, schedulerRepo, states, downloads, pictures, renders)
   const screen = new PanelScreen(pictures, downloads, timings.sleep)
   const wol = new WakeOnLan(
@@ -172,12 +168,16 @@ export function panelApp(
     events,
   )
   const device = new PanelDevice(panels, packages, wol, clock, timings, log, options.mdc)
-  const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, events, panelLog, pruner, clock, timings, log })
+  const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, events, panelLog, clock, timings, log })
   const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log })
 
-  // What follows what.
+  // What follows what (in this order).
+  // A picture no entry, download or panel uses any more goes (PicturePruner).
   events.on('schedulerChanged', (e) => pruner.prune(e.panelId))
+  events.on('nowEntryExpired', (e) => pruner.prune(e.panelId))
+  events.on('urlPictureStored', (e) => pruner.prune(e.panelId))
+  // A changed scheduler: what the panel needs now.
   events.on('schedulerChanged', (e) => void conversation.fetchDue(e.panelId)) // a new url entry's first picture, for the web UI
   events.on('schedulerChanged', async (e) => {
     const panel = panels.get(e.panelId)

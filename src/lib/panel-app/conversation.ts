@@ -10,7 +10,6 @@ import type { PanelDevice } from './panel-device.js'
 import type { PanelLog } from './store/panel-log.js'
 import type { Transaction } from './store/transaction.js'
 import type { PanelScreen } from './panel-screen.js'
-import type { PicturePruner } from './picture-pruner.js'
 import { type AnswerPicture, type NextAnswer, toWire } from './protocol/answer.js'
 import { formatGap, type Hello, isFreshWake } from './protocol/hello.js'
 import { type KnownReport, logChars, type Report, type ReportOf } from './protocol/report.js'
@@ -39,7 +38,6 @@ export interface ConversationParts {
   device: PanelDevice
   events: PanelEvents
   panelLog: PanelLog
-  pruner: PicturePruner
   clock: Clock
   timings: Timings
   log: (panelId: string, message: string) => void
@@ -143,7 +141,7 @@ export class AppConversation {
     })
     if (!ended) return
     this.p.log(panelId, 'the now picture gave way to the next image entry')
-    this.p.pruner.prune(panelId)
+    this.p.events.emit({ type: 'nowEntryExpired', panelId })
   }
 
   /** What a report the server understands changes. */

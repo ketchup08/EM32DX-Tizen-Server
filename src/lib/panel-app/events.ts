@@ -10,6 +10,10 @@ import type { Mode } from './battery.js'
 export type PanelEvent =
   /** The configured scheduler was edited (`what`: for the log, e.g. "a new scheduler entry"). */
   | { type: 'schedulerChanged'; panelId: string; what: string }
+  /** The now entry gave way to the next image entry: gone from the configured scheduler too. */
+  | { type: 'nowEntryExpired'; panelId: string }
+  /** A url entry's picture was downloaded and stored as the url's (the one before is no longer the url's). */
+  | { type: 'urlPictureStored'; panelId: string; url: string; fileId: string }
   /** The panel is `mode` since `at`: awake (it asked), or asleep in the network or with the Wi-Fi off. */
   | { type: 'panelModeChanged'; panelId: string; at: number; mode: Mode; onBattery: boolean }
   /** The app read the battery's level (on the charger: `onBattery` false). */
