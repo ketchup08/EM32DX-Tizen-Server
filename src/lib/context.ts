@@ -136,6 +136,7 @@ export function panelApp(
   const log = options.log ?? ((id, message) => console.log(`[panel ${id}] ${message}`))
   const clock = options.clock ?? systemClock
   const timings = withTimings(options.timings)
+  const events = new PanelEvents(log)
   const battery = new BatteryLog(new BatteryRepo(db))
   const packages = new AppPackages(new PackageRepo(db, dataDir), settings, certs, clock, log)
   const panelLog = new PanelLog(db, clock)
@@ -143,7 +144,6 @@ export function panelApp(
   const transaction = transactionOf(db)
   const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock)
   const renders = new RenderCache(dataDir, pictures)
-  const events = new PanelEvents(log)
   const prune = (panelId: string): void => pruner.prune(panelId)
   const schedulerRepo = new SchedulerRepo(db)
   const schedulers = new SchedulerEditor(schedulerRepo, transaction, pictures, clock, events)
@@ -169,10 +169,10 @@ export function panelApp(
     clock,
     timings.wake,
     log,
-    battery,
+    events,
   )
   const device = new PanelDevice(panels, packages, wol, clock, timings, log, options.mdc)
-  const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, battery, panelLog, pruner, clock, timings, log })
+  const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, events, panelLog, pruner, clock, timings, log })
   const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log })
 
@@ -183,6 +183,11 @@ export function panelApp(
     const panel = panels.get(e.panelId)
     if (panel) await wol.wakeForChange(panel, e.what)
   })
+  // The battery estimate learns what the panel does (battery.ts).
+  events.on('panelModeChanged', (e) => battery.track(e.panelId, e.at, e.mode, e.onBattery))
+  events.on('levelRead', (e) => battery.note(e.panelId, e.at, e.level, e.onBattery))
+  events.on('pictureDrawn', (e) => battery.drew(e.panelId))
+  events.on('wokenForChange', (e) => battery.sent(e.panelId, e.at))
 
   return { clock, timings, battery, packages, panelLog, states, events, pictures, renders, schedulers, urls, screen, wol, device, conversation, status, installer }
 }

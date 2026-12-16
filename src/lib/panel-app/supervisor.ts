@@ -1,3 +1,4 @@
+import type { AppState } from '../api-schemas.js'
 import type { Panel, PanelRegistry } from '../panels/registry.js'
 import { toIso } from '../time.js'
 import type { PanelApp } from '../context.js'
@@ -29,7 +30,7 @@ import type { Timings } from './timings.js'
  */
 
 /** What the supervisor works with of the panel's app. */
-export type SupervisorParts = Pick<PanelApp, 'clock' | 'timings' | 'battery' | 'packages' | 'states' | 'device' | 'wol' | 'installer' | 'status'>
+export type SupervisorParts = Pick<PanelApp, 'clock' | 'timings' | 'events' | 'packages' | 'states' | 'device' | 'wol' | 'installer' | 'status'>
 
 export interface SupervisorOptions {
   log?: (panelId: string, message: string) => void
@@ -260,14 +261,7 @@ export class Supervisor {
       this.log(panel.id, `could not put the panel to sleep: ${down.message}`)
       return
     }
-    const state = this.app.states.update(panel.id, (s) => {
-      s.asleep = true
-      s.standby = false
-      s.wakes = s.wakes.filter((a) => Date.parse(a) > t)
-      s.wakeAt = s.wakes[0] ?? null
-      s.sleptAt = toIso(t)
-    })
-    this.app.battery.track(panel.id, t, 'deep', state.charging === false)
+    const state = this.sleptDeep(panel, t, { told: true, since: t })
     this.log(panel.id, `the app stays stuck after a reinstall: the panel sleeps deeply now and boots afresh at its next alarm (${state.wakeAt}) or the button`)
   }
 
@@ -279,17 +273,27 @@ export class Supervisor {
    * button wake it, and the server looks for it over MDC to start the app.
    */
   private fellAsleep(panel: Panel, t: number): void {
+    // Since it was last heard from, at the latest: when exactly it went down is not known.
+    const heard = this.app.states.runtime(panel.id).heardAt
+    const state = this.sleptDeep(panel, t, { told: false, since: heard !== null && heard <= t ? heard : t })
+    this.log(panel.id, `the app fell silent and the panel does not answer: asleep by itself with the Wi-Fi off, until ${state.wakeAt ?? 'the button'}`)
+  }
+
+  /**
+   * The panel sleeps with the Wi-Fi off (`since`), until its next alarm still
+   * to come at `t`. `told`: the server put it down now (sleptAt); else it went
+   * down by itself, when exactly is not known.
+   */
+  private sleptDeep(panel: Panel, t: number, { told, since }: { told: boolean; since: number }): AppState {
     const state = this.app.states.update(panel.id, (s) => {
       s.asleep = true
       s.standby = false
       s.wakes = s.wakes.filter((a) => Date.parse(a) > t)
       s.wakeAt = s.wakes[0] ?? null
-      s.sleptAt = null // down already: the panel did not answer
+      s.sleptAt = told ? toIso(t) : null
     })
-    // Since it was last heard from, at the latest: when exactly it went down is not known.
-    const heard = this.app.states.runtime(panel.id).heardAt
-    this.app.battery.track(panel.id, heard !== null && heard <= t ? heard : t, 'deep', state.charging === false)
-    this.log(panel.id, `the app fell silent and the panel does not answer: asleep by itself with the Wi-Fi off, until ${state.wakeAt ?? 'the button'}`)
+    this.app.events.emit({ type: 'panelModeChanged', panelId: panel.id, at: since, mode: 'deep', onBattery: state.charging === false })
+    return state
   }
 }
 

@@ -3,8 +3,8 @@ import type { Clock } from '../clock.js'
 import type { Panel } from '../panels/registry.js'
 import type { Rotation } from '../rotation.js'
 import { toIso } from '../time.js'
-import type { BatteryLog } from './battery-log.js'
 import { decideNext, withDecision, withHello } from './decide.js'
+import type { PanelEvents } from './events.js'
 import { CODE_VERSION, type AppPackages } from './packages.js'
 import type { PanelDevice } from './panel-device.js'
 import type { PanelLog } from './store/panel-log.js'
@@ -37,7 +37,7 @@ export interface ConversationParts {
   urls: UrlPictureFetcher
   downloads: UrlPictureRepo
   device: PanelDevice
-  battery: BatteryLog
+  events: PanelEvents
   panelLog: PanelLog
   pruner: PicturePruner
   clock: Clock
@@ -60,7 +60,7 @@ export class AppConversation {
 
   /** What the app shows and does next; it asked, so it is awake. */
   answer(panel: Panel, hello: Hello, now = this.p.clock.now()): NextAnswer {
-    const { packages, states, battery, log, timings } = this.p
+    const { packages, states, events, log, timings } = this.p
     packages.ensure(panel)
     // The app reads the screen's rotation itself: pictures are laid out for it.
     const rotation = rotationOf(hello.orientation)
@@ -78,8 +78,8 @@ export class AppConversation {
     states.runtime(panel.id).asked(now)
     // Awake (a wake, after a sleep), and the level it read; on the charger the run on battery ends.
     const onBattery = asked.charging === false
-    battery.track(panel.id, now, 'awake', onBattery)
-    if (hello.battery !== undefined) battery.note(panel.id, now, hello.battery, onBattery)
+    events.emit({ type: 'panelModeChanged', panelId: panel.id, at: now, mode: 'awake', onBattery })
+    if (hello.battery !== undefined) events.emit({ type: 'levelRead', panelId: panel.id, at: now, level: hello.battery, onBattery })
 
     // From this question on the panel follows the configured scheduler: a copy goes into its state.
     // Just woken (or started): an entry due within the early window is this wake's (timeline.ts).
@@ -112,7 +112,7 @@ export class AppConversation {
     )
     this.commit(panel.id, withDecision({ ...asked, scheduler }, decision, now), ended)
     if (decision.action === 'reboot') log(panel.id, `app ${hello.build} reboots the panel to install ${decision.version}`)
-    if (decision.action === 'sleep') battery.track(panel.id, now, decision.standby ? 'standby' : 'deep', onBattery)
+    if (decision.action === 'sleep') events.emit({ type: 'panelModeChanged', panelId: panel.id, at: now, mode: decision.standby ? 'standby' : 'deep', onBattery })
     return toWire(decision, picture, { code: CODE_VERSION, pollS: timings.answer.pollS })
   }
 
@@ -162,7 +162,7 @@ export class AppConversation {
         return
       case 'shown':
         states.update(panelId, (s) => (s.shown = report.file_id))
-        this.p.battery.drew(panelId)
+        this.p.events.emit({ type: 'pictureDrawn', panelId, fileId: report.file_id })
         return
       case 'clock':
         this.noteClock(panelId, report, now)

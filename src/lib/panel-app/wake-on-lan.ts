@@ -1,6 +1,6 @@
 import type { Cancel, Clock } from '../clock.js'
 import type { Panel } from '../panels/registry.js'
-import type { BatteryLog } from './battery-log.js'
+import type { PanelEvents } from './events.js'
 import { PanelAppError } from './errors.js'
 import type { Timings } from './timings.js'
 
@@ -62,7 +62,7 @@ export class WakeOnLan {
     private readonly clock: Clock,
     private readonly timings: Timings['wake'],
     private readonly log: (panelId: string, message: string) => void,
-    private readonly battery: BatteryLog,
+    private readonly events: PanelEvents,
   ) {}
 
   /** Magic packets to the panel at `mac`, replacing a burst going on for it. */
@@ -131,7 +131,7 @@ export class WakeOnLan {
       delayMs: this.watch.downIn(panel.id),
       stillWanted: () => this.watch.contacts(panel.id) === contacts && this.watch.inStandby(panel.id) && this.watch.pending(panel.id),
     }).started
-    if (sent && extra) this.battery.sent(panel.id, this.clock.now())
+    if (sent && extra) this.events.emit({ type: 'wokenForChange', panelId: panel.id, at: this.clock.now() })
     return sent
   }
 

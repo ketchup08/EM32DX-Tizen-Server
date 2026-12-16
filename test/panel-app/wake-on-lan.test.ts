@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
-import type { BatteryLog } from '../../src/lib/panel-app/battery-log.js'
+import { PanelEvents } from '../../src/lib/panel-app/events.js'
 import { TIMINGS } from '../../src/lib/panel-app/timings.js'
 import { WakeOnLan, type WakeWatch } from '../../src/lib/panel-app/wake-on-lan.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
@@ -152,7 +152,7 @@ describe('the burst', () => {
       sent.push(clock.now())
     }
     const watch = {} as WakeWatch // burst() asks nothing of the app
-    const wol = new WakeOnLan(send, watch, clock, TIMINGS.wake, (_, m) => void logs.push(m), {} as BatteryLog)
+    const wol = new WakeOnLan(send, watch, clock, TIMINGS.wake, (_, m) => void logs.push(m), new PanelEvents())
     return { wol, clock, sent, logs }
   }
 
