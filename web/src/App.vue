@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import { connected } from './live'
+</script>
+
 <template>
   <nav>
     <RouterLink to="/">Home</RouterLink>
@@ -5,6 +9,12 @@
     <RouterLink to="/certificates">Certificates</RouterLink>
     <RouterLink to="/about">About</RouterLink>
     <a href="/docs">API docs</a>
+    <span
+      class="live"
+      :class="connected ? 'live-on' : 'live-off'"
+      :title="connected ? 'Connected: updates come in live' : 'Reconnecting…'"
+      >{{ connected ? 'live' : 'reconnecting…' }}</span
+    >
   </nav>
   <main>
     <RouterView />
@@ -24,6 +34,26 @@ nav {
 }
 nav a.router-link-active {
   font-weight: bold;
+}
+nav .live {
+  margin-left: auto;
+  align-self: center;
+  font-size: 0.85em;
+}
+nav .live::before {
+  content: '';
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  margin-right: 0.4em;
+  vertical-align: baseline;
+}
+nav .live-on::before {
+  background: #0a0;
+}
+nav .live-off::before {
+  background: #a00;
 }
 nav a[href='#/'].router-link-active:not(.router-link-exact-active) {
   font-weight: normal;

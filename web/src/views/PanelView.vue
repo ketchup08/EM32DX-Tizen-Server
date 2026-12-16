@@ -20,6 +20,7 @@ import PanelForm from '../components/PanelForm.vue'
 import PreviewImage from '../components/PreviewImage.vue'
 import RenderOptionsForm from '../components/RenderOptionsForm.vue'
 import SchedulerForm from '../components/SchedulerForm.vue'
+import { onLiveUpdate } from '../live'
 import { canonical } from '../../../src/lib/canonical'
 import { layered, showRaw, valueAt } from '../render-options'
 
@@ -138,12 +139,20 @@ function remove() {
   })
 }
 
-let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  load()
-  timer = setInterval(load, 15_000)
+// What happens on this panel reloads it (several events can come at once: one reload, once they settle);
+// a (re)connection reloads too, in case events went by while it was down.
+let reloadTimer: ReturnType<typeof setTimeout> | undefined
+const stopLive = onLiveUpdate((u) => {
+  if (u !== 'hello' && u.panelId !== props.id) return
+  clearTimeout(reloadTimer)
+  reloadTimer = setTimeout(load, 300)
 })
-onUnmounted(() => clearInterval(timer))
+
+onMounted(load)
+onUnmounted(() => {
+  stopLive()
+  clearTimeout(reloadTimer)
+})
 </script>
 
 <template>

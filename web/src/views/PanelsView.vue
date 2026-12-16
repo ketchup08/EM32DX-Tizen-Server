@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { api, type PanelWithStatus, type Settings, when } from '../api'
 import PanelForm from '../components/PanelForm.vue'
+import { onLiveUpdate } from '../live'
 
 const panels = ref<PanelWithStatus[]>([])
 const settings = ref<Settings | null>(null)
@@ -36,7 +37,18 @@ function state(p: PanelWithStatus): string {
   return 'awake'
 }
 
+// Events from any panel touch this list (several can come at once: one reload, once they settle).
+let reloadTimer: ReturnType<typeof setTimeout> | undefined
+const stopLive = onLiveUpdate(() => {
+  clearTimeout(reloadTimer)
+  reloadTimer = setTimeout(load, 300)
+})
+
 onMounted(load)
+onUnmounted(() => {
+  stopLive()
+  clearTimeout(reloadTimer)
+})
 </script>
 
 <template>
