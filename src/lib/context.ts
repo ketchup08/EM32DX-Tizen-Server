@@ -31,6 +31,7 @@ import { UrlPictureFetcher } from './panel-app/pictures/url-pictures.js'
 import { WakeOnLan } from './panel-app/device/wake-on-lan.js'
 import { PanelRegistry } from './panels/registry.js'
 import { Settings } from './settings.js'
+import { WebSocketHub } from './websocket/hub.js'
 
 /** The panels' own app (src/lib/panel-app), one service per job; built by panelApp() below. */
 export interface PanelApp {
@@ -69,6 +70,8 @@ export interface PanelApp {
   status: PanelStatus
   /** Getting the app onto a panel. */
   installer: AppInstaller
+  /** What happened, out to the WebSocket clients connected at /ws. */
+  websocket: WebSocketHub
 }
 
 /** Everything the routes work with; one per server (and one per test). */
@@ -175,6 +178,7 @@ export function panelApp(
   const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, events, panelLog, clock, timings, log })
   const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log })
+  const websocket = new WebSocketHub()
 
   // What follows what (in this order).
   // A picture no entry, download or panel uses any more goes (PicturePruner).
@@ -192,6 +196,8 @@ export function panelApp(
   events.on('levelRead', (e) => battery.note(e.panelId, e.at, e.level, e.onBattery))
   events.on('pictureDrawn', (e) => battery.drew(e.panelId))
   events.on('wokenForChange', (e) => battery.sent(e.panelId, e.at))
+  // Every event also goes out to the WebSocket clients connected at /ws.
+  websocket.subscribe(events)
 
-  return { clock, timings, battery, packages, panelLog, states, events, pictures, renderSpecs, renders, schedulers, urls, screen, wol, device, conversation, status, installer }
+  return { clock, timings, battery, packages, panelLog, states, events, pictures, renderSpecs, renders, schedulers, urls, screen, wol, device, conversation, status, installer, websocket }
 }

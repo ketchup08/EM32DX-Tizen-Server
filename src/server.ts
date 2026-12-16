@@ -30,7 +30,47 @@ export function createApp(ctx: Context) {
 
   app.doc31('/openapi.json', {
     openapi: '3.1.0',
-    info: { title: 'EM32DX Tizen Server', version: '0.0.1' },
+    info: {
+      title: 'EM32DX Tizen Server',
+      version: '0.0.1',
+      // OpenAPI has no representation for a WebSocket endpoint, so the one
+      // the server speaks (src/lib/websocket/hub.ts) is described here;
+      // Scalar shows the description above the operations.
+      description: `
+## WebSocket \`/ws\`
+
+Live panel events, pushed over a WebSocket connection at the same host and
+port as this API (\`ws://<host>/ws\`). Connect and stay connected; there is no
+handshake beyond opening the connection. Every message is a JSON object with a
+\`type\`; every event carries the \`panelId\` it happened on. The server sends, it
+never asks — messages from the client are ignored.
+
+On connect the server sends one message:
+
+\`\`\`json
+{ "at": "2026-12-16T23:00:00.000Z", "type": "hello" }
+\`\`\`
+
+After that, one message per event:
+
+| \`type\` | Fields | Meaning |
+| --- | --- | --- |
+| \`schedulerChanged\` | \`what\` | The configured scheduler was edited (\`what\` says what) |
+| \`nowEntryExpired\` | — | The now entry gave way to the next entry |
+| \`urlPictureStored\` | \`url\`, \`fileId\` | A url entry's picture was downloaded and stored |
+| \`panelModeChanged\` | \`at\`, \`mode\`, \`onBattery\` | The panel is awake, asleep in the network, or asleep with the Wi-Fi off |
+| \`levelRead\` | \`at\`, \`level\`, \`onBattery\` | The app read the battery's level |
+| \`pictureDrawn\` | \`fileId\` | The panel drew a picture |
+| \`wokenForChange\` | \`at\` | Magic packets went out for a changed scheduler |
+
+Example — two events after the hello:
+
+\`\`\`json
+{ "type": "levelRead", "panelId": "3f9a1c0b2e", "at": 1765926000000, "level": 82, "onBattery": true }
+{ "type": "pictureDrawn", "panelId": "3f9a1c0b2e", "fileId": "3f2a9c0d1e4b5a6c" }
+\`\`\`
+`,
+    },
   })
 
   app.get('/docs', Scalar({ url: '/openapi.json', showDeveloperTools: 'never', operationTitleSource: 'path' }))

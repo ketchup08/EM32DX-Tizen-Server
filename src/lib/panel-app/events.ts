@@ -25,10 +25,12 @@ export type PanelEvent =
 
 export type PanelEventType = PanelEvent['type']
 export type PanelEventOf<T extends PanelEventType> = Extract<PanelEvent, { type: T }>
+
 type Subscriber<T extends PanelEventType> = (e: PanelEventOf<T>) => void | Promise<void>
 
 export class PanelEvents {
   private readonly subscribers = new Map<PanelEventType, Subscriber<PanelEventType>[]>()
+  private readonly anySubscribers: ((e: PanelEvent) => void | Promise<void>)[] = []
 
   /** A subscriber's error, sync or async, goes here and does not stop the others. */
   constructor(private readonly log: (panelId: string, message: string) => void = () => {}) {}
@@ -38,12 +40,17 @@ export class PanelEvents {
     this.subscribers.set(type, [...(this.subscribers.get(type) ?? []), fn as unknown as Subscriber<PanelEventType>])
   }
 
+  /** `fn` runs on every event, whatever its type, after the type's own subscribers. */
+  onAny(fn: (e: PanelEvent) => void | Promise<void>): void {
+    this.anySubscribers.push(fn)
+  }
+
   /**
    * Runs the subscribers in order: up to its first `await`, each runs before
    * emit returns; what an async one does after that is not waited for.
    */
   emit<T extends PanelEventType>(e: PanelEventOf<T>): void {
-    for (const fn of this.subscribers.get(e.type) ?? []) {
+    const run = (fn: (e: PanelEvent) => void | Promise<void>) => {
       const failed = (err: unknown) => this.log(e.panelId, `after ${e.type}: ${(err as Error).message}`)
       try {
         const done = fn(e)
@@ -52,5 +59,7 @@ export class PanelEvents {
         failed(err)
       }
     }
+    for (const fn of this.subscribers.get(e.type) ?? []) run(fn)
+    for (const fn of this.anySubscribers) run(fn)
   }
 }

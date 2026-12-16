@@ -10,7 +10,9 @@ app.use('/assets/*', serveStatic({ root: publicDir }))
 const port = Number(process.env.PORT ?? 37291)
 if (!ctx.settings.publicUrl) console.warn('PUBLIC_URL is not set: panels cannot be installed until it is.')
 
-serve({ fetch: app.fetch, port }, (info) => {
+const server = serve({ fetch: app.fetch, port }, (info) => {
   console.log(`Server listening on http://localhost:${info.port}`)
   console.log(`API docs:          http://localhost:${info.port}/docs`)
 })
+// The WebSocket clients (/ws): their upgrades go to the hub, not to Hono.
+ctx.websocket.attach(server)
