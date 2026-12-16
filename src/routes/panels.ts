@@ -30,6 +30,8 @@ const errors = {
 }
 
 const tags = ['panels']
+const schedulerTags = ['scheduler']
+const previewTags = ['preview']
 
 const listPanels = createRoute({
   method: 'get',
@@ -78,7 +80,8 @@ const deletePanel = createRoute({
 const installApp = createRoute({
   method: 'post',
   path: '/{id}/install',
-  summary: "Initialize the panel: point its launcher at the app and start it (installs it when the panel's version differs)",
+  summary: 'Initialize the panel',
+  description: "Point its launcher at the app and start it; installs the app first when the panel's version differs.",
   tags,
   request: { params: Id },
   responses: { 200: json(AppStatus, 'Installed and started'), 502: json(ErrorSchema, 'The panel did not answer over MDC'), ...errors },
@@ -87,7 +90,8 @@ const installApp = createRoute({
 const readRotation = createRoute({
   method: 'post',
   path: '/{id}/rotation/read',
-  summary: "Read the screen's rotation over MDC (wakes the panel when its MAC is known)",
+  summary: "Read the screen's rotation",
+  description: 'Reads it over MDC, waking the panel first when its MAC is known.',
   tags,
   request: { params: Id },
   responses: { 200: json(PanelWithStatus, 'Read and stored'), 502: json(ErrorSchema, 'The panel did not answer over MDC'), ...errors },
@@ -96,7 +100,8 @@ const readRotation = createRoute({
 const wakePanel = createRoute({
   method: 'post',
   path: '/{id}/wake',
-  summary: 'Wake the panel: Wake-on-LAN magic packets until its app asks (needs its MAC, read at install, and network standby on)',
+  summary: 'Wake the panel',
+  description: 'Send Wake-on-LAN magic packets until its app asks. Needs its MAC (read at install) and network standby on.',
   tags,
   request: { params: Id },
   responses: { 200: json(PanelWithStatus, 'Magic packets going out'), ...errors },
@@ -105,7 +110,8 @@ const wakePanel = createRoute({
 const setRotation = createRoute({
   method: 'put',
   path: '/{id}/rotation',
-  summary: "Turn the screen over MDC: landscape (0, 180) or portrait (90, 270); the panel draws its picture again",
+  summary: "Turn the screen",
+  description: 'Over MDC: landscape (0, 180) or portrait (90, 270). The panel draws its picture again.',
   tags,
   request: { params: Id, body: { required: true, content: { 'application/json': { schema: RotationInput } } } },
   responses: { 200: json(PanelWithStatus, 'Set, read back and stored'), 502: json(ErrorSchema, 'The panel did not answer over MDC'), ...errors },
@@ -128,12 +134,13 @@ const withPictures = <T extends z.ZodType>(schema: T, field: string, what: strin
 const setScheduler = createRoute({
   method: 'put',
   path: '/{id}/scheduler',
-  summary: 'Set how the panel sleeps and what wakes it (entries with a cron expression each), with the new pictures its entries show',
+  summary: 'Set the scheduler',
   description:
+    'How the panel sleeps and what wakes it: entries with a cron expression each, with the new pictures they show. ' +
     'JSON when no entry gets a new picture. Otherwise multipart: the scheduler as JSON in the field `scheduler`, and the new ' +
     'pictures (PNG or JPEG) as `pictures` files; an image or now entry shows one of them with `upload`, its index. The ' +
     'entries replace all there were (with new ids). Everything is checked before anything is stored.',
-  tags,
+  tags: schedulerTags,
   request: { params: Id, body: withPictures(SchedulerInput, 'scheduler', 'The scheduler (SchedulerInput)') },
   responses: { 200: json(PanelWithStatus, 'Saved; the panel follows it from its next question'), ...errors },
 })
@@ -149,7 +156,7 @@ const addEntry = createRoute({
   path: '/{id}/scheduler/entries',
   summary: 'Add one scheduler entry, at the end',
   description: entryDescription,
-  tags,
+  tags: schedulerTags,
   request: { params: Id, body: withPictures(EntryInput, 'entry', 'The entry (EntryInput)') },
   responses: { 201: json(SchedulerEntry, 'Added; the panel follows it from its next question'), ...errors },
 })
@@ -159,7 +166,7 @@ const updateEntry = createRoute({
   path: '/{id}/scheduler/entries/{entryId}',
   summary: 'Change one scheduler entry, in its place',
   description: entryDescription,
-  tags,
+  tags: schedulerTags,
   request: { params: EntryId, body: withPictures(EntryInput, 'entry', 'The entry (EntryInput)') },
   responses: { 200: json(SchedulerEntry, 'Changed; the panel follows it from its next question'), ...errors },
 })
@@ -168,7 +175,7 @@ const removeEntry = createRoute({
   method: 'delete',
   path: '/{id}/scheduler/entries/{entryId}',
   summary: 'Remove one scheduler entry',
-  tags,
+  tags: schedulerTags,
   request: { params: EntryId },
   responses: { 204: { description: 'Removed' }, ...errors },
 })
@@ -205,9 +212,9 @@ const previewDescription =
 const previewStored = createRoute({
   method: 'get',
   path: '/{id}/preview/{fileId}',
-  summary: "A preview of one of the panel's pictures (or a default one), with render options",
-  description: previewDescription,
-  tags,
+  summary: 'Preview a stored picture',
+  description: `A preview of one of the panel's pictures, or a default one, with render options. ${previewDescription}`,
+  tags: previewTags,
   request: { params: FileId, query: PreviewOptions },
   responses: { 200: JPEG, 404: json(ErrorSchema, 'No such panel or picture'), 422: json(ErrorSchema, 'Invalid input') },
 })
@@ -215,9 +222,9 @@ const previewStored = createRoute({
 const previewNew = createRoute({
   method: 'post',
   path: '/{id}/preview',
-  summary: 'A preview of a new picture, not stored, with render options',
-  description: `${previewDescription} The picture (PNG or JPEG) comes as the form field \`file\`, the options as the other fields.`,
-  tags,
+  summary: 'Preview a new picture',
+  description: `A preview of a new picture, kept nowhere, with render options. ${previewDescription} The picture (PNG or JPEG) comes as the form field \`file\`, the options as the other fields.`,
+  tags: previewTags,
   request: {
     params: Id,
     body: {

@@ -9,7 +9,8 @@ const tags = ['certificates']
 const getCertificates = createRoute({
   method: 'get',
   path: '/',
-  summary: 'The signing certificates and which panels they cover',
+  summary: 'List signing certificates',
+  description: 'The signing certificates and which panels they cover.',
   tags,
   responses: { 200: json(Certificates, 'Certificates') },
 })
@@ -17,7 +18,8 @@ const getCertificates = createRoute({
 const upload = createRoute({
   method: 'put',
   path: '/',
-  summary: 'Upload author.p12 and distributor.p12 from a Tizen Studio certificate profile',
+  summary: 'Upload new certificates',
+  description: 'Send author.p12 and distributor.p12 from a Tizen Studio certificate profile, with the password.',
   tags,
   request: {
     body: {

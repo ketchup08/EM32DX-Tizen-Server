@@ -33,7 +33,7 @@ export function createApp(ctx: Context) {
     info: { title: 'EM32DX Tizen Server', version: '0.0.1' },
   })
 
-  app.get('/docs', Scalar({ url: '/openapi.json', showDeveloperTools: 'never' }))
+  app.get('/docs', Scalar({ url: '/openapi.json', showDeveloperTools: 'never', operationTitleSource: 'path' }))
   return app
 }
 

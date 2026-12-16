@@ -6,7 +6,7 @@ import { createRouter } from '../lib/router.js'
 const listOptions = createRoute({
   method: 'get',
   path: '/',
-  summary: 'The render options: what panels, entries and previews may set',
+  summary: 'List the render options',
   description:
     "Each option the render tasks declare, with its type, range, default and where it may be set. RenderOptions are overrides of these, by their keys' parts: " +
     '`layout.mat.colour` is `{ "layout": { "mat": { "colour": … } } }`.',
