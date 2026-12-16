@@ -1,14 +1,15 @@
 import type { MatColour } from '../presentation.js'
 import type { Rgb } from './colour.js'
+import type { Options, Target, ValuesOf } from './options.js'
 
 /*
  * A picture is rendered by a pipeline: tasks run in order on one Render,
- * each doing one thing to it (Frame's imaging/pipeline.py). The first lays
- * the picture out (fill or mat), the last encodes the file.
+ * each doing one thing to it (Frame's imaging/pipeline.py), each with the
+ * options it declares (options.ts). The first lays the picture out (fill or
+ * mat), the last encodes the file.
  */
 
-/** Who the file is for: the panel (graded for its inks), or a view of it in the web UI. */
-export type Target = 'panel' | 'view'
+export type { Target } from './options.js'
 
 export interface Window {
   x: number
@@ -54,7 +55,25 @@ export interface Render {
   jpeg: Buffer | null
 }
 
-export type Task = (render: Render) => void | Promise<void>
+/**
+ * One step of the pipeline: the options it reads (its values come as
+ * `values`, under its name: `sharpen.amount`), the targets it runs for, and
+ * what it does. A choice between tasks (choose.ts) has `variants`, each
+ * variant's values under its name (`layout.mat.colour`).
+ */
+export interface Task<O extends Options = Options, V = ValuesOf<O>> {
+  name: string
+  targets: readonly Target[]
+  options: O
+  variants?: Readonly<Record<string, AnyTask>>
+  apply(render: Render, values: V): void | Promise<void>
+}
+
+/** Any task, whatever its values (a pipeline mixes them). */
+export type AnyTask = Task<Options, any>
+
+/** A task, its name kept as a literal type (for the pipeline's values) and its values typed by its options. */
+export const task = <const N extends string, O extends Options>(t: Task<O> & { name: N }): Task<O> & { name: N } => t
 
 export function newRender(source: Uint8Array, target: Target, width: number, height: number): Render {
   return {
@@ -69,11 +88,6 @@ export function newRender(source: Uint8Array, target: Target, width: number, hei
     lift: null,
     jpeg: null,
   }
-}
-
-export async function runPipeline(tasks: readonly Task[], render: Render): Promise<Render> {
-  for (const task of tasks) await task(render)
-  return render
 }
 
 /** Each pixel of the screen outside the window (the mat's own pixels). */

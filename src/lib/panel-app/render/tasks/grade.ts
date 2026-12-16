@@ -1,5 +1,7 @@
 import { clamp01, oklab, oklabToLinear, type Rgb, smoothstep } from '../colour.js'
-import type { Task } from '../pipeline.js'
+import { z } from 'zod'
+import { option, type RenderOption } from '../options.js'
+import { task } from '../pipeline.js'
 
 /** Frame's ToneSettings (imaging/tone.py), the fields its panel passthrough uses. */
 export interface Tone {
@@ -17,23 +19,6 @@ export interface Tone {
   temperature: number
 }
 
-/**
- * Frame's "photo" preset (imaging/pipeline.py): the panel's own mapping
- * turns light, slightly coloured areas into blue and green dots and its greys
- * lean green, so light parts go to paper white and are muted, and greys are
- * nudged towards magenta and a little cooler; a touch more contrast and colour.
- */
-export const PHOTO: Tone = {
-  gamma: 1,
-  shadows: 0,
-  highlights: 0,
-  contrast: 1.05,
-  saturation: 1.05,
-  whitePoint: 0.93,
-  highlightChroma: 0.55,
-  tint: 0.006,
-  temperature: -0.003,
-}
 /** Light parts (for highlightChroma): a ramp in OKLab L. */
 const HIGHLIGHT_RAMP = [0.55, 0.9] as const
 /** Greys get the full tint, fading out by this chroma. */
@@ -57,15 +42,36 @@ function liftTone(k: number): Tone {
 }
 const NEUTRAL: Tone = { gamma: 1, shadows: 0, highlights: 0, contrast: 1, saturation: 1, whitePoint: 1, highlightChroma: 1, tint: 0, temperature: 0 }
 
+/** A tone setting, for the panel and the entry; `contrast` and `saturation` behind "Advanced", the rest over the API. */
+const tone = (label: string, min: number, max: number, value: number, description?: string, ui: 'advanced' | 'api' = 'api'): RenderOption<z.ZodNumber> =>
+  option({ label, description, schema: z.number().min(min).max(max), default: value, levels: ['panel', 'entry'], ui })
+
 /**
  * Grades the picture for the panel (Frame's grade_for_panel): adjusts it,
  * and leaves range, gamut and dithering to the panel. The room's lift (the
  * lift task) goes first, each pixel taking its share.
+ *
+ * The defaults are Frame's "photo" preset (imaging/pipeline.py): the panel's own mapping
+ * turns light, slightly coloured areas into blue and green dots and its greys
+ * lean green, so light parts go to paper white and are muted, and greys are
+ * nudged towards magenta and a little cooler; a touch more contrast and colour.
  */
-export const grade =
-  (tone: Tone = PHOTO): Task =>
-  (render) =>
-    gradeForPanel(render.picture.data, tone, render.lift)
+export const grade = task({
+  name: 'grade',
+  targets: ['panel'],
+  options: {
+    gamma: tone('Gamma', 0.2, 5, 1),
+    shadows: tone('Shadows', -1, 1, 0),
+    highlights: tone('Highlights', -1, 1, 0),
+    contrast: tone('Contrast', 0.5, 2, 1.05, undefined, 'advanced'),
+    saturation: tone('Saturation', 0, 2, 1.05, undefined, 'advanced'),
+    whitePoint: tone('White point', 0.5, 1, 0.93, 'Source lightness that becomes paper white'),
+    highlightChroma: tone('Colour in light parts', 0, 1, 0.55, 'Below 1 keeps the panel from dotting them blue and green'),
+    tint: tone('Tint on greys', -0.1, 0.1, 0.006, "OKLab a shift: against the panel's lean to green"),
+    temperature: tone('Temperature on greys', -0.1, 0.1, -0.003, 'OKLab b shift'),
+  },
+  apply: (render, values) => gradeForPanel(render.picture.data, values, render.lift),
+})
 
 export function gradeForPanel(data: Float32Array, s: Tone, lift: { amount: number; weight: Float32Array } | null = null): void {
   const lab: Rgb = [0, 0, 0]

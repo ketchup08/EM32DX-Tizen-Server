@@ -1,13 +1,13 @@
-import type { MatColour, MatConfig } from '../../presentation.js'
+import { z } from 'zod'
+import { MARGIN_MM, MAT_COLOURS, type MatColour } from '../../presentation.js'
 import { linearOf, type Rgb, toward } from '../colour.js'
 import { perceivedLinear } from '../inks.js'
-import type { Task, Window } from '../pipeline.js'
+import { option } from '../options.js'
+import { task, type Window } from '../pipeline.js'
 import { decode, scaled } from '../resample.js'
 
 /** The EM32DX's pixel pitch: the passe-partout is set in millimetres. */
 export const PIXEL_PITCH_MM = 0.272
-/** The window's bevel, as a share of the screen's short side. */
-export const BEVEL = 0.006
 
 const WHITE: Rgb = [1, 1, 1]
 const BLACK: Rgb = [0, 0, 0]
@@ -82,9 +82,31 @@ export function eachBevel(width: number, height: number, win: Window, bevel: num
  * bevel shaded on the left and top, lit on the right and bottom (the light
  * comes from the upper left). The board in the target's colours.
  */
-export const mat =
-  ({ colour, margin }: MatConfig): Task =>
-  async (render) => {
+export const mat = task({
+  name: 'mat',
+  targets: ['panel', 'view'],
+  options: {
+    colour: option({ label: 'Colour', description: "The passe-partout's colour", schema: z.enum(MAT_COLOURS), default: 'white', levels: ['entry'], ui: 'main' }),
+    margin: option({
+      label: 'Width',
+      unit: 'mm',
+      description: "The passe-partout's width at its narrowest (the window keeps the picture's shape)",
+      schema: z.number().min(MARGIN_MM.min).max(MARGIN_MM.max),
+      default: MARGIN_MM.default,
+      levels: ['entry'],
+      ui: 'main',
+    }),
+    bevel: option({
+      label: 'Bevel',
+      description: "The window's bevel, as a share of the screen's short side (at least 3 pixels)",
+      schema: z.number().min(0).max(0.05),
+      default: 0.006,
+      levels: ['panel', 'entry'],
+      ui: 'api',
+    }),
+  },
+  apply: async (render, values) => {
+    const { colour, margin } = values
     const { width, height } = render
     const picture = await decode(render.source)
     const win = matWindow(picture, render, margin)
@@ -96,8 +118,9 @@ export const mat =
     for (let p = 0; p < width * height; p++) data.set(board, p * 3)
     const [lit, shaded] =
       colour === 'black' ? [toward(board, white, BLACK_CORE.lit), toward(board, white, BLACK_CORE.shaded)] : [toward(board, white, 0.2), toward(board, black, 0.15)]
-    const bevel = Math.max(3, Math.round(Math.min(width, height) * BEVEL))
+    const bevel = Math.max(3, Math.round(Math.min(width, height) * values.bevel))
     eachBevel(width, height, win, bevel, (p, side) => data.set(side < 2 ? shaded : lit, p * 3))
     render.surround = { width, height, data }
     render.mat = { colour, board, bevel, behind: BEHIND[colour] }
-  }
+  },
+})

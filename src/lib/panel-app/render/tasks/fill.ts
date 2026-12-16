@@ -1,4 +1,4 @@
-import type { Task } from '../pipeline.js'
+import { task } from '../pipeline.js'
 import { decode, scaled } from '../resample.js'
 
 /**
@@ -7,7 +7,12 @@ import { decode, scaled } from '../resample.js'
  *
  * Not ported: Frame's automatic crop.
  */
-export const fill = (): Task => async (render) => {
-  render.picture = scaled(await decode(render.source), render.width, render.height)
-  render.window = { x: 0, y: 0, w: render.width, h: render.height }
-}
+export const fill = task({
+  name: 'fill',
+  targets: ['panel', 'view'],
+  options: {},
+  apply: async (render) => {
+    render.picture = scaled(await decode(render.source), render.width, render.height)
+    render.window = { x: 0, y: 0, w: render.width, h: render.height }
+  },
+})

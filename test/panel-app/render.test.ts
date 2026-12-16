@@ -139,13 +139,13 @@ describe('the room’s lift', () => {
 
   it('opens a dark picture on the panel, and leaves a light one and the view as they are', async () => {
     // A small screen: the panel's tasks run on every pixel.
-    const render = (source: Buffer, options: { target?: 'panel'; lift?: number }) => renderPicture(source, fill, 640, 360, options)
+    const render = (source: Buffer, options: { target?: 'panel'; roomLux?: number }) => renderPicture(source, fill, 640, 360, options)
     const dark = await plain('#303030')
     const light = await plain('#d0d0d0')
-    const lift = liftForLux(28)
-    expect(await centre(await render(dark, { target: 'panel', lift }))).toBeGreaterThan((await centre(await render(dark, { target: 'panel' }))) + 25)
-    expect(Math.abs((await centre(await render(light, { target: 'panel', lift }))) - (await centre(await render(light, { target: 'panel' }))))).toBeLessThanOrEqual(2)
-    expect(await render(dark, { lift })).toEqual(await render(dark, {}))
+    const roomLux = 28
+    expect(await centre(await render(dark, { target: 'panel', roomLux }))).toBeGreaterThan((await centre(await render(dark, { target: 'panel' }))) + 25)
+    expect(Math.abs((await centre(await render(light, { target: 'panel', roomLux }))) - (await centre(await render(light, { target: 'panel' }))))).toBeLessThanOrEqual(2)
+    expect(await render(dark, { roomLux })).toEqual(await render(dark, {}))
   })
 })
 

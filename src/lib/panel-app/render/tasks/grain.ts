@@ -1,21 +1,27 @@
-import { eachOutside, type Task } from '../pipeline.js'
-
-/** Relative brightness swing: barely there. */
-export const GRAIN = 0.003
+import { z } from 'zod'
+import { option } from '../options.js'
+import { eachOutside, task } from '../pipeline.js'
 
 /**
  * Paper grain on a cream or grey board (Frame's mat._texture), so it reads
  * as card rather than a flat colour. The same every time.
  */
-export const grain = (): Task => (render) => {
-  const { mat, surround } = render
-  if (!mat || !surround || (mat.colour !== 'cream' && mat.colour !== 'grey')) return
-  const noise = paperGrain(render.width, render.height)
-  eachOutside(render, (p) => {
-    const f = 1 + GRAIN * noise[p]!
-    for (let c = 0; c < 3; c++) surround.data[p * 3 + c] = Math.min(1, Math.max(0, surround.data[p * 3 + c]! * f))
-  })
-}
+export const grain = task({
+  name: 'grain',
+  targets: ['panel'],
+  options: {
+    strength: option({ label: 'Paper grain', description: 'Relative brightness swing: barely there', schema: z.number().min(0).max(0.05), default: 0.003, levels: ['panel', 'entry'], ui: 'api' }),
+  },
+  apply: (render, { strength }) => {
+    const { mat, surround } = render
+    if (!mat || !surround || (mat.colour !== 'cream' && mat.colour !== 'grey')) return
+    const noise = paperGrain(render.width, render.height)
+    eachOutside(render, (p) => {
+      const f = 1 + strength * noise[p]!
+      for (let c = 0; c < 3; c++) surround.data[p * 3 + c] = Math.min(1, Math.max(0, surround.data[p * 3 + c]! * f))
+    })
+  },
+})
 
 /** Faint, smooth noise: normal noise on a coarse grid, interpolated; seeded. */
 export function paperGrain(width: number, height: number, cell = 8, seed = 7): Float32Array {

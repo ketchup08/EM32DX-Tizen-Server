@@ -5,7 +5,7 @@ import { checkImage } from './image-file.js'
 import { panelDir } from './paths.js'
 import type { PictureLibrary } from './picture-library.js'
 import { parsePresentationKey, type Presentation, presentationKey } from './presentation.js'
-import { LIFT_MOST, renderPicture, type Target } from './render/index.js'
+import { liftForLux, renderPicture, type Target } from './render/index.js'
 
 /*
  * The pictures as laid out for the screen (render/), made the first time
@@ -43,25 +43,29 @@ export class RenderCache {
   constructor(
     private readonly dataDir: string,
     private readonly pictures: PictureLibrary,
+    /** The light at the panel (its copy is lifted for it), null when not said. */
+    private readonly roomLux: (panelId: string) => number | null,
   ) {}
 
   /**
    * A rendered picture by its name (`showing.file`, see renderName), made
    * the first time it is asked for and kept: by default the panel's copy,
    * what it downloads; `view` for the web UI. Null for a name that is not
-   * one of the panel's pictures.
+   * one of the panel's pictures, or (the panel's copy) whose lift is not the
+   * one for the panel's room now.
    */
   async rendered(panelId: string, name: string, { target = 'panel' }: { target?: Target } = {}): Promise<Buffer | null> {
     const m = RENDER_NAME.exec(name)
     const presentation = m && parsePresentationKey(m[2]!)
     const size = m && Object.values(SCREEN).find((s) => s.width === Number(m[3]) && s.height === Number(m[4]))
-    const lift = Number(m?.[5] ?? 0)
-    const source = m && presentation && size && lift <= LIFT_MOST && this.pictures.source(panelId, m[1]!)
+    const roomLux = target === 'panel' ? this.roomLux(panelId) : null
+    const liftAsNamed = target !== 'panel' || Number(m?.[5] ?? 0) === liftForLux(roomLux)
+    const source = m && presentation && size && liftAsNamed && this.pictures.source(panelId, m[1]!)
     if (!source) return null
     const dir = this.dir(panelId)
     const path = join(dir, renderFile(name, target))
     if (existsSync(path)) return readFileSync(path)
-    const jpeg = await renderPicture(source, presentation, size.width, size.height, { target, lift })
+    const jpeg = await renderPicture(source, presentation, size.width, size.height, { target, roomLux })
     mkdirSync(dir, { recursive: true })
     writeFileSync(`${path}.tmp`, jpeg)
     renameSync(`${path}.tmp`, path)

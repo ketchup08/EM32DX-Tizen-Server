@@ -140,7 +140,7 @@ export function panelApp(
   const states = new PanelStateStore(new PanelStateRepo(db), timings.wake)
   const transaction = transactionOf(db)
   const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock)
-  const renders = new RenderCache(dataDir, pictures)
+  const renders = new RenderCache(dataDir, pictures, (panelId) => panels.get(panelId)?.roomLux ?? null)
   const schedulerRepo = new SchedulerRepo(db)
   const schedulers = new SchedulerEditor(schedulerRepo, transaction, pictures, clock, events)
   const downloads = new UrlPictureRepo(db)

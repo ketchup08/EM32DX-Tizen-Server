@@ -1,16 +1,27 @@
-import sharp, { type JpegOptions } from 'sharp'
+import sharp from 'sharp'
+import { z } from 'zod'
 import { linearToU8 } from '../colour.js'
-import type { Task } from '../pipeline.js'
+import { option } from '../options.js'
+import { task } from '../pipeline.js'
 
-/** 4:4:4: subsampling would smear single-pixel ink dots. */
-export const VIEW_JPEG = { quality: 92, chromaSubsampling: '4:4:4' } as const
-/** The panel's copy, at Frame's quality: the mat's ink dots come through. */
-export const PANEL_JPEG = { quality: 95, chromaSubsampling: '4:4:4' } as const
-
-/** The screen as a JPEG: the surround (the mat), with the picture in its window. */
-export const jpeg =
-  (options: JpegOptions): Task =>
-  async (render) => {
+/**
+ * The screen as a JPEG: the surround (the mat), with the picture in its
+ * window. 4:4:4: subsampling would smear single-pixel ink dots.
+ */
+export const jpeg = task({
+  name: 'jpeg',
+  targets: ['panel', 'view'],
+  options: {
+    quality: option({
+      label: 'JPEG quality',
+      description: "The panel's copy at Frame's quality, so the mat's ink dots come through",
+      schema: z.number().int().min(50).max(100),
+      default: (target) => (target === 'panel' ? 95 : 92),
+      levels: ['panel'],
+      ui: 'api',
+    }),
+  },
+  apply: async (render, { quality }) => {
     const { width, height, picture, window: win, surround } = render
     const raw = Buffer.alloc(width * height * 3)
     if (surround) for (let i = 0; i < raw.length; i++) raw[i] = linearToU8(surround.data[i]!)
@@ -20,6 +31,7 @@ export const jpeg =
       for (let i = 0; i < picture.width * 3; i++) raw[to + i] = linearToU8(picture.data[from + i]!)
     }
     render.jpeg = await sharp(raw, { raw: { width, height, channels: 3 } })
-      .jpeg(options)
+      .jpeg({ quality, chromaSubsampling: '4:4:4' })
       .toBuffer()
-  }
+  },
+})

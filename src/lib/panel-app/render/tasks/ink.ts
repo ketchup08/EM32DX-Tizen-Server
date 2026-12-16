@@ -1,6 +1,6 @@
 import { linearOf, oklab, type Rgb } from '../colour.js'
 import { EM32DX } from '../inks.js'
-import type { Render, Task } from '../pipeline.js'
+import { type Render, task } from '../pipeline.js'
 
 /** Floyd-Steinberg, for left-to-right scanning: [dy, dx, weight]. */
 const FLOYD_STEINBERG: [number, number, number][] = [
@@ -18,13 +18,18 @@ const ERROR_CLAMP = 0.25
  * panel then keeps 1:1, while it dithers the picture itself. Nothing without
  * a mat.
  */
-export const ink = (): Task => (render) => {
-  const { surround } = render
-  if (!render.mat || !surround) return
-  const inks = ditherToInks(surround.data, render.width, render.height, outsideWindow(render))
-  const device = EM32DX.map((i) => linearOf(i.device))
-  for (let p = 0; p < inks.length; p++) if (inks[p] !== NONE) surround.data.set(device[inks[p]!]!, p * 3)
-}
+export const ink = task({
+  name: 'ink',
+  targets: ['panel'],
+  options: {},
+  apply: (render) => {
+    const { surround } = render
+    if (!render.mat || !surround) return
+    const inks = ditherToInks(surround.data, render.width, render.height, outsideWindow(render))
+    const device = EM32DX.map((i) => linearOf(i.device))
+    for (let p = 0; p < inks.length; p++) if (inks[p] !== NONE) surround.data.set(device[inks[p]!]!, p * 3)
+  },
+})
 
 const NONE = 255
 

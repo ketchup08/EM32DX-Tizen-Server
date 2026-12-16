@@ -1,8 +1,8 @@
 import { clamp01, oklab, oklabToLinear, type Rgb } from '../colour.js'
-import type { Image, Task } from '../pipeline.js'
+import { z } from 'zod'
+import { option } from '../options.js'
+import { type Image, task } from '../pipeline.js'
 
-/** Frame's "photo" sharpening (imaging/pipeline.py PRESETS). */
-export const PHOTO_SHARPEN = 0.6
 const SIGMA = 1.2
 
 /**
@@ -10,9 +10,20 @@ const SIGMA = 1.2
  * on OKLab lightness only, so colours do not fringe. The panel's dithering
  * scatters fine detail; sharpened beforehand, edges and texture stay readable.
  */
-export const sharpen =
-  (amount = PHOTO_SHARPEN): Task =>
-  (render) => {
+export const sharpen = task({
+  name: 'sharpen',
+  targets: ['panel'],
+  options: {
+    amount: option({
+      label: 'Sharpening',
+      description: 'Frame\'s "photo" sharpening is 0.6; 0: none',
+      schema: z.number().min(0).max(3),
+      default: 0.6,
+      levels: ['panel', 'entry'],
+      ui: 'advanced',
+    }),
+  },
+  apply: (render, { amount }) => {
     const { picture, mat, window: win } = render
     if (!mat) return unsharp(picture, amount)
     // In a mat, the picture's edge is sharpened against the board's plain
@@ -30,7 +41,8 @@ export const sharpen =
     for (let y = 0; y < picture.height; y++) data.set(picture.data.subarray(y * picture.width * 3, (y + 1) * picture.width * 3), ((y + top) * width + left) * 3)
     unsharp({ width, height, data }, amount)
     for (let y = 0; y < picture.height; y++) picture.data.set(data.subarray(((y + top) * width + left) * 3, ((y + top) * width + left + picture.width) * 3), y * picture.width * 3)
-  }
+  },
+})
 
 /** How far the blur reaches, in pixels. */
 const blurRadius = (sigma: number) => Math.max(1, Math.floor(3 * sigma + 0.5))
