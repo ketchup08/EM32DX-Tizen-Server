@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
+import { F } from '../../src/lib/panel-app/battery.js'
 import { toReport } from '../../src/lib/panel-app/protocol/report.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { panels } from '../../src/lib/schema.js'
@@ -34,9 +35,10 @@ describe('the battery estimate', () => {
     ctx.conversation.report(panel.id, toReport({ event: 'shown', file_id: answer.file_id }), morning)
     const rec = ctx.battery.record(panel.id)
     expect(rec.runs).toHaveLength(1)
-    expect(rec.runs[0]!.map((r) => r[1])).toEqual([80, 70])
-    expect(rec.activity.totals[0]).toBeCloseTo(11)
-    expect(rec.activity.totals.slice(3)).toEqual([1, 1])
+    expect(rec.runs[0]!.map(([, level]) => level)).toEqual([80, 70])
+    expect(rec.activity.totals[F.standbyH]).toBeCloseTo(11)
+    expect(rec.activity.totals[F.wakes]).toBe(1)
+    expect(rec.activity.totals[F.changes]).toBe(1)
     expect(ctx.status.of(panel, morning).battery).toMatchObject({ readings: 2, level: null, days: expect.any(Number) })
 
     // On the charger the run ends: days left are not said, a full battery's are.

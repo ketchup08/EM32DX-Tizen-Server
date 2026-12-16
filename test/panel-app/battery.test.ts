@@ -8,6 +8,7 @@ import {
   dayPlan,
   drew,
   estimate,
+  F,
   fit,
   invert,
   type Mode,
@@ -16,7 +17,9 @@ import {
   noteSent,
   offFull,
   planTotals,
+  type Run,
   sendsPerDay,
+  vector,
 } from '../../src/lib/panel-app/battery.js'
 import type { EntryType, Scheduler, Standby } from '../../src/lib/panel-app/scheduler.js'
 
@@ -72,14 +75,14 @@ describe('a day at the scheduler', () => {
     const awake = 0.05
     const s = scheduler('deep', ['image', '0 7 * * *'], ['wake', '0 19 * * *'])
     const deep = planTotals(dayPlan(s, START, awake))
-    expect(deep[3]).toBeCloseTo(2, 1)
-    expect(deep[4]).toBeCloseTo(1, 1)
-    expect(deep[0]).toBe(0)
-    expect(deep[1]).toBeCloseTo(24 - 2 * awake, 1)
-    expect(deep[2]).toBeCloseTo(2 * awake, 2)
+    expect(deep[F.wakes]).toBeCloseTo(2, 1)
+    expect(deep[F.changes]).toBeCloseTo(1, 1)
+    expect(deep[F.standbyH]).toBe(0)
+    expect(deep[F.deepH]).toBeCloseTo(24 - 2 * awake, 1)
+    expect(deep[F.awakeH]).toBeCloseTo(2 * awake, 2)
     const wifi = planTotals(dayPlan({ ...s, standby: 'wifi' }, START, awake))
-    expect(wifi[1]).toBe(0)
-    expect(wifi[0]).toBeCloseTo(24 - 2 * awake, 1)
+    expect(wifi[F.deepH]).toBe(0)
+    expect(wifi[F.standbyH]).toBeCloseTo(24 - 2 * awake, 1)
   })
 
   it('without entries wakes once in the alarm’s week', () => {
@@ -92,9 +95,9 @@ describe('a day at the scheduler', () => {
     const plain = dayPlan(DAILY('wifi'), START, 0.05)
     const sent = dayPlan(DAILY('wifi'), START, 0.05, 2)
     expect(sent.sends).toBe(2)
-    expect(planTotals(sent)[3]).toBeCloseTo(planTotals(plain)[3]! + 2)
-    expect(planTotals(sent)[4]).toBeCloseTo(planTotals(plain)[4]! + 2)
-    expect(planTotals(sent)[0]).toBeCloseTo(planTotals(plain)[0]! - 2 * 0.05)
+    expect(planTotals(sent)[F.wakes]).toBeCloseTo(planTotals(plain)[F.wakes] + 2)
+    expect(planTotals(sent)[F.changes]).toBeCloseTo(planTotals(plain)[F.changes] + 2)
+    expect(planTotals(sent)[F.standbyH]).toBeCloseTo(planTotals(plain)[F.standbyH] - 2 * 0.05)
     // With the Wi-Fi off the change waits for the next wake: nothing more.
     expect(dayPlan(DAILY('deep'), START, 0.05, 2).sends).toBe(0)
   })
@@ -135,9 +138,10 @@ describe('the activity', () => {
     log.track(later(4 * HOUR), 'awake')
     log.drew()
     const totals = activityAt(log.rec.activity, later(4 * HOUR + 3 * MIN))
-    expect(totals[1]).toBeCloseTo(4 - 2 / 60)
-    expect(totals[2]).toBeCloseTo(5 / 60)
-    expect(totals.slice(3)).toEqual([1, 1])
+    expect(totals[F.deepH]).toBeCloseTo(4 - 2 / 60)
+    expect(totals[F.awakeH]).toBeCloseTo(5 / 60)
+    expect(totals[F.wakes]).toBe(1)
+    expect(totals[F.changes]).toBe(1)
   })
 
   it('takes a clock gone back as no time passed', () => {
@@ -145,7 +149,7 @@ describe('the activity', () => {
     log.track(START, 'deep')
     log.track(later(-HOUR), 'awake')
     expect(log.rec.activity.since).toBe(iso(START))
-    expect(activityAt(log.rec.activity, START)[1]).toBe(0)
+    expect(activityAt(log.rec.activity, START)[F.deepH]).toBe(0)
   })
 })
 
@@ -161,8 +165,9 @@ describe('the readings', () => {
       [120, 89],
     ] as const)
       log.note(later(minutes * MIN), level, true)
-    expect(log.rec.runs.at(-1)!.map((r) => r[1])).toEqual([90, 90, 89])
-    expect(log.rec.runs.at(-1)![1]![0]).toBe(later(80 * MIN) / 1000)
+    expect(log.rec.runs.at(-1)!.map(([, level]) => level)).toEqual([90, 90, 89])
+    const [seconds] = log.rec.runs.at(-1)![1]!
+    expect(seconds).toBe(later(80 * MIN) / 1000)
     log.note(later(3 * HOUR), 95, true) // charged in between
     expect(log.rec.runs).toHaveLength(2)
     log.note(later(4 * HOUR), 100, false)
@@ -173,33 +178,29 @@ describe('the readings', () => {
   it('hours at full off the charger teach nothing', () => {
     // Frame 2026-11-14..19: off the charger the gauge held 100 for 55 h asleep, then 100 -> 92 in three days
     // at one change a day. Those hours made deep sleep free; from the last 100 it is about 2 %/day.
-    const full = [
+    const full: Run = [
       [0, 100, 0, 0, 0, 0, 0],
       [86400, 100, 0, 24, 0.04, 1, 1],
       [172800, 100, 0, 48, 0.08, 2, 2],
     ]
     expect(offFull(full)).toEqual(full.slice(2))
     expect(offFull(full.slice(0, 1))).toEqual(full.slice(0, 1))
-    const days = [1, 2, 3, 4].map((d) => [86400 * (2 + d), 100 - 2 * d, 0, 48 + 24 * d, 0.08 + 0.04 * d, 2 + d, 2 + d])
+    const days: Run = [1, 2, 3, 4].map((d) => [86400 * (2 + d), 100 - 2 * d, 0, 48 + 24 * d, 0.08 + 0.04 * d, 2 + d, 2 + d])
     const rec = { ...newRecord(), runs: [[...full, ...days]] }
     const { mean } = fit(rec.runs)
-    expect(mean[1]! * 24 + mean[3]! + mean[4]!).toBeCloseTo(2.0, 0)
+    expect(mean[F.deepH] * 24 + mean[F.wakes] + mean[F.changes]).toBeCloseTo(2.0, 0)
     const c = check(rec, mean)!
     expect(c.used).toBe(2)
     expect(Math.abs(c.expected - 2)).toBeLessThan(0.4)
   })
 
   it('checks a reading a day, a few seconds over 24 h apart', () => {
-    const rec = {
-      ...newRecord(),
-      runs: [
-        [
-          [0, 94, 0, 0, 0, 0, 0],
-          [86404, 92, 0, 24, 0.04, 1, 1],
-        ],
-      ],
-    }
-    expect(check(rec, [1.7, 0.05, 5.0, 0.02, 0.85])).toMatchObject({ hours: 24, used: 2 })
+    const run: Run = [
+      [0, 94, 0, 0, 0, 0, 0],
+      [86404, 92, 0, 24, 0.04, 1, 1],
+    ]
+    const costs = vector({ standbyH: 1.7, deepH: 0.05, awakeH: 5.0, wakes: 0.02, changes: 0.85 })
+    expect(check({ ...newRecord(), runs: [run] }, costs)).toMatchObject({ hours: 24, used: 2 })
   })
 })
 
@@ -230,7 +231,7 @@ describe('the estimate', () => {
     const last = log.estimate(Math.floor(100 - used), true, DAILY())
     expect(last.costs.standbyPerDay / (24 * truth.standby)).toBeGreaterThan(0.8)
     expect(last.costs.standbyPerDay / (24 * truth.standby)).toBeLessThan(1.2)
-    expect(last.costs.learnt[0]).toBeGreaterThan(0.8)
+    expect(last.costs.learnt.standby).toBeGreaterThan(0.8)
     expect(first.fullDaysHigh - first.fullDaysLow).toBeGreaterThan(3 * (last.fullDaysHigh - last.fullDaysLow))
     expect(last.readings).toBeGreaterThan(20)
   })
@@ -304,7 +305,7 @@ describe('the estimate', () => {
     const wifi = log.estimate(100, true, DAILY('wifi'))
     expect(wifi.day.lines[0]!.kind).toBe('standby')
     expect(wifi.fullDays).toBeLessThan(4)
-    expect(wifi.costs.learnt.every((v) => Math.abs(v) < 1e-9)).toBe(true)
+    expect(Object.values(wifi.costs.learnt).every((v) => Math.abs(v) < 1e-9)).toBe(true)
   })
 })
 

@@ -123,7 +123,9 @@ export const BatteryEstimateSchema = z
       perWake: z.number().openapi({ description: 'Percent for a wake, with the time it keeps the panel up' }),
       perChange: z.number().openapi({ description: 'Percent for drawing a picture, on top of its wake' }),
       perChangeWake: z.number(),
-      learnt: z.array(z.number()).openapi({ description: '0 (assumed) to 1 (measured): standby, deep sleep, a wake, a change' }),
+      learnt: z
+        .object({ standby: z.number(), deep: z.number(), wake: z.number(), change: z.number() })
+        .openapi({ description: 'How well each cost is known: 0 (still the assumption) to 1 (measured)' }),
       appAwakeMinutes: z.number(),
     }),
     day: z.object({
