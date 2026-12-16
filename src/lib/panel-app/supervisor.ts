@@ -117,7 +117,7 @@ export class Supervisor {
     const f = this.facts(panel, t)
     if (f.newlyMissed) {
       const wakeIso = toIso(f.rungAlarm!)
-      this.app.states.runtime(panel.id).missedWake = wakeIso
+      this.app.states.runtime(panel.id).missed(wakeIso)
       this.log(panel.id, `the app did not wake at ${wakeIso}`)
     }
     await this.act(panel, decide(TICK_RULES, f), f)
@@ -140,44 +140,43 @@ export class Supervisor {
   private readonly effects: Record<Exclude<Action, 'none'>, (panel: Panel, f: Facts) => Promise<void>> = {
     putDown: (panel, f) => this.putDown(panel, f.t),
     nudge: async (panel, f) => {
-      this.app.states.runtime(panel.id).nudgedAt = f.t
+      this.app.states.runtime(panel.id).nudged(f.t)
       await this.nudge(panel)
     },
     startSilent: async (panel, f) => {
-      const r = this.app.states.runtime(panel.id)
-      r.kickedAt = f.t
-      r.silentKicks++
+      this.app.states.runtime(panel.id).silentStartTried(f.t)
       this.log(panel.id, `the app has been silent since ${this.app.states.get(panel.id).seenAt}`)
       if (!(await this.kick(panel))) this.fellAsleep(panel, f.t)
     },
     lookForButton: async (panel, f) => {
-      this.app.states.runtime(panel.id).lookedAt = f.t
+      this.app.states.runtime(panel.id).looked(f.t)
       await this.kick(panel, { quiet: true, why: 'woke by the button' })
     },
     startAfterAlarm: async (panel, f) => {
       const r = this.app.states.runtime(panel.id)
       const wakeIso = toIso(f.rungAlarm!)
-      r.kickedAt = f.t
+      r.startTried(f.t)
       const answered = await this.kick(panel, { quiet: true, why: `did not ask after its alarm at ${wakeIso}` })
       if (!answered && f.wakeOnLanForAlarm) {
         // Asleep in the network, the panel did not wake at its alarm: the alarm was gone
         // (Frame 2026-11-02). Wake-on-LAN, once for each alarm.
-        r.wokenFor = wakeIso
+        r.wakeOnLanFor(wakeIso)
         this.log(panel.id, `the panel did not wake at its alarm at ${wakeIso}: waking it over the network`)
         await this.app.wol.wakeForChange(panel, `its alarm at ${wakeIso}`, { extra: false })
       }
     },
     startForLauncher: async (panel, f) => {
-      this.app.states.runtime(panel.id).kickedAt = f.t
+      this.app.states.runtime(panel.id).startTried(f.t)
       await this.kick(panel, { why: 'was not started by the launcher after its alarm' })
     },
     startForButton: async (panel, f) => {
       const r = this.app.states.runtime(panel.id)
-      r.kickedAt = r.lookedAt = f.t
+      r.startTried(f.t)
+      r.looked(f.t)
       await this.kick(panel, { quiet: true, why: 'woke by the button' })
     },
     startUp: async (panel, f) => {
-      this.app.states.runtime(panel.id).kickedAt = f.t
+      this.app.states.runtime(panel.id).startTried(f.t)
       await this.kick(panel, { why: 'did not run although the panel is up' })
     },
     leaveForRefresh: async () => {}, // the rule's log line says it all
@@ -216,9 +215,8 @@ export class Supervisor {
       this.log(panel.id, 'the app asked or goes to sleep: not started')
       return true
     }
-    r.unanswered++
     // Started, the launcher asks for the package: no second start for that (as after an install).
-    r.kickedAt = this.app.clock.now()
+    r.startSent(this.app.clock.now())
     this.log(panel.id, `the app ${why}: started it over MDC (source was ${source}, ${r.unanswered} without an answer)`)
     return true
   }
@@ -232,9 +230,7 @@ export class Supervisor {
         const info = this.app.packages.rebuild(panel)
         if (!info) return false
         this.log(panel.id, `the app did not start after ${r.unanswered} starts over MDC: installing it again as ${info.version}`)
-        r.reinstalledAt = this.app.clock.now()
-        r.reinstallPending = true
-        r.unanswered = 0
+        r.reinstalled(this.app.clock.now())
         await this.app.device.startApp(mdc, panel.id)
         return true
       },
@@ -258,7 +254,7 @@ export class Supervisor {
    * standby off, power off): it boots afresh at its next alarm or the button.
    */
   private async putDown(panel: Panel, t: number): Promise<void> {
-    this.app.states.runtime(panel.id).reinstallPending = false
+    this.app.states.runtime(panel.id).reinstallOver()
     const down = await this.app.device.trySession(panel, (mdc) => this.app.device.putToSleep(mdc), { waking: false })
     if (!down.ok) {
       this.log(panel.id, `could not put the panel to sleep: ${down.message}`)

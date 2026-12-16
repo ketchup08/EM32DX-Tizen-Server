@@ -40,26 +40,128 @@ export interface AppRuntime {
   missedWake: string | null
 }
 
-export const newRuntime = (): AppRuntime => ({
-  contacts: 0,
-  heardAt: null,
-  wentDownAt: null,
-  sleepReportedAt: null,
-  selfStart: false,
-  refreshFor: null,
-  unanswered: 0,
-  silentKicks: 0,
-  kickedAt: null,
-  nudgedAt: null,
-  lookedAt: null,
-  reinstalledAt: null,
-  reinstallPending: false,
-  wokenFor: null,
-  missedWake: null,
-})
+/** A runtime's data as it starts (for tests that build one by hand). */
+export const newRuntime = (): AppRuntime => ({ ...new Runtime() })
+
+/**
+ * The runtime as the code sees it: its fields read only, changed through
+ * these notes, each named for what happened (search for one to see who
+ * changes what).
+ */
+export interface PanelRuntime extends Readonly<AppRuntime> {
+  /** The app asked: it runs, whatever was started or reinstalled for it; what its last sleep report said is of that sleep. */
+  asked(t: number): void
+  /** A report that is no going down (a long download reports, it does not ask). */
+  heard(t: number): void
+  /** A "sleep" or "reboot" report: what is heard after it comes from the next wake. */
+  wentDown(t: number): void
+  /** The "sleep" report: down soon; whether Tizen's alarm starts the app at its wake, and where Samsung's refresh went. */
+  sleepReported(t: number, { selfStart, refreshFor }: { selfStart: boolean; refreshFor: number | null }): void
+  /** A start over MDC is about to be tried (the supervisor's pacing). */
+  startTried(t: number): void
+  /** A start for an app silent while awake is about to be tried. */
+  silentStartTried(t: number): void
+  /** A start (or install) went out over MDC; the launcher's question right after it needs none. */
+  startSent(t: number): void
+  /** Looked for over MDC: the button may have woken it. */
+  looked(t: number): void
+  /** Installed and started because it is lost. */
+  nudged(t: number): void
+  /** A new version installed for an app that did not start. */
+  reinstalled(t: number): void
+  /** The reinstall is dealt with (the panel was put down). */
+  reinstallOver(): void
+  /** The app missed its wake at `alarm` (ISO). */
+  missed(alarm: string): void
+  /** Wake-on-LAN went out for `alarm` (ISO), which the panel did not wake at. */
+  wakeOnLanFor(alarm: string): void
+}
+
+class Runtime implements PanelRuntime {
+  contacts = 0
+  heardAt: number | null = null
+  wentDownAt: number | null = null
+  sleepReportedAt: number | null = null
+  selfStart = false
+  refreshFor: number | null = null
+  unanswered = 0
+  silentKicks = 0
+  kickedAt: number | null = null
+  nudgedAt: number | null = null
+  lookedAt: number | null = null
+  reinstalledAt: number | null = null
+  reinstallPending = false
+  wokenFor: string | null = null
+  missedWake: string | null = null
+
+  asked(t: number): void {
+    this.contacts++
+    this.heardAt = t
+    this.unanswered = 0
+    this.silentKicks = 0
+    this.reinstallPending = false
+    this.sleepReportedAt = null
+    this.selfStart = false
+    this.refreshFor = null
+  }
+
+  heard(t: number): void {
+    this.heardAt = t
+  }
+
+  wentDown(t: number): void {
+    this.wentDownAt = t
+  }
+
+  sleepReported(t: number, { selfStart, refreshFor }: { selfStart: boolean; refreshFor: number | null }): void {
+    this.sleepReportedAt = t
+    this.selfStart = selfStart
+    this.refreshFor = refreshFor
+  }
+
+  startTried(t: number): void {
+    this.kickedAt = t
+  }
+
+  silentStartTried(t: number): void {
+    this.kickedAt = t
+    this.silentKicks++
+  }
+
+  startSent(t: number): void {
+    this.unanswered++
+    this.kickedAt = t
+  }
+
+  looked(t: number): void {
+    this.lookedAt = t
+  }
+
+  nudged(t: number): void {
+    this.nudgedAt = t
+  }
+
+  reinstalled(t: number): void {
+    this.reinstalledAt = t
+    this.reinstallPending = true
+    this.unanswered = 0
+  }
+
+  reinstallOver(): void {
+    this.reinstallPending = false
+  }
+
+  missed(alarm: string): void {
+    this.missedWake = alarm
+  }
+
+  wakeOnLanFor(alarm: string): void {
+    this.wokenFor = alarm
+  }
+}
 
 export class PanelStateStore {
-  private readonly runtimes = new Map<string, AppRuntime>()
+  private readonly runtimes = new Map<string, Runtime>()
 
   constructor(
     private readonly repo: PanelStateRepo,
@@ -84,9 +186,9 @@ export class PanelStateStore {
   }
 
   /** The panel's app as the server knows it between questions (in memory). */
-  runtime(panelId: string): AppRuntime {
+  runtime(panelId: string): PanelRuntime {
     let runtime = this.runtimes.get(panelId)
-    if (!runtime) this.runtimes.set(panelId, (runtime = newRuntime()))
+    if (!runtime) this.runtimes.set(panelId, (runtime = new Runtime()))
     return runtime
   }
 

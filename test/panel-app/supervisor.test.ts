@@ -139,7 +139,8 @@ describe('after an alarm', () => {
     await setup()
     const before = ctx.packages.info(panel.id)!.version
     given({ asleep: false }, { seen: 10 * MIN })
-    ctx.states.runtime(panel.id).unanswered = 2
+    // Two starts that went out ten minutes ago, unanswered.
+    for (let i = 0; i < 2; i++) ctx.states.runtime(panel.id).startSent(Date.now() - 10 * MIN)
     await tick()
     expect(ctx.packages.info(panel.id)!.version).not.toBe(before)
     expect(ctx.states.runtime(panel.id)).toMatchObject({ unanswered: 0, reinstallPending: true })
@@ -156,7 +157,8 @@ describe('the launcher asking', () => {
     await supervisor.launcherAsked(panel)
     expect(sent()).toEqual([]) // its Tizen alarm starts it
 
-    ctx.states.runtime(panel.id).selfStart = false
+    // The sleep set no Tizen alarm this time.
+    ctx.conversation.report(panel.id, toReport({ event: 'sleep', launch: { ok: true, set: [] } }), alarm - 8 * 60 * MIN)
     await supervisor.launcherAsked(panel)
     expect(sent()).toEqual(START)
   })

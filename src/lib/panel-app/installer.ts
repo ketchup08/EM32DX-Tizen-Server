@@ -57,9 +57,7 @@ export class AppInstaller {
       },
       { waking },
     )
-    const runtime = states.runtime(panel.id)
-    runtime.unanswered++
-    runtime.kickedAt = clock.now() // a start: the launcher's question right after it needs none
+    states.runtime(panel.id).startSent(clock.now())
     states.update(panel.id, (s) => {
       s.asleep = false
       s.installedAt = toIso(clock.now())

@@ -74,17 +74,8 @@ export class AppConversation {
     if (hello.unknownReason !== undefined) log(panel.id, `the app asks for an unknown reason (${hello.unknownReason}): taken as a start`)
     if (hello.gap !== undefined) log(panel.id, `the app asks (${hello.reason}) after ${formatGap(hello.gap)} down`)
     const asked = withHello(before, hello, now)
-    // It asked: it runs, whatever was started or reinstalled for it.
-    const runtime = states.runtime(panel.id)
-    runtime.contacts++
-    runtime.heardAt = now
-    runtime.unanswered = 0
-    runtime.silentKicks = 0
-    runtime.reinstallPending = false
-    // What the last sleep report said is of that sleep.
-    runtime.sleepReportedAt = null
-    runtime.selfStart = false
-    runtime.refreshFor = null
+    // It asked: it runs, whatever was started or reinstalled for it (PanelRuntime.asked).
+    states.runtime(panel.id).asked(now)
     // Awake (a wake, after a sleep), and the level it read; on the charger the run on battery ends.
     const onBattery = asked.charging === false
     battery.track(panel.id, now, 'awake', onBattery)
@@ -135,8 +126,8 @@ export class AppConversation {
     else if (event !== 'probe') log(panelId, `app ${event}: ${text.slice(0, 600)}`)
     if (report.problem) log(panelId, `app ${event} not understood, ignored: ${report.problem}`)
     const runtime = this.p.states.runtime(panelId)
-    if (known?.event === 'sleep' || known?.event === 'reboot') runtime.wentDownAt = now
-    else runtime.heardAt = now
+    if (known?.event === 'sleep' || known?.event === 'reboot') runtime.wentDown(now)
+    else runtime.heard(now)
     if (known) this.onReport(panelId, known, now)
   }
 
@@ -161,10 +152,10 @@ export class AppConversation {
     switch (report.event) {
       case 'sleep': {
         // Down within `timings.wake.downAfterReportMs`; with the Wi-Fi off, Tizen's alarm starts the app at its wake.
-        const runtime = states.runtime(panelId)
-        runtime.sleepReportedAt = now
-        runtime.selfStart = report.launch?.ok === true && (report.launch.set?.length ?? 0) > 0
-        runtime.refreshFor = report.refreshFor ?? null
+        states.runtime(panelId).sleepReported(now, {
+          selfStart: report.launch?.ok === true && (report.launch.set?.length ?? 0) > 0,
+          refreshFor: report.refreshFor ?? null,
+        })
         return
       }
       case 'reboot':
