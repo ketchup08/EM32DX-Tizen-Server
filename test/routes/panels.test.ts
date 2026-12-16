@@ -159,6 +159,13 @@ describe('/api/panels', () => {
     form.append('w', '128')
     const unsaved = await app.request(`/api/panels/${panel.id}/preview`, { method: 'POST', body: form })
     expect(await sharp(Buffer.from(await unsaved.arrayBuffer())).metadata()).toMatchObject({ width: 128, height: 72 })
+    form.set('presentationConfig', '{"margin":500}')
+    const impossible = await app.request(`/api/panels/${panel.id}/preview`, { method: 'POST', body: form })
+    expect(impossible.status).toBe(422)
+    expect(await impossible.json()).toMatchObject({ issues: [{ path: ['presentationConfig'] }] }) // fill has no settings
+    const noFile = new FormData()
+    noFile.append('w', '128')
+    expect((await app.request(`/api/panels/${panel.id}/preview`, { method: 'POST', body: noFile })).status).toBe(422)
 
     // A single picture, and the stored ones kept by their file id.
     const kept = { type: 'image', cron: '0 7 * * *', image: images[0]!.fileId }
@@ -291,5 +298,18 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     expect(ctx.states.get(panel.id).shown).toBe('abc')
     const events = (await (await app.request(`/api/panels/${panel.id}/events`)).json()) as { event: string }[]
     expect(events[0]).toMatchObject({ event: 'shown', data: { file_id: 'abc' } })
+  })
+})
+
+describe('the API docs', () => {
+  it('describe the previews, their options and their JPEG answer', async () => {
+    const doc = (await (await app.request('/openapi.json')).json()) as { paths: Record<string, Record<string, any>> }
+    const stored = doc.paths['/api/panels/{id}/preview/{fileId}']!.get
+    expect(stored.parameters.map((p: { name: string }) => p.name)).toEqual(expect.arrayContaining(['id', 'fileId', 'presentationType', 'presentationConfig', 'w']))
+    expect(Object.keys(stored.responses['200'].content)).toEqual(['image/jpeg'])
+    const fresh = doc.paths['/api/panels/{id}/preview']!.post
+    expect(Object.keys(fresh.requestBody.content['multipart/form-data'].schema.properties)).toEqual(
+      expect.arrayContaining(['file', 'presentationType', 'presentationConfig', 'w']),
+    )
   })
 })
