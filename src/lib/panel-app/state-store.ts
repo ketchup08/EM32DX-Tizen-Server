@@ -40,7 +40,7 @@ export interface AppRuntime {
   missedWake: string | null
 }
 
-const newRuntime = (): AppRuntime => ({
+export const newRuntime = (): AppRuntime => ({
   contacts: 0,
   heardAt: null,
   wentDownAt: null,

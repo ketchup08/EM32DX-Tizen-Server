@@ -1,9 +1,9 @@
 import type { Panel, PanelRegistry } from '../panels/registry.js'
 import { toIso } from '../time.js'
-import type { AppState } from '../api-schemas.js'
 import type { PanelApp } from '../context.js'
 import { tryMdc } from './panel-device.js'
-import type { AppRuntime } from './state-store.js'
+import { type Facts, observe } from './supervisor-facts.js'
+import { type Action, decide, LAUNCHER_RULES, type Rule, TICK_RULES } from './supervisor-rules.js'
 import type { Timings } from './timings.js'
 
 /*
@@ -97,94 +97,90 @@ export class Supervisor {
     return !!panel.pin && this.app.states.get(panel.id).installedAt !== null && this.app.packages.info(panel.id) !== null
   }
 
-  /** Frame's tick. */
+  /** What the supervisor sees of the panel's app now (supervisor-facts.ts). */
+  private facts(panel: Panel, t: number): Facts {
+    const { states, status } = this.app
+    const input = {
+      state: states.get(panel.id),
+      runtime: states.runtime(panel.id),
+      pending: status.pending(panel.id),
+      downIn: states.downIn(panel.id, t),
+      startedAt: this.startedAt,
+      clockGain: this.clockGain,
+      t,
+    }
+    return observe(input, this.timings)
+  }
+
+  /** Frame's tick: the first of TICK_RULES that holds. */
   private async check(panel: Panel, t: number): Promise<void> {
-    const state = this.app.states.get(panel.id)
-    const r = this.app.states.runtime(panel.id)
-    const installed = state.installedAt ? Date.parse(state.installedAt) : null
-    const seen = latest(state.seenAt ? Date.parse(state.seenAt) : null, r.heardAt, installed !== null && installed <= t ? installed : null)
-    const silent = seen === null || t - seen >= this.timings.silentAfterMs
-    // The alarm that last rang; heard from since it went down (or, not known, since the alarm), the app runs.
-    let wake = state.asleep ? rung(state, t) : null
-    if (wake !== null && r.heardAt !== null && r.heardAt > (r.wentDownAt ?? wake - this.timings.ringEarlyMs)) wake = null
-    const missed = wake !== null && t >= wake + this.timings.missedAfterMs
-    const wakeIso = wake !== null ? toIso(wake) : null
-    if (state.active && missed && r.missedWake !== wakeIso) {
-      r.missedWake = wakeIso
+    const f = this.facts(panel, t)
+    if (f.newlyMissed) {
+      const wakeIso = toIso(f.rungAlarm!)
+      this.app.states.runtime(panel.id).missedWake = wakeIso
       this.log(panel.id, `the app did not wake at ${wakeIso}`)
     }
-    const lost = !state.active || missed || (!state.asleep && silent && r.silentKicks >= this.timings.silentKicks)
-    if (r.reinstallPending && r.reinstalledAt !== null && t - r.reinstalledAt >= this.timings.downAfterReinstallMs) {
-      await this.putDown(panel, t)
-      return
-    }
-    if (this.backingOff(state, r, t)) return
-    if (lost) {
-      if (due(r.nudgedAt, this.timings.nudgeEveryMs, t)) {
-        r.nudgedAt = t
-        await this.nudge(panel)
-      }
-      return
-    }
-    if (!state.asleep) {
-      if (silent && due(r.kickedAt, this.timings.kickEveryMs, t) && r.silentKicks < this.timings.silentKicks) {
-        r.kickedAt = t
-        r.silentKicks++
-        this.log(panel.id, `the app has been silent since ${state.seenAt}`)
-        if (!(await this.kick(panel))) this.fellAsleep(panel, t)
-      }
-      return
-    }
-    if (this.buttonWake(panel, state, r, t) && due(r.lookedAt, this.timings.buttonLookEveryMs, t)) {
-      r.lookedAt = t
+    await this.act(panel, decide(TICK_RULES, f), f)
+  }
+
+  /** Frame's launcher_up: the first of LAUNCHER_RULES that holds. */
+  private async launcherUp(panel: Panel, t: number): Promise<void> {
+    const f = this.facts(panel, t)
+    await this.act(panel, decide(LAUNCHER_RULES, f), f)
+  }
+
+  /** Does what the rule says, and logs which rule it was. */
+  private async act(panel: Panel, rule: Rule, f: Facts): Promise<void> {
+    if (rule.then === 'none') return
+    this.log(panel.id, `supervisor: ${rule.name}`)
+    await this.effects[rule.then](panel, f)
+  }
+
+  /** What each action does: MDC, Wake-on-LAN, and the runtime's notes of the attempts. */
+  private readonly effects: Record<Exclude<Action, 'none'>, (panel: Panel, f: Facts) => Promise<void>> = {
+    putDown: (panel, f) => this.putDown(panel, f.t),
+    nudge: async (panel, f) => {
+      this.app.states.runtime(panel.id).nudgedAt = f.t
+      await this.nudge(panel)
+    },
+    startSilent: async (panel, f) => {
+      const r = this.app.states.runtime(panel.id)
+      r.kickedAt = f.t
+      r.silentKicks++
+      this.log(panel.id, `the app has been silent since ${this.app.states.get(panel.id).seenAt}`)
+      if (!(await this.kick(panel))) this.fellAsleep(panel, f.t)
+    },
+    lookForButton: async (panel, f) => {
+      this.app.states.runtime(panel.id).lookedAt = f.t
       await this.kick(panel, { quiet: true, why: 'woke by the button' })
-      return
-    }
-    if (wake !== null && wake + this.timings.kickAfterMs <= t && due(r.kickedAt, this.timings.kickEveryMs, t)) {
-      r.kickedAt = t
+    },
+    startAfterAlarm: async (panel, f) => {
+      const r = this.app.states.runtime(panel.id)
+      const wakeIso = toIso(f.rungAlarm!)
+      r.kickedAt = f.t
       const answered = await this.kick(panel, { quiet: true, why: `did not ask after its alarm at ${wakeIso}` })
-      if (!answered && state.standby && wakeIso !== r.wokenFor) {
+      if (!answered && f.wakeOnLanForAlarm) {
         // Asleep in the network, the panel did not wake at its alarm: the alarm was gone
         // (Frame 2026-11-02). Wake-on-LAN, once for each alarm.
         r.wokenFor = wakeIso
         this.log(panel.id, `the panel did not wake at its alarm at ${wakeIso}: waking it over the network`)
         await this.app.wol.wakeForChange(panel, `its alarm at ${wakeIso}`, { extra: false })
       }
-    }
-  }
-
-  /** Frame's launcher_up. */
-  private async launcherUp(panel: Panel, t: number): Promise<void> {
-    const state = this.app.states.get(panel.id)
-    const r = this.app.states.runtime(panel.id)
-    if (!state.active || (r.heardAt !== null && t - r.heardAt < this.timings.heardEveryMs)) return
-    if (this.app.states.downIn(panel.id, t) > 0 || this.backingOff(state, r, t)) return
-    if (!due(r.kickedAt, this.timings.kickEveryMs, t)) return
-    if (!state.asleep) {
-      await this.panelUp(panel, state, r, t)
-      return
-    }
-    const wake = rung(state, t + this.timings.ringEarlyMs)
-    const all = alarms(state)
-    if (wake !== null && r.selfStart && wake === all[all.length - 1]) return // Tizen's alarm starts it ~30 s after the alarm's time
-    if (wake !== null) {
-      r.kickedAt = t
+    },
+    startForLauncher: async (panel, f) => {
+      this.app.states.runtime(panel.id).kickedAt = f.t
       await this.kick(panel, { why: 'was not started by the launcher after its alarm' })
-    } else if (this.refreshWake(state, r, t)) {
-      this.log(panel.id, "Samsung's screen refresh woke the panel: left alone")
-    } else if (this.buttonWake(panel, state, r, t)) {
-      r.kickedAt = r.lookedAt = t
+    },
+    startForButton: async (panel, f) => {
+      const r = this.app.states.runtime(panel.id)
+      r.kickedAt = r.lookedAt = f.t
       await this.kick(panel, { quiet: true, why: 'woke by the button' })
-    }
-  }
-
-  /** The panel answered (its launcher asked): an app silent for long is not running, and started. */
-  private async panelUp(panel: Panel, state: AppState, r: AppRuntime, t: number): Promise<void> {
-    const heard = r.heardAt ?? this.startedAt
-    if (!state.active || t - heard < this.timings.heardEveryMs) return
-    if (this.settling(state, t) || this.nearAlarm(state, t) || this.refreshWake(state, r, t)) return
-    r.kickedAt = t
-    await this.kick(panel, { why: 'did not run although the panel is up' })
+    },
+    startUp: async (panel, f) => {
+      this.app.states.runtime(panel.id).kickedAt = f.t
+      await this.kick(panel, { why: 'did not run although the panel is up' })
+    },
+    leaveForRefresh: async () => {}, // the rule's log line says it all
   }
 
   /**
@@ -299,71 +295,8 @@ export class Supervisor {
     this.app.battery.track(panel.id, heard !== null && heard <= t ? heard : t, 'deep', state.charging === false)
     this.log(panel.id, `the app fell silent and the panel does not answer: asleep by itself with the Wi-Fi off, until ${state.wakeAt ?? 'the button'}`)
   }
-
-  /** On battery, with starts unanswered past `timings.supervisor.frozenStarts`: too soon for another one, so the panel can go to sleep. */
-  private backingOff(state: AppState, r: AppRuntime, t: number): boolean {
-    const extra = r.unanswered - this.timings.frozenStarts
-    if (extra <= 0 || state.charging === true) return false
-    const gap = Math.min(this.timings.backoffMaxMs, this.timings.backoffFirstMs * 2 ** (extra - 1))
-    const tried = latest(r.kickedAt, r.nudgedAt, r.lookedAt)
-    return tried !== null && t - tried < gap
-  }
-
-  /**
-   * Up now by the button, as far as the server can tell: asleep with the
-   * Wi-Fi off (or in the network with a change waiting), settled, and no
-   * alarm about to ring or ringing, nor Samsung's refresh.
-   */
-  private buttonWake(panel: Panel, state: AppState, r: AppRuntime, t: number): boolean {
-    if (!state.asleep || (state.standby && !this.app.status.pending(panel.id))) return false
-    if (this.refreshWake(state, r, t)) return false
-    return !(this.settling(state, t) || this.nearAlarm(state, t))
-  }
-
-  /** Just told to sleep: still going down, or restarted by the launcher as it does. */
-  private settling(state: AppState, t: number): boolean {
-    return state.sleptAt !== null && t - Date.parse(state.sleptAt) < this.timings.settleMs
-  }
-
-  /** An alarm about to ring or just rung. */
-  private nearAlarm(state: AppState, t: number): boolean {
-    return alarms(state).some((a) => a - this.timings.strayBeforeMs <= t && t <= a + this.timings.strayAfterMs)
-  }
-
-  /**
-   * Up now for Samsung's daily screen refresh, not an alarm: set right as the
-   * panel went to sleep, its clock gains with the Wi-Fi off and passes the
-   * refresh's hour and minute about a panel's day before the alarm it rides on.
-   */
-  private refreshWake(state: AppState, r: AppRuntime, t: number): boolean {
-    if (!state.asleep || state.standby || r.refreshFor === null || this.nearAlarm(state, t)) return false
-    const day = 86_400_000 / (1 + (state.clockGain ?? this.clockGain))
-    const slept = state.sleptAt ? Date.parse(state.sleptAt) : null
-    for (let moment = r.refreshFor - day; slept !== null && moment > slept; moment -= day) {
-      if (moment - this.timings.refreshBeforeMs <= t && t <= moment + this.timings.refreshAfterMs) return true
-    }
-    return false
-  }
 }
-
-/** Every alarm of the current sleep (ms). */
-function alarms(state: AppState): number[] {
-  const wakes = state.wakes.length ? state.wakes : state.wakeAt ? [state.wakeAt] : []
-  return wakes.map((w) => Date.parse(w)).sort((a, b) => a - b)
-}
-
-/** The last alarm at or before `t`. */
-function rung(state: AppState, t: number): number | null {
-  const past = alarms(state).filter((a) => a <= t)
-  return past.length ? past[past.length - 1]! : null
-}
-
 
 function due(last: number | null, every: number, t: number): boolean {
   return last === null || t - last >= every
-}
-
-function latest(...times: (number | null)[]): number | null {
-  const known = times.filter((x): x is number => x !== null)
-  return known.length ? Math.max(...known) : null
 }
