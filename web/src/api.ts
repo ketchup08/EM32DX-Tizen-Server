@@ -5,15 +5,50 @@ import type {
   AppState,
   AppStatus,
   CertificatesView as Certificates,
+  EntryInput,
   ImageInfo,
   LogEntry,
   PanelView as Panel,
   PanelInput,
   PanelWithStatus,
+  RenderOptionInfo,
+  SchedulerInput,
+  SchedulerView,
   Settings,
+  Showing,
+  UrlPicture,
 } from '../../src/lib/api-schemas'
+// Plain constants and functions, no Node: shared with the server as they are.
+import { COLOUR_LABELS, MARGIN_MM } from '../../src/lib/panel-app/render/mat-board'
+export { LIFT_GONE, liftForLux } from '../../src/lib/panel-app/render/room-light'
 
-export type { AppState, AppStatus, Certificates, ImageInfo, LogEntry, Panel, PanelInput, PanelWithStatus, Settings }
+export type Rotation = NonNullable<Panel['rotation']>
+/** What the EM32DX can be set to: landscape and portrait (270°); it refuses 90° and 180°. */
+export const SETTABLE_ROTATIONS = [0, 270] as const
+export type SettableRotation = (typeof SETTABLE_ROTATIONS)[number]
+
+export type SchedulerEntry = SchedulerView['entries'][number]
+/** Render options (src/lib/panel-app/render/), as overrides of the defaults: an entry's, the panel's, a preview's. */
+export type RenderOptions = SchedulerEntry['options']
+/** Who a preview is for: the web (the picture's own colours) or the panel (as it gets it: "show raw"). */
+export type PreviewTarget = 'view' | 'panel'
+export type {
+  AppState,
+  AppStatus,
+  Certificates,
+  EntryInput,
+  ImageInfo,
+  LogEntry,
+  Panel,
+  PanelInput,
+  PanelWithStatus,
+  RenderOptionInfo,
+  SchedulerInput,
+  SchedulerView,
+  Settings,
+  Showing,
+  UrlPicture,
+}
 
 export class ApiError extends Error {
   constructor(
@@ -48,12 +83,34 @@ export const api = {
   updatePanel: (id: string, input: PanelInput) => request<PanelWithStatus>('PUT', `/api/panels/${id}`, input),
   deletePanel: (id: string) => request<void>('DELETE', `/api/panels/${id}`),
   install: (id: string) => request<AppStatus>('POST', `/api/panels/${id}/install`),
+  /** Wake-on-LAN until the app asks. */
+  wake: (id: string) => request<PanelWithStatus>('POST', `/api/panels/${id}/wake`),
+  setRotation: (id: string, rotation: SettableRotation) => request<PanelWithStatus>('PUT', `/api/panels/${id}/rotation`, { rotation }),
+  /** The scheduler, with the new pictures its entries show (by `upload`, their index) in the same request. */
+  setScheduler: (id: string, input: SchedulerInput, pictures: File[] = []) => {
+    if (!pictures.length) return request<PanelWithStatus>('PUT', `/api/panels/${id}/scheduler`, input)
+    const form = new FormData()
+    form.append('scheduler', JSON.stringify(input))
+    for (const p of pictures) form.append('pictures', p)
+    return request<PanelWithStatus>('PUT', `/api/panels/${id}/scheduler`, form)
+  },
+  /** One entry added, with its new picture if it brings one (a new now entry takes the place of the old one). */
+  addEntry: (id: string, entry: EntryInput, picture?: File) => request<SchedulerEntry>('POST', `/api/panels/${id}/scheduler/entries`, entryBody(entry, picture)),
+  updateEntry: (id: string, entryId: number, entry: EntryInput, picture?: File) =>
+    request<SchedulerEntry>('PUT', `/api/panels/${id}/scheduler/entries/${entryId}`, entryBody(entry, picture)),
+  removeEntry: (id: string, entryId: number) => request<void>('DELETE', `/api/panels/${id}/scheduler/entries/${entryId}`),
   events: (id: string) => request<LogEntry[]>('GET', `/api/panels/${id}/events?limit=30`),
-  setImage: (id: string, file: File, title: string) => {
+  /** A new picture as the screen would show it, not stored: a JPEG. */
+  previewOf: async (id: string, file: File, options: RenderOptions, width: number, target: PreviewTarget = 'view') => {
     const form = new FormData()
     form.append('file', file)
-    form.append('title', title)
-    return request<ImageInfo>('POST', `/api/panels/${id}/image`, form)
+    for (const [k, v] of Object.entries(previewQuery(options, width, target))) form.append(k, v)
+    const res = await fetch(`/api/panels/${id}/preview`, { method: 'POST', body: form })
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string }
+      throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`)
+    }
+    return res.blob()
   },
   certificates: () => request<Certificates>('GET', '/api/certificates'),
   uploadP12: (author: File, distributor: File, password: string, newAuthor = false) => {
@@ -65,8 +122,59 @@ export const api = {
     return request<Certificates>('PUT', '/api/certificates', form)
   },
   settings: () => request<Settings>('GET', '/api/settings'),
+  /** What the render options are: the forms for them are built from these. */
+  renderOptions: () => request<RenderOptionInfo[]>('GET', '/api/render-options'),
+}
+
+/** An entry as JSON, or with its picture as multipart. */
+function entryBody(entry: EntryInput, picture?: File): EntryInput | FormData {
+  if (!picture) return entry
+  const form = new FormData()
+  form.append('entry', JSON.stringify({ ...entry, upload: 0 }))
+  form.append('pictures', picture)
+  return form
+}
+
+function previewQuery(options: RenderOptions, width: number, target: PreviewTarget): Record<string, string> {
+  return { options: JSON.stringify(options), w: String(Math.round(width)), target }
+}
+
+/** A stored picture (or a default one) as the screen shows it with `options` (over the panel's), `width` pixels wide. */
+export function previewUrl(panelId: string, fileId: string, options: RenderOptions, width: number, target: PreviewTarget = 'view'): string {
+  return `/api/panels/${panelId}/preview/${fileId}?${new URLSearchParams(previewQuery(options, width, target))}`
+}
+
+/** The light at the panel, as its options say; null: not said. */
+export function roomLuxOf(panel: Panel): number | null {
+  return panel.options.lift?.roomLux ?? null
+}
+
+const TYPE_LABELS = { fill: 'Fill the screen', mat: 'Passe-partout' } as const
+
+/** How a picture is shown, in words: "fill the screen", "in a white passe-partout (20 mm)". */
+export function describeOptions(options: RenderOptions): string {
+  const layout = options.layout
+  if (layout?.type === 'fill') return TYPE_LABELS.fill.toLowerCase()
+  return `in a ${COLOUR_LABELS[layout?.mat?.colour ?? 'white'].toLowerCase()} passe-partout (${layout?.mat?.margin ?? MARGIN_MM.default} mm)`
 }
 
 export function when(iso: string | null | undefined): string {
   return iso ? new Date(iso).toLocaleString() : '—'
+}
+
+export const ROTATION_LABELS: Record<Rotation, string> = {
+  0: 'Landscape',
+  90: 'Portrait (90°)',
+  180: 'Landscape, upside down',
+  270: 'Portrait',
+}
+
+/**
+ * The screen stands upright: turned by 90 or 270 degrees, or (rotation not
+ * read yet) the app's page is taller than wide. Mirrors the server's portrait().
+ */
+export function isPortrait({ panel, status }: PanelWithStatus): boolean {
+  if (panel.rotation !== null) return panel.rotation === 90 || panel.rotation === 270
+  const size = /^(\d+)x(\d+)/.exec(status.state.screen ?? '')
+  return !!size && Number(size[2]) > Number(size[1])
 }

@@ -1,6 +1,8 @@
 <template>
   <nav>
     <RouterLink to="/">Home</RouterLink>
+    <RouterLink to="/panels">Panels</RouterLink>
+    <RouterLink to="/certificates">Certificates</RouterLink>
     <RouterLink to="/about">About</RouterLink>
     <a href="/docs">API docs</a>
   </nav>
@@ -20,10 +22,51 @@ nav {
   padding: 1rem;
   border-bottom: 1px solid #ddd;
 }
-nav a.router-link-exact-active {
+nav a.router-link-active {
   font-weight: bold;
+}
+nav a[href='#/'].router-link-active:not(.router-link-exact-active) {
+  font-weight: normal;
 }
 main {
   padding: 1rem;
+  max-width: 60rem;
+}
+.card {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 0 1rem 1rem;
+  margin: 1rem 0;
+}
+button {
+  margin: 0.25rem 0.5rem 0.25rem 0;
+}
+button.secondary {
+  background: none;
+}
+button.danger {
+  color: #a00;
+}
+table {
+  border-collapse: collapse;
+  margin-bottom: 1rem;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.25rem 1rem 0.25rem 0;
+}
+.error {
+  color: #a00;
+}
+.warning {
+  color: #8a5a00;
+}
+.notice {
+  color: #070;
+}
+.hint {
+  color: #666;
+  font-size: 0.9em;
 }
 </style>
