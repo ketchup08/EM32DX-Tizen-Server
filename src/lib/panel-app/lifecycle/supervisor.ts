@@ -1,11 +1,11 @@
-import type { AppState } from '../api-schemas.js'
-import type { Panel, PanelRegistry } from '../panels/registry.js'
-import { toIso } from '../time.js'
-import type { PanelApp } from '../context.js'
-import { tryMdc } from './panel-device.js'
-import { type Facts, isDue, observe } from './supervisor-facts.js'
-import { type Action, decide, LAUNCHER_RULES, type Rule, TICK_RULES } from './supervisor-rules.js'
-import type { Timings } from './timings.js'
+import type { AppState } from '../../api-schemas.js'
+import type { Panel, PanelRegistry } from '../../panels/registry.js'
+import { toIso } from '../../time.js'
+import type { PanelApp } from '../../context.js'
+import { tryMdc } from '../device/panel-device.js'
+import { type Facts, isDue, observe } from './facts.js'
+import { type Action, decide, LAUNCHER_RULES, type Rule, TICK_RULES } from './rules.js'
+import type { Timings } from '../timings.js'
 
 /*
  * Keeps each panel's app running, as Frame's PanelApp.tick and launcher_up
@@ -98,7 +98,7 @@ export class Supervisor {
     return !!panel.pin && this.app.states.get(panel.id).installedAt !== null && this.app.packages.info(panel.id) !== null
   }
 
-  /** What the supervisor sees of the panel's app now (supervisor-facts.ts). */
+  /** What the supervisor sees of the panel's app now (lifecycle/facts.ts). */
   private facts(panel: Panel, now: number): Facts {
     const { states, status } = this.app
     const input = {

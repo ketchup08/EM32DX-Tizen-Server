@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { SchedulerInputSchema } from '../../src/lib/api-schemas.js'
-import { CronError, nextRun, parseCron, prevRun } from '../../src/lib/panel-app/cron.js'
+import { SchedulerInputSchema } from '../../../src/lib/api-schemas.js'
+import { CronError, nextRun, parseCron, prevRun } from '../../../src/lib/panel-app/scheduler/cron.js'
 import {
   defaultScheduler,
   lastOccurrence,
@@ -10,8 +10,8 @@ import {
   sameScheduler,
   type Scheduler,
   type SchedulerEntry,
-} from '../../src/lib/panel-app/scheduler.js'
-import { at } from '../helpers/time.js'
+} from '../../../src/lib/panel-app/scheduler/model.js'
+import { at } from '../../helpers/time.js'
 
 /** An entry, filled in. */
 const entry = (e: Partial<SchedulerEntry> & Pick<SchedulerEntry, 'type'>): SchedulerEntry => ({

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
-import { InvalidInput } from './errors.js'
+import { InvalidInput } from '../errors.js'
 
 /* Picture files as the panel's app takes them: PNG or JPEG, named by their content. */
 

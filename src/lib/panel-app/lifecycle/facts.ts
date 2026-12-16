@@ -1,7 +1,7 @@
-import type { AppState } from '../api-schemas.js'
-import { toIso } from '../time.js'
+import type { AppState } from '../../api-schemas.js'
+import { toIso } from '../../time.js'
 import type { AppRuntime } from './state-store.js'
-import type { Timings } from './timings.js'
+import type { Timings } from '../timings.js'
 
 /*
  * What the supervisor sees of a panel's app at a moment, worked out once

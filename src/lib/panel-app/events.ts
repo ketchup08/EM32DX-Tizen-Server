@@ -5,7 +5,7 @@
  * that a change wakes the panel.
  */
 
-import type { Mode } from './battery.js'
+import type { Mode } from './battery/model.js'
 
 export type PanelEvent =
   /** The configured scheduler was edited (`what`: for the log, e.g. "a new scheduler entry"). */

@@ -1,6 +1,6 @@
 import { clamp01, oklab, type Rgb, smoothstep } from '../colour.js'
 import { z } from 'zod'
-import { liftForLux } from '../../room-light.js'
+import { liftForLux } from '../room-light.js'
 import { option } from '../options.js'
 import { type Render, task } from '../pipeline.js'
 import { gaussianBlur } from './sharpen.js'

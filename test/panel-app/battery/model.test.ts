@@ -20,8 +20,8 @@ import {
   type Run,
   sendsPerDay,
   vector,
-} from '../../src/lib/panel-app/battery.js'
-import type { EntryType, Scheduler, Standby } from '../../src/lib/panel-app/scheduler.js'
+} from '../../../src/lib/panel-app/battery/model.js'
+import type { EntryType, Scheduler, Standby } from '../../../src/lib/panel-app/scheduler/model.js'
 
 /*
  * Ported from Frame's tests (server/tests/test_battery.py), without what this

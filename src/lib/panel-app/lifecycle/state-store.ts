@@ -1,6 +1,6 @@
-import type { AppState } from '../api-schemas.js'
-import type { PanelStateRepo } from './store/panel-state-repo.js'
-import type { Timings } from './timings.js'
+import type { AppState } from '../../api-schemas.js'
+import type { PanelStateRepo } from '../store/panel-state-repo.js'
+import type { Timings } from '../timings.js'
 
 /*
  * What the server knows of a panel's app: its state (PanelStateRepo, kept

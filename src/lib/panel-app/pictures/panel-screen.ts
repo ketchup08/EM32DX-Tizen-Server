@@ -1,12 +1,12 @@
-import type { AppState, ImageInfo, Showing } from '../api-schemas.js'
-import type { Panel } from '../panels/registry.js'
-import type { PictureLibrary } from './picture-library.js'
-import { FILL_OPTIONS, type RenderOptions } from './render/index.js'
+import type { AppState, ImageInfo, Showing } from '../../api-schemas.js'
+import type { Panel } from '../../panels/registry.js'
+import type { PictureLibrary } from './library.js'
+import { FILL_OPTIONS, type RenderOptions } from '../render/index.js'
 import { renderName, SCREEN, type ScreenSize, specOf } from './render-specs.js'
-import type { Scheduler } from './scheduler.js'
-import { type Current, evaluate, type Timeline } from './timeline.js'
-import type { Timings } from './timings.js'
-import type { UrlPictureRepo } from './store/url-picture-repo.js'
+import type { Scheduler } from '../scheduler/model.js'
+import { type Current, evaluate, type Timeline } from '../scheduler/timeline.js'
+import type { Timings } from '../timings.js'
+import type { UrlPictureRepo } from '../store/url-picture-repo.js'
 
 /*
  * What a panel's screen shows: its size (turned or not), and the scheduler

@@ -1,6 +1,6 @@
-import { canonical } from '../canonical.js'
+import { canonical } from '../../canonical.js'
 import { type Cron, nextRun, parseCron, prevRun } from './cron.js'
-import { readEntryOptions, type RenderOptions } from './render/index.js'
+import { readEntryOptions, type RenderOptions } from '../render/index.js'
 
 /*
  * A panel's scheduler: how it sleeps, and the entries that wake it.

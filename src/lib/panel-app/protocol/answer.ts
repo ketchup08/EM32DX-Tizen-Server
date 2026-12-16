@@ -1,5 +1,5 @@
 import { toIso } from '../../time.js'
-import type { Decision } from '../decide.js'
+import type { Decision } from '../conversation/decide.js'
 
 /*
  * The server's answer to the app's question (the JSON of GET …/panel/next,

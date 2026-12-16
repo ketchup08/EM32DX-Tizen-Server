@@ -2,7 +2,7 @@ import { and, eq, notInArray } from 'drizzle-orm'
 import type { UrlPicture } from '../../api-schemas.js'
 import type { Db } from '../../db.js'
 import { urlPictures } from '../../schema.js'
-import type { Downloads } from '../timeline.js'
+import type { Downloads } from '../scheduler/timeline.js'
 
 /*
  * The last picture downloaded per url entry's URL (`url_pictures`): its file

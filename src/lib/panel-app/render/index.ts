@@ -31,7 +31,7 @@ import { activeOnly, type Overrides, overridesSchema, type PipelineValues, readO
 export type { Target } from './options.js'
 export type { OptionInfo, OptionInput } from './describe.js'
 export { matWindow, PIXEL_PITCH_MM } from './tasks/mat.js'
-export { LIFT_MOST, liftForLux } from '../room-light.js'
+export { LIFT_MOST, liftForLux } from './room-light.js'
 
 /** How the picture is laid out: covering the screen, or in a passe-partout. */
 export const layout = choose(

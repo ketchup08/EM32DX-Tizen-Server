@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context, createContext } from '../../src/lib/context.js'
-import { F } from '../../src/lib/panel-app/battery.js'
+import { F } from '../../src/lib/panel-app/battery/model.js'
 import { toReport } from '../../src/lib/panel-app/protocol/report.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import { panels } from '../../src/lib/schema.js'

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { AppState } from '../../src/lib/api-schemas.js'
-import { type Decision, decideNext, type Facts, withDecision, withHello } from '../../src/lib/panel-app/decide.js'
-import type { Scheduler, Standby } from '../../src/lib/panel-app/scheduler.js'
-import { TIMINGS } from '../../src/lib/panel-app/timings.js'
-import { toIso } from '../../src/lib/time.js'
-import { at } from '../helpers/time.js'
+import type { AppState } from '../../../src/lib/api-schemas.js'
+import { type Decision, decideNext, type Facts, withDecision, withHello } from '../../../src/lib/panel-app/conversation/decide.js'
+import type { Scheduler, Standby } from '../../../src/lib/panel-app/scheduler/model.js'
+import { TIMINGS } from '../../../src/lib/panel-app/timings.js'
+import { toIso } from '../../../src/lib/time.js'
+import { at } from '../../helpers/time.js'
 
 /*
  * The decision for the app's question from plain facts: no database, no

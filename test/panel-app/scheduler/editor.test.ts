@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { type Context } from '../../src/lib/context.js'
-import { NoSuchEntry } from '../../src/lib/panel-app/errors.js'
-import { DEFAULT_IMAGE_TITLE } from '../../src/lib/panel-app/picture-library.js'
-import { defaultScheduler, sameScheduler } from '../../src/lib/panel-app/scheduler.js'
-import type { Panel } from '../../src/lib/panels/registry.js'
-import { toIso } from '../../src/lib/time.js'
-import { BATTERY, type Entry, fresh, image, JPEG, pictureIn, PNG, setup, TEST_PICTURE, wake } from '../helpers/panel-app.js'
-import { at } from '../helpers/time.js'
+import { type Context } from '../../../src/lib/context.js'
+import { NoSuchEntry } from '../../../src/lib/panel-app/errors.js'
+import { DEFAULT_IMAGE_TITLE } from '../../../src/lib/panel-app/pictures/library.js'
+import { defaultScheduler, sameScheduler } from '../../../src/lib/panel-app/scheduler/model.js'
+import type { Panel } from '../../../src/lib/panels/registry.js'
+import { toIso } from '../../../src/lib/time.js'
+import { BATTERY, type Entry, fresh, image, JPEG, pictureIn, PNG, setup, TEST_PICTURE, wake } from '../../helpers/panel-app.js'
+import { at } from '../../helpers/time.js'
 
 let ctx: Context
 let panel: Panel

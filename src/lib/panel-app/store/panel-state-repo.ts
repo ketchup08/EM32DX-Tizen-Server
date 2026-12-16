@@ -3,7 +3,7 @@ import type { AppState } from '../../api-schemas.js'
 import type { Db } from '../../db.js'
 import { panelState } from '../../schema.js'
 import { NoSuchPanel } from '../errors.js'
-import { normalizeScheduler } from '../scheduler.js'
+import { normalizeScheduler } from '../scheduler/model.js'
 
 /** The panel's app as stored (`panel_state`): every panel gets its row when it is added (PanelRegistry.add); reads never write. */
 export class PanelStateRepo {

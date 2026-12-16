@@ -1,8 +1,8 @@
-import type { Cancel, Clock } from '../clock.js'
-import type { Panel } from '../panels/registry.js'
-import type { PanelEvents } from './events.js'
-import { NotReady } from './errors.js'
-import type { Timings } from './timings.js'
+import type { Cancel, Clock } from '../../clock.js'
+import type { Panel } from '../../panels/registry.js'
+import type { PanelEvents } from '../events.js'
+import { NotReady } from '../errors.js'
+import type { Timings } from '../timings.js'
 
 /*
  * Waking a panel in Wi-Fi standby with magic packets. One primitive, burst():

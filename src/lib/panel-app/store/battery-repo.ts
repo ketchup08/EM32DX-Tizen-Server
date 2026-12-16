@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import type { Db } from '../../db.js'
 import { panelBattery } from '../../schema.js'
-import { type BatteryRecord, newActivity, newRecord } from '../battery.js'
+import { type BatteryRecord, newActivity, newRecord } from '../battery/model.js'
 
 /** Each panel's activity and battery readings as stored (`panel_battery`); a new record until the first is saved. */
 export class BatteryRepo {

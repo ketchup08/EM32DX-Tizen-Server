@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { AppState } from '../../src/lib/api-schemas.js'
-import { newRuntime, type AppRuntime } from '../../src/lib/panel-app/state-store.js'
-import { observe } from '../../src/lib/panel-app/supervisor-facts.js'
-import { TIMINGS } from '../../src/lib/panel-app/timings.js'
-import { toIso } from '../../src/lib/time.js'
-import { at } from '../helpers/time.js'
+import type { AppState } from '../../../src/lib/api-schemas.js'
+import { newRuntime, type AppRuntime } from '../../../src/lib/panel-app/lifecycle/state-store.js'
+import { observe } from '../../../src/lib/panel-app/lifecycle/facts.js'
+import { TIMINGS } from '../../../src/lib/panel-app/timings.js'
+import { toIso } from '../../../src/lib/time.js'
+import { at } from '../../helpers/time.js'
 
 const MIN = 60_000
 const T = TIMINGS.supervisor

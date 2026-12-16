@@ -1,9 +1,9 @@
 import { z } from '@hono/zod-openapi'
 import { createSchemaFactory } from 'drizzle-zod'
 import { ROTATIONS, SETTABLE_ROTATIONS } from './rotation.js'
-import { isCron } from './panel-app/cron.js'
+import { isCron } from './panel-app/scheduler/cron.js'
 import { entryOptionsSchema, panelOptionsSchema, requestOptionsSchema } from './panel-app/render/index.js'
-import { ENTRY_TYPES, MAX_ENTRIES, STANDBY } from './panel-app/scheduler.js'
+import { ENTRY_TYPES, MAX_ENTRIES, STANDBY } from './panel-app/scheduler/model.js'
 import { certificates, panelPackages, panels, panelState, schedulerEntries, schedulerImages, urlPictures } from './schema.js'
 
 /*
@@ -70,7 +70,7 @@ export const SchedulerEntrySchema = z
   })
   .openapi('SchedulerEntry')
 
-/** How the panel sleeps, and what wakes it (panel-app/scheduler.ts). */
+/** How the panel sleeps, and what wakes it (panel-app/scheduler/model.ts). */
 export const SchedulerSchema = z
   .object({
     standby: z.enum(STANDBY).openapi({ description: 'deep: Wi-Fi off asleep; wifi: network standby on, a new picture wakes it' }),
@@ -105,7 +105,7 @@ export const ShowingSchema = z
   })
   .openapi('Showing')
 
-/** How long the battery lasts (panel-app/battery.ts): the costs learnt from the readings on battery, and a day at the scheduler. */
+/** How long the battery lasts (panel-app/battery/model.ts): the costs learnt from the readings on battery, and a day at the scheduler. */
 export const BatteryEstimateSchema = z
   .object({
     perDay: z.number().openapi({ description: 'Percent a day at the scheduler set' }),

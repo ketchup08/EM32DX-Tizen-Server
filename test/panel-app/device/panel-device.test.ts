@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { MdcAuthError, MdcConnectionError } from '../../src/lib/mdc/index.js'
-import { NotReady, PanelAppError } from '../../src/lib/panel-app/errors.js'
-import { tryMdc } from '../../src/lib/panel-app/panel-device.js'
+import { MdcAuthError, MdcConnectionError } from '../../../src/lib/mdc/index.js'
+import { NotReady, PanelAppError } from '../../../src/lib/panel-app/errors.js'
+import { tryMdc } from '../../../src/lib/panel-app/device/panel-device.js'
 
 describe('an MDC errand as an outcome', () => {
   it('tells a panel that does not answer from one that says no or is not ready, and lets other errors through', async () => {

@@ -2,12 +2,12 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { type Context } from '../../src/lib/context.js'
-import { panelDir } from '../../src/lib/panel-app/paths.js'
-import type { RenderOptions } from '../../src/lib/panel-app/render/index.js'
-import { nowEntry } from '../../src/lib/panel-app/scheduler.js'
-import type { Panel } from '../../src/lib/panels/registry.js'
-import { BATTERY, FILL, inRoom, matIn, nameFor, picture, pictureIn, setup } from '../helpers/panel-app.js'
+import { type Context } from '../../../src/lib/context.js'
+import { panelDir } from '../../../src/lib/panel-app/paths.js'
+import type { RenderOptions } from '../../../src/lib/panel-app/render/index.js'
+import { nowEntry } from '../../../src/lib/panel-app/scheduler/model.js'
+import type { Panel } from '../../../src/lib/panels/registry.js'
+import { BATTERY, FILL, inRoom, matIn, nameFor, picture, pictureIn, setup } from '../../helpers/panel-app.js'
 
 let ctx: Context
 let panel: Panel

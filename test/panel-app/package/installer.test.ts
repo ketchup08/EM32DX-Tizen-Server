@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { type Context, createContext, panelApp } from '../../src/lib/context.js'
-import type { Panel } from '../../src/lib/panels/registry.js'
-import { type FakePanel, reply, startFakePanel } from '../helpers/fake-panel.js'
-import { setup, URL_, withCerts as certify } from '../helpers/panel-app.js'
+import { type Context, createContext, panelApp } from '../../../src/lib/context.js'
+import type { Panel } from '../../../src/lib/panels/registry.js'
+import { type FakePanel, reply, startFakePanel } from '../../helpers/fake-panel.js'
+import { setup, URL_, withCerts as certify } from '../../helpers/panel-app.js'
 
 let ctx: Context
 let env: NodeJS.ProcessEnv

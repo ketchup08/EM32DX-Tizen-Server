@@ -7,7 +7,7 @@ import type { CertificateInfo, CertificatesView as CertificatesSchemaView } from
 import type { Db } from '../db.js'
 import { nowIso } from '../time.js'
 import { certificates as certificatesTable } from '../schema.js'
-import type { Identity } from '../panel-app/signing.js'
+import type { Identity } from '../panel-app/package/signing.js'
 
 /*
  * One certificate set signs the app for every panel: an author certificate

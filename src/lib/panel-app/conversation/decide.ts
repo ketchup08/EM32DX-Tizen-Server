@@ -1,9 +1,9 @@
-import type { AppState } from '../api-schemas.js'
-import { toIso } from '../time.js'
-import type { Hello } from './protocol/hello.js'
-import type { Scheduler } from './scheduler.js'
-import { earlyMs, type Timeline, wakeAfter } from './timeline.js'
-import type { Timings } from './timings.js'
+import type { AppState } from '../../api-schemas.js'
+import { toIso } from '../../time.js'
+import type { Hello } from '../protocol/hello.js'
+import type { Scheduler } from '../scheduler/model.js'
+import { earlyMs, type Timeline, wakeAfter } from '../scheduler/timeline.js'
+import type { Timings } from '../timings.js'
 
 /*
  * What the app does next when it asks: Frame's rules (reboot for a new

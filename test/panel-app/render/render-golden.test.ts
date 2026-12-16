@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import type { RenderOptions } from '../../src/lib/panel-app/render/index.js'
-import { FILL, matIn } from '../helpers/panel-app.js'
-import { renderWith } from '../helpers/render.js'
+import type { RenderOptions } from '../../../src/lib/panel-app/render/index.js'
+import { FILL, matIn } from '../../helpers/panel-app.js'
+import { renderWith } from '../../helpers/render.js'
 
 /** A picture with colours, edges and dark and light parts, the same every time. */
 async function source(width: number, height: number): Promise<Buffer> {

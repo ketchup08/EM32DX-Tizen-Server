@@ -5,7 +5,7 @@ import type { Db } from '../db.js'
 import type { Rotation } from '../rotation.js'
 import { nowIso } from '../time.js'
 import { panelOptionsSchema, readPanelOptions, type RenderOptions } from '../panel-app/render/index.js'
-import { defaultScheduler } from '../panel-app/scheduler.js'
+import { defaultScheduler } from '../panel-app/scheduler/model.js'
 import { SchedulerRepo } from '../panel-app/store/scheduler-repo.js'
 import { panels, panelState } from '../schema.js'
 

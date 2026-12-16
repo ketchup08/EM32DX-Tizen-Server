@@ -2,7 +2,7 @@ import { createRoute, z } from '@hono/zod-openapi'
 import type { MiddlewareHandler } from 'hono'
 import type { Context } from '../lib/context.js'
 import { removePanelFiles } from '../lib/panel-app/paths.js'
-import type { NewPicture } from '../lib/panel-app/picture-library.js'
+import type { NewPicture } from '../lib/panel-app/pictures/library.js'
 import { type Panel, view } from '../lib/panels/registry.js'
 import {
   AppStatusSchema as AppStatus,

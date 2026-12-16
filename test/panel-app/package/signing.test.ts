@@ -1,8 +1,8 @@
 import { createHash, createPrivateKey, verify, X509Certificate } from 'node:crypto'
 import { unzipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { nextVersion, signPackage } from '../../src/lib/panel-app/signing.js'
-import { issue, keyPem } from '../helpers/certs.js'
+import { nextVersion, signPackage } from '../../../src/lib/panel-app/package/signing.js'
+import { issue, keyPem } from '../../helpers/certs.js'
 
 function identity(cn: string) {
   const key = keyPem()

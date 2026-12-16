@@ -1,5 +1,5 @@
-import { lastOccurrence, MAX_AHEAD_MS, nextOccurrence, nowEntry, PICTURE_TYPES, type Scheduler, type SchedulerEntry, type Standby } from './scheduler.js'
-import type { Timings } from './timings.js'
+import { lastOccurrence, MAX_AHEAD_MS, nextOccurrence, nowEntry, PICTURE_TYPES, type Scheduler, type SchedulerEntry, type Standby } from './model.js'
+import type { Timings } from '../timings.js'
 
 /*
  * The scheduler evaluated for one moment: what the panel shows, whether its

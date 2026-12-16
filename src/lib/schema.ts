@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-import type { Activity, Reading, Run } from './panel-app/battery.js'
+import type { Activity, Reading, Run } from './panel-app/battery/model.js'
 import type { Rotation } from './rotation.js'
 import type { RenderOptions } from './panel-app/render/index.js'
-import { ENTRY_TYPES, type Scheduler, STANDBY } from './panel-app/scheduler.js'
+import { ENTRY_TYPES, type Scheduler, STANDBY } from './panel-app/scheduler/model.js'
 
 /*
  * The database schema. After changing it, run `npm run db:generate` to write
@@ -68,7 +68,7 @@ export const panelState = sqliteTable('panel_state', {
 
 /**
  * What each panel does and its battery readings on battery, from which the
- * cost of each is learnt (panel-app/battery.ts).
+ * cost of each is learnt (panel-app/battery/model.ts).
  */
 export const panelBattery = sqliteTable('panel_battery', {
   panelId: text('panel_id')
@@ -83,7 +83,7 @@ export const panelBattery = sqliteTable('panel_battery', {
   last: text('last', { mode: 'json' }).$type<Reading>(),
 })
 
-/** How each panel sleeps (panel-app/scheduler.ts); its entries are below. */
+/** How each panel sleeps (panel-app/scheduler/model.ts); its entries are below. */
 export const panelSchedulers = sqliteTable('panel_schedulers', {
   panelId: text('panel_id')
     .primaryKey()

@@ -2,9 +2,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { checkImage } from './image-file.js'
-import { panelDir } from './paths.js'
-import type { PictureLibrary } from './picture-library.js'
-import { render, type RenderOptions, type Target } from './render/index.js'
+import { panelDir } from '../paths.js'
+import type { PictureLibrary } from './library.js'
+import { render, type RenderOptions, type Target } from '../render/index.js'
 import { renderName, type RenderSpec, type RenderSpecs, type ScreenSize, valuesOf } from './render-specs.js'
 
 /*

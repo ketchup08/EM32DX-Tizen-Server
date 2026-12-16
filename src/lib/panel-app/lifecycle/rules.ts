@@ -1,4 +1,4 @@
-import type { Facts } from './supervisor-facts.js'
+import type { Facts } from './facts.js'
 
 /*
  * The supervisor's rules (proposal 05a), Frame's tick and launcher_up as

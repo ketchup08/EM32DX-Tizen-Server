@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Facts } from '../../src/lib/panel-app/supervisor-facts.js'
-import { decide, LAUNCHER_RULES, TICK_RULES } from '../../src/lib/panel-app/supervisor-rules.js'
+import type { Facts } from '../../../src/lib/panel-app/lifecycle/facts.js'
+import { decide, LAUNCHER_RULES, TICK_RULES } from '../../../src/lib/panel-app/lifecycle/rules.js'
 
 /** An awake panel whose app runs, heard from lately, nothing due or going on. */
 function facts(change: Partial<Omit<Facts, 'due'>> & { due?: Partial<Facts['due']> } = {}): Facts {

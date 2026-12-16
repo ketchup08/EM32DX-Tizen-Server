@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
-import type { Panel, PanelRegistry } from '../panels/registry.js'
-import type { PictureLibrary } from './picture-library.js'
-import { FILL_OPTIONS, PIPELINE, type RenderOptions, type RenderValues, resolveValues, type Target } from './render/index.js'
-import { canonical } from '../canonical.js'
-import { readValues } from './render/values.js'
-import type { PanelStateStore } from './state-store.js'
-import type { SchedulerRepo } from './store/scheduler-repo.js'
-import type { UrlPictureRepo } from './store/url-picture-repo.js'
+import type { Panel, PanelRegistry } from '../../panels/registry.js'
+import type { PictureLibrary } from './library.js'
+import { FILL_OPTIONS, PIPELINE, type RenderOptions, type RenderValues, resolveValues, type Target } from '../render/index.js'
+import { canonical } from '../../canonical.js'
+import { readValues } from '../render/values.js'
+import type { PanelStateStore } from '../lifecycle/state-store.js'
+import type { SchedulerRepo } from '../store/scheduler-repo.js'
+import type { UrlPictureRepo } from '../store/url-picture-repo.js'
 
 /*
  * What a panel's screen may be given (proposal 14, section 6): each picture

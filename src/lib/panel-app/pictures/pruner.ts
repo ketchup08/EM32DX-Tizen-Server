@@ -1,9 +1,9 @@
-import type { PictureLibrary } from './picture-library.js'
+import type { PictureLibrary } from './library.js'
 import type { RenderCache } from './render-cache.js'
 import type { RenderSpecs } from './render-specs.js'
-import type { SchedulerRepo } from './store/scheduler-repo.js'
-import type { PanelStateStore } from './state-store.js'
-import type { UrlPictureRepo } from './store/url-picture-repo.js'
+import type { SchedulerRepo } from '../store/scheduler-repo.js'
+import type { PanelStateStore } from '../lifecycle/state-store.js'
+import type { UrlPictureRepo } from '../store/url-picture-repo.js'
 
 /**
  * Removes what no scheduler uses any more: pictures neither the configured

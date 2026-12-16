@@ -11,12 +11,12 @@ import {
   noteLevel,
   noteSent,
   sendsPerDay,
-} from './battery.js'
-import type { Scheduler } from './scheduler.js'
-import type { BatteryRepo } from './store/battery-repo.js'
+} from './model.js'
+import type { Scheduler } from '../scheduler/model.js'
+import type { BatteryRepo } from '../store/battery-repo.js'
 
 /**
- * Each panel's activity and battery readings (battery.ts), kept by
+ * Each panel's activity and battery readings (battery/model.ts), kept by
  * BatteryRepo. The fit is made anew for each estimate: at most MAX_RUNS runs of
  * a reading per wake or half hour, and a 5×5 inverse.
  */

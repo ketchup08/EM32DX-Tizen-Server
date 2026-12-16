@@ -2,7 +2,7 @@ import { and, asc, eq, max } from 'drizzle-orm'
 import type { Db } from '../../db.js'
 import { panelSchedulers, schedulerEntries } from '../../schema.js'
 import { NoSuchPanel } from '../errors.js'
-import { normalizeScheduler, type Scheduler, type SchedulerEntry } from '../scheduler.js'
+import { normalizeScheduler, type Scheduler, type SchedulerEntry } from '../scheduler/model.js'
 
 /*
  * The configured scheduler as stored: `panel_schedulers` (the standby) and

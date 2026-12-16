@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { toWire } from '../../src/lib/panel-app/protocol/answer.js'
-import { HELLO_REASONS, HelloSchema, isFreshWake } from '../../src/lib/panel-app/protocol/hello.js'
-import { parseReport, toReport } from '../../src/lib/panel-app/protocol/report.js'
+import { toWire } from '../../../src/lib/panel-app/protocol/answer.js'
+import { HELLO_REASONS, HelloSchema, isFreshWake } from '../../../src/lib/panel-app/protocol/hello.js'
+import { parseReport, toReport } from '../../../src/lib/panel-app/protocol/report.js'
 
 describe('the hello', () => {
   it('reads the query string, a missing reason as a start', () => {

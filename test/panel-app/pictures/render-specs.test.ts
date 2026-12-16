@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { renderName, type RenderSpec, SCREEN, specOf } from '../../src/lib/panel-app/render-specs.js'
-import { BATTERY, FILL, fresh, inRoom, JPEG, matIn, PNG, setup } from '../helpers/panel-app.js'
-import { at } from '../helpers/time.js'
+import { renderName, type RenderSpec, SCREEN, specOf } from '../../../src/lib/panel-app/pictures/render-specs.js'
+import { BATTERY, FILL, fresh, inRoom, JPEG, matIn, PNG, setup } from '../../helpers/panel-app.js'
+import { at } from '../../helpers/time.js'
 
 const FILE = '3f2a9c0d1e4b5a6c'
 const mat = matIn

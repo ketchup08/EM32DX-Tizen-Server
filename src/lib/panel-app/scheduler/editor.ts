@@ -1,13 +1,13 @@
-import type { Clock } from '../clock.js'
-import { toIso } from '../time.js'
-import { InvalidInput, NoSuchEntry } from './errors.js'
-import type { PanelEvents } from './events.js'
-import { checkImage } from './image-file.js'
-import type { NewPicture, PictureLibrary } from './picture-library.js'
-import { activeOptions, entryOptionsSchema, type RenderOptions, sameOptions } from './render/index.js'
-import { MAX_ENTRIES, nowEntry, type Scheduler, type SchedulerEntry } from './scheduler.js'
-import type { SchedulerRepo } from './store/scheduler-repo.js'
-import type { Transaction } from './store/transaction.js'
+import type { Clock } from '../../clock.js'
+import { toIso } from '../../time.js'
+import { InvalidInput, NoSuchEntry } from '../errors.js'
+import type { PanelEvents } from '../events.js'
+import { checkImage } from '../pictures/image-file.js'
+import type { NewPicture, PictureLibrary } from '../pictures/library.js'
+import { activeOptions, entryOptionsSchema, type RenderOptions, sameOptions } from '../render/index.js'
+import { MAX_ENTRIES, nowEntry, type Scheduler, type SchedulerEntry } from './model.js'
+import type { SchedulerRepo } from '../store/scheduler-repo.js'
+import type { Transaction } from '../store/transaction.js'
 
 /*
  * The panel's configured scheduler as the web UI edits it, with the new

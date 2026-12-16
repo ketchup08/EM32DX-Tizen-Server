@@ -1,5 +1,5 @@
-import { toIso } from '../time.js'
-import { MAX_AHEAD_MS, nextOccurrence, PICTURE_TYPES, type Scheduler } from './scheduler.js'
+import { toIso } from '../../time.js'
+import { MAX_AHEAD_MS, nextOccurrence, PICTURE_TYPES, type Scheduler } from '../scheduler/model.js'
 
 /*
  * How long the battery lasts, ported from Frame

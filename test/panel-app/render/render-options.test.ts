@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import type { MatColour } from '../../src/lib/panel-app/render/mat-board.js'
+import type { MatColour } from '../../../src/lib/panel-app/render/mat-board.js'
 import {
   activeOptions,
   entryOptionsSchema,
@@ -11,9 +11,9 @@ import {
   requestOptionsSchema,
   resolveValues,
   sameOptions,
-} from '../../src/lib/panel-app/render/index.js'
-import type { AnyTask } from '../../src/lib/panel-app/render/pipeline.js'
-import { defaults, valuesSchema } from '../../src/lib/panel-app/render/values.js'
+} from '../../../src/lib/panel-app/render/index.js'
+import type { AnyTask } from '../../../src/lib/panel-app/render/pipeline.js'
+import { defaults, valuesSchema } from '../../../src/lib/panel-app/render/values.js'
 
 describe("the pipeline's options", () => {
   it('have typed values, by task name', () => {

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_AHEAD_MS, type Scheduler, type SchedulerEntry, type Standby } from '../../src/lib/panel-app/scheduler.js'
-import { type Downloads, dueDownloads, evaluate, type Current, type TimelineInput } from '../../src/lib/panel-app/timeline.js'
-import { TIMINGS } from '../../src/lib/panel-app/timings.js'
-import { toIso } from '../../src/lib/time.js'
-import { at } from '../helpers/time.js'
+import { MAX_AHEAD_MS, type Scheduler, type SchedulerEntry, type Standby } from '../../../src/lib/panel-app/scheduler/model.js'
+import { type Downloads, dueDownloads, evaluate, type Current, type TimelineInput } from '../../../src/lib/panel-app/scheduler/timeline.js'
+import { TIMINGS } from '../../../src/lib/panel-app/timings.js'
+import { toIso } from '../../../src/lib/time.js'
+import { at } from '../../helpers/time.js'
 
 /*
  * The scheduler evaluated with plain objects: no database, no render names.

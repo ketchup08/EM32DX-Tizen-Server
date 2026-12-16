@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { type Context, createContext } from '../../src/lib/context.js'
-import { PanelEvents } from '../../src/lib/panel-app/events.js'
-import { TIMINGS } from '../../src/lib/panel-app/timings.js'
-import { WakeOnLan, type WakeWatch } from '../../src/lib/panel-app/wake-on-lan.js'
-import type { Panel } from '../../src/lib/panels/registry.js'
-import { panels } from '../../src/lib/schema.js'
-import { setup, URL_ } from '../helpers/panel-app.js'
-import { FakeClock } from '../helpers/fake-clock.js'
-import { at } from '../helpers/time.js'
+import { type Context, createContext } from '../../../src/lib/context.js'
+import { PanelEvents } from '../../../src/lib/panel-app/events.js'
+import { TIMINGS } from '../../../src/lib/panel-app/timings.js'
+import { WakeOnLan, type WakeWatch } from '../../../src/lib/panel-app/device/wake-on-lan.js'
+import type { Panel } from '../../../src/lib/panels/registry.js'
+import { panels } from '../../../src/lib/schema.js'
+import { setup, URL_ } from '../../helpers/panel-app.js'
+import { FakeClock } from '../../helpers/fake-clock.js'
+import { at } from '../../helpers/time.js'
 
 let ctx: Context
 let cleanup: () => void

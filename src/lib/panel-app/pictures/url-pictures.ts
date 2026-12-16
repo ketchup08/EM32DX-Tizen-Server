@@ -1,12 +1,12 @@
-import type { Clock } from '../clock.js'
-import { toIso } from '../time.js'
-import type { PanelEvents } from './events.js'
+import type { Clock } from '../../clock.js'
+import { toIso } from '../../time.js'
+import type { PanelEvents } from '../events.js'
 import { asPicture, checkImage } from './image-file.js'
-import type { PanelLog } from './store/panel-log.js'
-import type { PictureLibrary } from './picture-library.js'
-import type { Transaction } from './store/transaction.js'
-import type { UrlPictureRepo } from './store/url-picture-repo.js'
-import type { Timings } from './timings.js'
+import type { PanelLog } from '../store/panel-log.js'
+import type { PictureLibrary } from './library.js'
+import type { Transaction } from '../store/transaction.js'
+import type { UrlPictureRepo } from '../store/url-picture-repo.js'
+import type { Timings } from '../timings.js'
 
 /*
  * The url entries' pictures: downloaded when they are due (which ones, the

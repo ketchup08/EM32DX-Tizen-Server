@@ -1,8 +1,8 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { liftForLux, matWindow, PIXEL_PITCH_MM } from '../../src/lib/panel-app/render/index.js'
-import { FILL, matIn } from '../helpers/panel-app.js'
-import { renderWith as renderPicture } from '../helpers/render.js'
+import { liftForLux, matWindow, PIXEL_PITCH_MM } from '../../../src/lib/panel-app/render/index.js'
+import { FILL, matIn } from '../../helpers/panel-app.js'
+import { renderWith as renderPicture } from '../../helpers/render.js'
 
 const LANDSCAPE = { width: 2560, height: 1440 }
 

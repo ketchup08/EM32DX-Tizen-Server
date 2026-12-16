@@ -1,10 +1,10 @@
-import welcomePortraitPng from '../../../panel-app/welcome-portrait.png?inline'
-import welcomePng from '../../../panel-app/welcome.png?inline'
-import type { ImageInfo } from '../api-schemas.js'
-import type { Clock } from '../clock.js'
-import { toIso } from '../time.js'
+import welcomePortraitPng from '../../../../panel-app/welcome-portrait.png?inline'
+import welcomePng from '../../../../panel-app/welcome.png?inline'
+import type { ImageInfo } from '../../api-schemas.js'
+import type { Clock } from '../../clock.js'
+import { toIso } from '../../time.js'
 import { type CheckedImage, dataUrlBytes, fileIdOf } from './image-file.js'
-import type { PictureRepo } from './store/picture-repo.js'
+import type { PictureRepo } from '../store/picture-repo.js'
 
 /*
  * A panel's pictures as uploaded or downloaded (stored by PictureRepo), and
