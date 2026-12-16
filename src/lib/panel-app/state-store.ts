@@ -12,8 +12,8 @@ import type { Timings } from './timings.js'
  * memory (Frame's PanelApp fields): for the supervisor (supervisor.ts).
  */
 export interface AppRuntime {
-  /** Questions answered: a start over MDC is not sent when the app asked meanwhile. */
-  contacts: number
+  /** Questions answered, a change token: a start over MDC is not sent when the app asked meanwhile (the count moved). */
+  questionsAnswered: number
   /** The last question or report (ms) but the going-down ones: a long download reports, it does not ask. */
   heardAt: number | null
   /** The app's last "sleep" or "reboot" report (ms): what is heard after it comes from the next wake. */
@@ -27,10 +27,14 @@ export interface AppRuntime {
   /** Starts over MDC (and installs) without a question since. */
   unanswered: number
   /** Starts over MDC of an app silent while awake, since its last question. */
-  silentKicks: number
-  kickedAt: number | null
-  nudgedAt: number | null
-  lookedAt: number | null
+  silentStarts: number
+  /** The last start over MDC tried (ms): starts are paced by `timings.supervisor.startEveryMs`. */
+  startTriedAt: number | null
+  /** The last install and start of a lost app tried (ms): paced by `installEveryMs`. */
+  installTriedAt: number | null
+  /** The last look over MDC whether the button woke the panel (ms): paced by `buttonLookEveryMs`. */
+  buttonLookedAt: number | null
+  /** The last reinstall of an app that did not start (ms): paced by `reinstallEveryMs`. */
   reinstalledAt: number | null
   /** Reinstalled and not heard from since. */
   reinstallPending: boolean
@@ -64,9 +68,9 @@ export interface PanelRuntime extends Readonly<AppRuntime> {
   /** A start (or install) went out over MDC; the launcher's question right after it needs none. */
   startSent(t: number): void
   /** Looked for over MDC: the button may have woken it. */
-  looked(t: number): void
+  buttonLooked(t: number): void
   /** Installed and started because it is lost. */
-  nudged(t: number): void
+  installTried(t: number): void
   /** A new version installed for an app that did not start. */
   reinstalled(t: number): void
   /** The reinstall is dealt with (the panel was put down). */
@@ -78,27 +82,27 @@ export interface PanelRuntime extends Readonly<AppRuntime> {
 }
 
 class Runtime implements PanelRuntime {
-  contacts = 0
+  questionsAnswered = 0
   heardAt: number | null = null
   wentDownAt: number | null = null
   sleepReportedAt: number | null = null
   selfStart = false
   refreshFor: number | null = null
   unanswered = 0
-  silentKicks = 0
-  kickedAt: number | null = null
-  nudgedAt: number | null = null
-  lookedAt: number | null = null
+  silentStarts = 0
+  startTriedAt: number | null = null
+  installTriedAt: number | null = null
+  buttonLookedAt: number | null = null
   reinstalledAt: number | null = null
   reinstallPending = false
   wokenFor: string | null = null
   missedWake: string | null = null
 
   asked(t: number): void {
-    this.contacts++
+    this.questionsAnswered++
     this.heardAt = t
     this.unanswered = 0
-    this.silentKicks = 0
+    this.silentStarts = 0
     this.reinstallPending = false
     this.sleepReportedAt = null
     this.selfStart = false
@@ -120,25 +124,25 @@ class Runtime implements PanelRuntime {
   }
 
   startTried(t: number): void {
-    this.kickedAt = t
+    this.startTriedAt = t
   }
 
   silentStartTried(t: number): void {
-    this.kickedAt = t
-    this.silentKicks++
+    this.startTriedAt = t
+    this.silentStarts++
   }
 
   startSent(t: number): void {
     this.unanswered++
-    this.kickedAt = t
+    this.startTriedAt = t
   }
 
-  looked(t: number): void {
-    this.lookedAt = t
+  buttonLooked(t: number): void {
+    this.buttonLookedAt = t
   }
 
-  nudged(t: number): void {
-    this.nudgedAt = t
+  installTried(t: number): void {
+    this.installTriedAt = t
   }
 
   reinstalled(t: number): void {
@@ -197,7 +201,7 @@ export class PanelStateStore {
    * after the sleep answer, `wake.downAfterReportMs` after the app's sleep
    * report); 0 when it is not going down.
    */
-  downIn(panelId: string, now: number): number {
+  msUntilSurelyDown(panelId: string, now: number): number {
     const state = this.get(panelId)
     const runtime = this.runtime(panelId)
     const ends = [

@@ -163,7 +163,7 @@ export class AppConversation {
         this.p.events.emit({ type: 'pictureDrawn', panelId, fileId: report.file_id })
         return
       case 'clock':
-        this.noteClock(panelId, report, now)
+        this.learnClockDrift(panelId, report, now)
         return
       default:
         report satisfies never
@@ -175,7 +175,7 @@ export class AppConversation {
    * set right (`after_s` ~0). Off since the last time it was set: what it
    * gains per second, the next alarms made up for it.
    */
-  private noteClock(panelId: string, { ok, before_s: before, after_s: after }: ReportOf<'clock'>, now: number): void {
+  private learnClockDrift(panelId: string, { ok, before_s: before, after_s: after }: ReportOf<'clock'>, now: number): void {
     const { clock } = this.p.timings
     const state = this.p.states.get(panelId)
     if (state.clockSetAt !== null) {

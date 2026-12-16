@@ -29,7 +29,7 @@ export class PanelStatus {
   of(panel: Panel, now = this.p.clock.now()): AppStatus {
     const { packages, states, schedulers } = this.p
     const pkg = packages.info(panel.id)
-    const source = packages.source(panel)
+    const source = packages.fingerprint(panel)
     let appUrl: string | null = null
     try {
       appUrl = packages.appUrl(panel.id)
@@ -56,7 +56,7 @@ export class PanelStatus {
   }
 
   /** The configured scheduler differs from the one the panel follows: it has a change waiting. */
-  pending(panelId: string): boolean {
+  schedulerPending(panelId: string): boolean {
     const state = this.p.states.get(panelId)
     return state.scheduler !== null && !sameScheduler(state.scheduler, this.p.schedulers.get(panelId))
   }

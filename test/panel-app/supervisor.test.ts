@@ -108,7 +108,7 @@ describe('after an alarm', () => {
     given({ asleep: true, standby: false, wakes: [iso(alarm)], sleptAt: iso(alarm - 8 * 60 * MIN) })
     await tick()
     expect(sent()).toEqual([])
-    await tick(TIMINGS.supervisor.kickAfterMs)
+    await tick(TIMINGS.supervisor.startAfterAlarmMs)
     expect(sent()).toEqual(START)
   })
 
@@ -131,7 +131,7 @@ describe('after an alarm', () => {
     expect(woken).toBeGreaterThan(0)
     expect(logs.some((l) => l.includes('did not wake at its alarm'))).toBe(true)
     const after = woken
-    await tick(TIMINGS.supervisor.kickAfterMs * 3)
+    await tick(TIMINGS.supervisor.startAfterAlarmMs * 3)
     await new Promise((r) => setTimeout(r, 50))
     expect(woken).toBe(after)
   })
@@ -195,7 +195,7 @@ describe('going down', () => {
     expect(await ctx.wol.wakeForChange(panel, 'a test')).toBe(true)
     expect(woken).toBe(0)
     expect(ctx.wol.waking(panel.id)).toBe(true)
-    expect(ctx.states.downIn(panel.id, ctx.clock.now())).toBeGreaterThan(MIN)
+    expect(ctx.states.msUntilSurelyDown(panel.id, ctx.clock.now())).toBeGreaterThan(MIN)
   })
 })
 

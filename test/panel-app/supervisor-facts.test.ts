@@ -41,25 +41,24 @@ function state(change: Partial<AppState> = {}): AppState {
 const asleep = (change: Partial<AppState> = {}) =>
   state({ asleep: true, standby: false, sleptAt: iso('2026-10-27T22:00'), wakes: [iso('2026-10-28T07:00')], wakeAt: iso('2026-10-28T07:00'), seenAt: iso('2026-10-27T22:00'), ...change })
 
-function facts(s: AppState, local: string, { runtime = {}, pending = false, downIn = 0 }: { runtime?: Partial<AppRuntime>; pending?: boolean; downIn?: number } = {}) {
-  const t = at(local)
-  return observe({ state: s, runtime: { ...newRuntime(), ...runtime }, pending, downIn, startedAt: at('2026-10-28T00:00'), clockGain: TIMINGS.clock.gain, t }, T)
+function facts(s: AppState, local: string, { runtime = {}, schedulerPending = false, msUntilSurelyDown = 0 }: { runtime?: Partial<AppRuntime>; schedulerPending?: boolean; msUntilSurelyDown?: number } = {}) {
+  return observe({ state: s, runtime: { ...newRuntime(), ...runtime }, schedulerPending, msUntilSurelyDown, startedAt: at('2026-10-28T00:00'), clockGain: TIMINGS.clock.gain, now: at(local) }, T)
 }
 
 describe('what the supervisor sees', () => {
   it('an awake app is silent once not heard from for three minutes', () => {
     expect(facts(state(), '2026-10-28T12:01')).toMatchObject({ silent: false, lost: false })
-    expect(facts(state(), '2026-10-28T12:02')).toMatchObject({ silent: true, lost: false, silentKickLeft: true })
+    expect(facts(state(), '2026-10-28T12:02')).toMatchObject({ silent: true, lost: false, silentStartsLeft: true })
     // Silent after its starts: lost.
-    expect(facts(state(), '2026-10-28T12:10', { runtime: { silentKicks: T.silentKicks } })).toMatchObject({ silent: true, silentKickLeft: false, lost: true })
+    expect(facts(state(), '2026-10-28T12:10', { runtime: { silentStarts: T.silentStarts } })).toMatchObject({ silent: true, silentStartsLeft: false, lost: true })
     // Never ran: lost.
     expect(facts(state({ active: false }), '2026-10-28T12:00').lost).toBe(true)
   })
 
   it('an alarm the app did not ask at is rung, then missed, noted once', () => {
-    expect(facts(asleep(), '2026-10-28T06:59')).toMatchObject({ rungAlarm: null, alarmKickDue: false })
-    expect(facts(asleep(), '2026-10-28T07:00')).toMatchObject({ rungAlarm: at('2026-10-28T07:00'), alarmKickDue: false, missed: false })
-    expect(facts(asleep(), '2026-10-28T07:01')).toMatchObject({ alarmKickDue: true, missed: false })
+    expect(facts(asleep(), '2026-10-28T06:59')).toMatchObject({ rungAlarm: null, alarmStartDue: false })
+    expect(facts(asleep(), '2026-10-28T07:00')).toMatchObject({ rungAlarm: at('2026-10-28T07:00'), alarmStartDue: false, missed: false })
+    expect(facts(asleep(), '2026-10-28T07:01')).toMatchObject({ alarmStartDue: true, missed: false })
     expect(facts(asleep(), '2026-10-28T07:15')).toMatchObject({ missed: true, newlyMissed: true, lost: true })
     expect(facts(asleep(), '2026-10-28T07:15', { runtime: { missedWake: iso('2026-10-28T07:00') } })).toMatchObject({ missed: true, newlyMissed: false })
     // Heard from after it went down (just before the alarm, as it rings early): it runs.
@@ -82,7 +81,7 @@ describe('what the supervisor sees', () => {
   })
 
   it('on battery, starts without an answer space out, doubling', () => {
-    const runtime = { unanswered: T.frozenStarts + 2, kickedAt: at('2026-10-28T12:00') } // the second extra one: 10 minutes
+    const runtime = { unanswered: T.frozenStarts + 2, startTriedAt: at('2026-10-28T12:00') } // the second extra one: 10 minutes
     expect(facts(state(), '2026-10-28T12:09', { runtime }).backingOff).toBe(true)
     expect(facts(state(), '2026-10-28T12:10', { runtime }).backingOff).toBe(false)
     expect(facts(state({ charging: true }), '2026-10-28T12:01', { runtime }).backingOff).toBe(false)
@@ -95,7 +94,7 @@ describe('what the supervisor sees', () => {
     expect(facts(asleep(), '2026-10-28T06:58')).toMatchObject({ buttonWake: false, nearAlarm: true })
     expect(facts(asleep(), '2026-10-28T07:12')).toMatchObject({ buttonWake: false, nearAlarm: true })
     expect(facts(asleep({ standby: true }), '2026-10-28T03:00').buttonWake).toBe(false)
-    expect(facts(asleep({ standby: true }), '2026-10-28T03:00', { pending: true }).buttonWake).toBe(true)
+    expect(facts(asleep({ standby: true }), '2026-10-28T03:00', { schedulerPending: true }).buttonWake).toBe(true)
     expect(facts(state(), '2026-10-28T12:00').buttonWake).toBe(false) // awake
   })
 
@@ -124,12 +123,12 @@ describe('what the supervisor sees', () => {
   it('heard from lately, going down, and what is due again', () => {
     expect(facts(state(), '2026-10-28T12:00', { runtime: { heardAt: at('2026-10-28T11:59') } })).toMatchObject({ heardRecently: true, quietSinceStart: false })
     expect(facts(state(), '2026-10-28T12:00')).toMatchObject({ heardRecently: false, quietSinceStart: true }) // nothing heard since the server started at 00:00
-    expect(facts(state(), '2026-10-28T12:00', { downIn: 1000 }).goingDown).toBe(true)
-    const runtime = { kickedAt: at('2026-10-28T11:59'), nudgedAt: at('2026-10-28T11:50'), lookedAt: null, reinstalledAt: at('2026-10-28T11:40') }
-    expect(facts(state(), '2026-10-28T12:00', { runtime }).due).toEqual({ kick: false, nudge: true, look: true, reinstall: false })
+    expect(facts(state(), '2026-10-28T12:00', { msUntilSurelyDown: 1000 }).goingDown).toBe(true)
+    const runtime = { startTriedAt: at('2026-10-28T11:59'), installTriedAt: at('2026-10-28T11:50'), buttonLookedAt: null, reinstalledAt: at('2026-10-28T11:40') }
+    expect(facts(state(), '2026-10-28T12:00', { runtime }).due).toEqual({ start: false, install: true, buttonLook: true, reinstall: false })
   })
 })
 
-function observeAt(s: AppState, runtime: Partial<AppRuntime>, t: number) {
-  return observe({ state: s, runtime: { ...newRuntime(), ...runtime }, pending: false, downIn: 0, startedAt: 0, clockGain: TIMINGS.clock.gain, t }, T)
+function observeAt(s: AppState, runtime: Partial<AppRuntime>, now: number) {
+  return observe({ state: s, runtime: { ...newRuntime(), ...runtime }, schedulerPending: false, msUntilSurelyDown: 0, startedAt: 0, clockGain: TIMINGS.clock.gain, now }, T)
 }

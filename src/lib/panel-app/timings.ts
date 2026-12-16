@@ -112,14 +112,14 @@ export const TIMINGS = {
     /** Awake and not heard from this long: the app hung or quit. */
     silentAfterMs: 3 * MIN,
     /** That many starts for a silent app, then it counts as lost. */
-    silentKicks: 3,
+    silentStarts: 3,
     /** No word from the app this long after its alarm: the wake was missed. */
     missedAfterMs: 15 * MIN,
-    /** Asleep: started this long after its alarm when it did not ask, then every `kickEveryMs`. */
-    kickAfterMs: 1 * MIN,
-    kickEveryMs: 2 * MIN,
+    /** Asleep: started this long after its alarm when it did not ask, then every `startEveryMs`. */
+    startAfterAlarmMs: 1 * MIN,
+    startEveryMs: 2 * MIN,
     /** Lost (never ran, missed its wake, silent after the starts): installed and started this often. */
-    nudgeEveryMs: 5 * MIN,
+    installEveryMs: 5 * MIN,
     /** Asleep with the Wi-Fi off (or with a change waiting): looked for over MDC this often, the button may have woken it. */
     buttonLookEveryMs: 1 * MIN,
     /** Awake, the app is heard from at least this often. */

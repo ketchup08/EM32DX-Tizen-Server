@@ -73,7 +73,7 @@ export class AppPackages {
   }
 
   /** What a package depends on; a change means a new one. Not app.js, which the app loads from the server anyway. */
-  source(panel: Panel): string | null {
+  fingerprint(panel: Panel): string | null {
     const fingerprint = this.certs.fingerprint()
     const url = this.settings.publicUrl
     if (!fingerprint || !url) return null
@@ -90,7 +90,7 @@ export class AppPackages {
    */
   ensure(panel: Panel): PackageInfo | null {
     const current = this.info(panel.id)
-    const source = this.source(panel)
+    const source = this.fingerprint(panel)
     if (source === null || current?.source === source) return current
     return this.build(panel, source, current?.version ?? null)
   }
@@ -101,7 +101,7 @@ export class AppPackages {
    * not run (Frame's _reinstall). Null without certificates or public URL.
    */
   rebuild(panel: Panel): PackageInfo | null {
-    const source = this.source(panel)
+    const source = this.fingerprint(panel)
     if (source === null) return null
     return this.build(panel, source, this.info(panel.id)?.version ?? null)
   }

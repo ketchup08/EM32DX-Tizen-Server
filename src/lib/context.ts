@@ -154,8 +154,8 @@ export function panelApp(
   const wol = new WakeOnLan(
     options.wake ?? wakePanel,
     {
-      downIn: (panelId) => states.downIn(panelId, clock.now()),
-      contacts: (panelId) => states.runtime(panelId).contacts,
+      msUntilSurelyDown: (panelId) => states.msUntilSurelyDown(panelId, clock.now()),
+      questionsAnswered: (panelId) => states.runtime(panelId).questionsAnswered,
       seenAt: (panelId) => {
         const seen = states.get(panelId).seenAt
         return seen === null ? null : Date.parse(seen)
@@ -164,7 +164,7 @@ export function panelApp(
         const state = states.get(panelId)
         return state.asleep && !!state.standby
       },
-      pending: (panelId) => status.pending(panelId),
+      schedulerPending: (panelId) => status.schedulerPending(panelId),
     },
     clock,
     timings.wake,

@@ -21,15 +21,15 @@ import type { Timings } from './timings.js'
 /** What the wakes need to know of the panel's app. */
 export interface WakeWatch {
   /** Milliseconds until a panel going down is down for sure; 0 when it is not going down. */
-  downIn(panelId: string): number
+  msUntilSurelyDown(panelId: string): number
   /** The app's questions so far: one after a wake was put off makes it unneeded. */
-  contacts(panelId: string): number
+  questionsAnswered(panelId: string): number
   /** When the app last asked (ms), null never; throws for a panel that is gone. */
   seenAt(panelId: string): number | null
   /** Whether the panel sleeps in Wi-Fi standby, where magic packets reach it. */
   inStandby(panelId: string): boolean
-  /** Whether the panel has yet to take a change (PanelStatus.pending). */
-  pending(panelId: string): boolean
+  /** Whether the panel has yet to take a change (PanelStatus.schedulerPending). */
+  schedulerPending(panelId: string): boolean
 }
 
 export interface BurstOptions {
@@ -124,12 +124,12 @@ export class WakeOnLan {
    */
   async wakeForChange(panel: Panel, what: string, { extra = true } = {}): Promise<boolean> {
     if (!panel.mac || !this.watch.inStandby(panel.id)) return false
-    const contacts = this.watch.contacts(panel.id)
+    const questionsAnswered = this.watch.questionsAnswered(panel.id)
     const sent = await this.burst(panel, panel.mac, {
       what,
       until: (since) => this.askedSince(panel.id, since),
-      delayMs: this.watch.downIn(panel.id),
-      stillWanted: () => this.watch.contacts(panel.id) === contacts && this.watch.inStandby(panel.id) && this.watch.pending(panel.id),
+      delayMs: this.watch.msUntilSurelyDown(panel.id),
+      stillWanted: () => this.watch.questionsAnswered(panel.id) === questionsAnswered && this.watch.inStandby(panel.id) && this.watch.schedulerPending(panel.id),
     }).started
     if (sent && extra) this.events.emit({ type: 'wokenForChange', panelId: panel.id, at: this.clock.now() })
     return sent
@@ -142,12 +142,12 @@ export class WakeOnLan {
    */
   async wakeNow(panel: Panel): Promise<void> {
     if (!panel.mac) throw new PanelAppError('the MAC is not known yet: install the app once, so it is read over MDC')
-    const contacts = this.watch.contacts(panel.id)
+    const questionsAnswered = this.watch.questionsAnswered(panel.id)
     const burst = this.burst(panel, panel.mac, {
       what: 'a wake from the web UI',
       until: (since) => this.askedSince(panel.id, since),
-      delayMs: this.watch.downIn(panel.id),
-      stillWanted: () => this.watch.contacts(panel.id) === contacts,
+      delayMs: this.watch.msUntilSurelyDown(panel.id),
+      stillWanted: () => this.watch.questionsAnswered(panel.id) === questionsAnswered,
     })
     if (!(await burst.started)) throw new PanelAppError('Wake-on-LAN failed: see the reports')
   }

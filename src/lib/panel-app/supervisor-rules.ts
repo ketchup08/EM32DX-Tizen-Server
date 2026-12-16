@@ -12,7 +12,7 @@ export type Action =
   /** Deep sleep over MDC: the web runtime is stuck after a reinstall. */
   | 'putDown'
   /** Install and start the app: it is lost. */
-  | 'nudge'
+  | 'installAndStart'
   /** Start the silent app of an awake panel (or find it asleep by itself). */
   | 'startSilent'
   /** Look over MDC whether the button woke the panel, and start the app if so. */
@@ -39,12 +39,12 @@ export interface Rule {
 export const TICK_RULES: readonly Rule[] = [
   { name: 'still stuck after a reinstall → deep sleep', when: (f) => f.reinstallStale, then: 'putDown' },
   { name: 'backing off on battery', when: (f) => f.backingOff, then: 'none' },
-  { name: 'lost → install and start', when: (f) => f.lost && f.due.nudge, then: 'nudge' },
+  { name: 'lost → install and start', when: (f) => f.lost && f.due.install, then: 'installAndStart' },
   { name: 'lost, installed lately', when: (f) => f.lost, then: 'none' },
-  { name: 'awake but silent → start', when: (f) => !f.asleep && f.silent && f.due.kick && f.silentKickLeft, then: 'startSilent' },
+  { name: 'awake but silent → start', when: (f) => !f.asleep && f.silent && f.due.start && f.silentStartsLeft, then: 'startSilent' },
   { name: 'awake', when: (f) => !f.asleep, then: 'none' },
-  { name: 'woke by the button? → look over MDC', when: (f) => f.buttonWake && f.due.look, then: 'lookForButton' },
-  { name: 'alarm rang, no question → start', when: (f) => f.alarmKickDue && f.due.kick, then: 'startAfterAlarm' },
+  { name: 'woke by the button? → look over MDC', when: (f) => f.buttonWake && f.due.buttonLook, then: 'lookForButton' },
+  { name: 'alarm rang, no question → start', when: (f) => f.alarmStartDue && f.due.start, then: 'startAfterAlarm' },
 ]
 
 /** Frame's launcher_up: the launcher fetched sssp_config.xml (a cold boot), and waits for a start. */
@@ -53,7 +53,7 @@ export const LAUNCHER_RULES: readonly Rule[] = [
   { name: 'heard from lately', when: (f) => f.heardRecently, then: 'none' },
   { name: 'going down', when: (f) => f.goingDown, then: 'none' },
   { name: 'backing off on battery', when: (f) => f.backingOff, then: 'none' },
-  { name: 'started lately', when: (f) => !f.due.kick, then: 'none' },
+  { name: 'started lately', when: (f) => !f.due.start, then: 'none' },
   // Awake (Frame's panel_up).
   { name: 'awake, heard from since the server started', when: (f) => !f.asleep && !f.quietSinceStart, then: 'none' },
   { name: 'awake, settling or around an alarm or the refresh', when: (f) => !f.asleep && (f.settling || f.nearAlarm || f.refreshWake), then: 'none' },
