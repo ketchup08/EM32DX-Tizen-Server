@@ -37,7 +37,7 @@ export class AppInstaller {
     const { settings, certs, packages, device, states, panelLog, status, clock, log } = this.p
     settings.requirePublicUrl()
     if (!certs.present()) throw new PanelAppError('no signing certificates yet: upload them on the Certificates page first')
-    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
+    this.p.device.requirePin(panel)
     if (!packages.ensure(panel)) throw new PanelAppError('the app package could not be built')
     await device.session(
       panel,

@@ -1,9 +1,8 @@
-import { MdcConnectionError, MdcError } from '../mdc/index.js'
 import type { Panel, PanelRegistry } from '../panels/registry.js'
 import { toIso } from '../time.js'
 import type { AppState } from '../api-schemas.js'
 import type { PanelApp } from '../context.js'
-import { PanelAppError } from './errors.js'
+import { tryMdc } from './panel-device.js'
 import type { AppRuntime } from './state-store.js'
 import type { Timings } from './timings.js'
 
@@ -200,32 +199,24 @@ export class Supervisor {
     const frozen = r.unanswered >= this.timings.frozenStarts && due(r.reinstalledAt, this.timings.reinstallEveryMs, this.app.clock.now())
     if (frozen && (await this.reinstall(panel))) return true
     const contacts = r.contacts
-    let skipped = false
-    let source = 'unknown'
-    try {
-      await this.app.device.session(
-        panel,
-        async (mdc) => {
-          if (r.contacts !== contacts || this.app.states.downIn(panel.id, this.app.clock.now()) > 0) {
-            skipped = true
-            return
-          }
-          try {
-            source = (await mdc.contentSource()).toString(16).padStart(2, '0')
-          } catch (err) {
-            if (err instanceof MdcConnectionError) throw err
-          }
-          await this.app.device.startApp(mdc, panel.id)
-        },
-        { waking: false },
-      )
-    } catch (err) {
-      if (!(err instanceof MdcError)) throw err
-      const down = err instanceof MdcConnectionError
-      if (!quiet || !down) this.log(panel.id, `could not start the app: ${err.message}`)
+    const { device } = this.app
+    const started = await device.trySession(
+      panel,
+      async (mdc) => {
+        if (r.contacts !== contacts || this.app.states.downIn(panel.id, this.app.clock.now()) > 0) return null // asked meanwhile, or going down
+        const source = await device.contentSource(mdc)
+        await device.startApp(mdc, panel.id)
+        return source
+      },
+      { waking: false },
+    )
+    if (!started.ok) {
+      const down = started.reason === 'unreachable'
+      if (!quiet || !down) this.log(panel.id, `could not start the app: ${started.message}`)
       return !down
     }
-    if (skipped) {
+    const source = started.value
+    if (source === null) {
       this.log(panel.id, 'the app asked or goes to sleep: not started')
       return true
     }
@@ -239,37 +230,30 @@ export class Supervisor {
   /** A new version of the package and the launcher pointed at it: installed afresh and started. Whether the panel took it. */
   private async reinstall(panel: Panel): Promise<boolean> {
     const r = this.app.states.runtime(panel.id)
-    try {
-      return await this.app.device.session(
-        panel,
-        async (mdc) => {
-          const info = this.app.packages.rebuild(panel)
-          if (!info) return false
-          this.log(panel.id, `the app did not start after ${r.unanswered} starts over MDC: installing it again as ${info.version}`)
-          r.reinstalledAt = this.app.clock.now()
-          r.reinstallPending = true
-          r.unanswered = 0
-          await this.app.device.startApp(mdc, panel.id)
-          return true
-        },
-        { waking: false },
-      )
-    } catch (err) {
-      if (!(err instanceof MdcError)) throw err
-      if (!(err instanceof MdcConnectionError)) this.log(panel.id, `could not install the app again: ${err.message}`)
-      return false
-    }
+    const took = await this.app.device.trySession(
+      panel,
+      async (mdc) => {
+        const info = this.app.packages.rebuild(panel)
+        if (!info) return false
+        this.log(panel.id, `the app did not start after ${r.unanswered} starts over MDC: installing it again as ${info.version}`)
+        r.reinstalledAt = this.app.clock.now()
+        r.reinstallPending = true
+        r.unanswered = 0
+        await this.app.device.startApp(mdc, panel.id)
+        return true
+      },
+      { waking: false },
+    )
+    if (took.ok) return took.value
+    if (took.reason !== 'unreachable') this.log(panel.id, `could not install the app again: ${took.message}`)
+    return false
   }
 
   /** The panel does not run the app (never did, missed its wake, silent after the starts): installed and started, if it answers. */
   private async nudge(panel: Panel): Promise<void> {
-    try {
-      await this.app.installer.install(panel, { waking: false })
-    } catch (err) {
-      if (err instanceof MdcConnectionError) return // asleep: left alone
-      if (!(err instanceof MdcError || err instanceof PanelAppError)) throw err
-      this.log(panel.id, `could not start the app: ${err.message}`)
-    }
+    const installed = await tryMdc(() => this.app.installer.install(panel, { waking: false }))
+    // Asleep (unreachable): left alone.
+    if (!installed.ok && installed.reason !== 'unreachable') this.log(panel.id, `could not start the app: ${installed.message}`)
   }
 
   /**
@@ -279,18 +263,9 @@ export class Supervisor {
    */
   private async putDown(panel: Panel, t: number): Promise<void> {
     this.app.states.runtime(panel.id).reinstallPending = false
-    try {
-      await this.app.device.session(
-        panel,
-        async (mdc) => {
-          await mdc.setNetworkStandby(false)
-          await mdc.setPower(false)
-        },
-        { waking: false },
-      )
-    } catch (err) {
-      if (!(err instanceof MdcError)) throw err
-      this.log(panel.id, `could not put the panel to sleep: ${err.message}`)
+    const down = await this.app.device.trySession(panel, (mdc) => this.app.device.putToSleep(mdc), { waking: false })
+    if (!down.ok) {
+      this.log(panel.id, `could not put the panel to sleep: ${down.message}`)
       return
     }
     const state = this.app.states.update(panel.id, (s) => {

@@ -1,7 +1,8 @@
 import type { Clock } from '../clock.js'
-import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcConnectionError } from '../mdc/index.js'
+import { CONTENT_SOURCE_CUSTOM, MdcClient, type MdcClientOptions, MdcConnectionError, MdcError } from '../mdc/index.js'
 import type { Panel, PanelRegistry } from '../panels/registry.js'
 import type { Rotation, SettableRotation } from '../rotation.js'
+import { Serial } from '../serial.js'
 import { PanelAppError } from './errors.js'
 import type { AppPackages } from './packages.js'
 import type { Timings } from './timings.js'
@@ -13,9 +14,27 @@ import type { WakeOnLan } from './wake-on-lan.js'
  * starting the app, and the screen's rotation.
  */
 
+/** How an MDC errand ended, as a value: what the supervisor decides on. */
+export type MdcOutcome<T> =
+  | { ok: true; value: T }
+  /** unreachable: no connection (asleep, off the network, busy); refused: the panel said no (PIN, NAK); not-ready: no PIN, certificates or package yet. */
+  | { ok: false; reason: 'unreachable' | 'refused' | 'not-ready'; message: string }
+
+/** Runs `run`, its MDC failures (and a panel not ready for it) as an outcome; anything else still throws. */
+export async function tryMdc<T>(run: () => Promise<T>): Promise<MdcOutcome<T>> {
+  try {
+    return { ok: true, value: await run() }
+  } catch (err) {
+    if (err instanceof MdcConnectionError) return { ok: false, reason: 'unreachable', message: err.message }
+    if (err instanceof MdcError) return { ok: false, reason: 'refused', message: err.message }
+    if (err instanceof PanelAppError) return { ok: false, reason: 'not-ready', message: err.message }
+    throw err
+  }
+}
+
 export class PanelDevice {
-  /** The MDC session going on, per panel. */
-  private readonly sessions = new Map<string, Promise<unknown>>()
+  /** The MDC sessions, one at a time per panel. */
+  private readonly sessions = new Serial<string>()
 
   constructor(
     private readonly panels: PanelRegistry,
@@ -33,16 +52,34 @@ export class PanelDevice {
    * go out and the session is tried again every few seconds,
    * `timings.mdc.wakeWindowMs` at most (Frame's waking_session); else one attempt.
    */
-  async session<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, { waking = true } = {}): Promise<T> {
-    const before = this.sessions.get(panel.id) ?? Promise.resolve()
-    const run = before.then(() => this.open(panel, work, waking))
-    const done = run.catch(() => {})
-    this.sessions.set(panel.id, done)
+  session<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, { waking = true } = {}): Promise<T> {
+    return this.sessions.run(panel.id, () => this.open(panel, work, waking))
+  }
+
+  /** session(), its MDC failures as an outcome (tryMdc). */
+  trySession<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, options: { waking?: boolean } = {}): Promise<MdcOutcome<T>> {
+    return tryMdc(() => this.session(panel, work, options))
+  }
+
+  /** MDC needs the panel's PIN. */
+  requirePin(panel: Panel): asserts panel is Panel & { pin: string } {
+    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
+  }
+
+  /** The content source selected (two hex digits), 'unknown' when it cannot be read; a lost connection still throws. */
+  async contentSource(mdc: MdcClient): Promise<string> {
     try {
-      return await run
-    } finally {
-      if (this.sessions.get(panel.id) === done) this.sessions.delete(panel.id)
+      return (await mdc.contentSource()).toString(16).padStart(2, '0')
+    } catch (err) {
+      if (err instanceof MdcConnectionError) throw err
+      return 'unknown'
     }
+  }
+
+  /** Deep sleep: network standby off, then power off. It boots afresh at its next alarm or the button. */
+  async putToSleep(mdc: MdcClient): Promise<void> {
+    await mdc.setNetworkStandby(false)
+    await mdc.setPower(false)
   }
 
   /**
@@ -57,7 +94,6 @@ export class PanelDevice {
 
   /** Reads the screen's rotation over MDC and keeps it. */
   async readRotation(panel: Panel): Promise<Rotation> {
-    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
     const rotation = await this.session(panel, (mdc) => mdc.rotation())
     this.storeRotation(panel.id, rotation)
     return rotation
@@ -69,7 +105,6 @@ export class PanelDevice {
    * again when it next asks.
    */
   async setRotation(panel: Panel, rotation: SettableRotation): Promise<Rotation> {
-    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
     const read = await this.session(panel, async (mdc) => {
       await mdc.setRotation(rotation)
       return mdc.rotation()
@@ -90,7 +125,7 @@ export class PanelDevice {
   }
 
   private async open<T>(panel: Panel, work: (mdc: MdcClient) => Promise<T>, waking: boolean): Promise<T> {
-    if (!panel.pin) throw new PanelAppError("set the panel's MDC PIN first")
+    this.requirePin(panel)
     const mdc = new MdcClient(panel.host, panel.pin, this.mdcOptions)
     const retryMs = this.timings.mdc.retryMs
     try {
