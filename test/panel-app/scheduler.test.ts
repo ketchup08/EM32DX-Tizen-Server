@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { SchedulerInputSchema } from '../../src/lib/api-schemas.js'
-import { DEFAULT_PRESENTATION } from '../../src/lib/panel-app/presentation.js'
 import { CronError, nextRun, parseCron, prevRun } from '../../src/lib/panel-app/cron.js'
 import {
   defaultScheduler,
@@ -20,7 +19,7 @@ const entry = (e: Partial<SchedulerEntry> & Pick<SchedulerEntry, 'type'>): Sched
   cron: null,
   image: null,
   url: null,
-  ...DEFAULT_PRESENTATION,
+  options: {},
   setAt: null,
   takenAt: null,
   ...e,

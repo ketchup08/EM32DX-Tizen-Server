@@ -2,7 +2,7 @@ import { z } from '@hono/zod-openapi'
 import { createSchemaFactory } from 'drizzle-zod'
 import { ROTATIONS, SETTABLE_ROTATIONS } from './rotation.js'
 import { isCron } from './panel-app/cron.js'
-import { DEFAULT_PRESENTATION, MARGIN_MM, MAT_COLOURS, PRESENTATION_TYPES, type PresentationType } from './panel-app/presentation.js'
+import { entryOptionsSchema, panelOptionsSchema, requestOptionsSchema } from './panel-app/render/index.js'
 import { ENTRY_TYPES, MAX_ENTRIES, STANDBY } from './panel-app/scheduler.js'
 import { certificates, panelPackages, panels, panelState, schedulerEntries, schedulerImages, urlPictures } from './schema.js'
 
@@ -24,58 +24,33 @@ export const RotationSchema = z
 // The Zod that @hono/zod-openapi extends, so these schemas appear in /docs.
 const { createSelectSchema } = createSchemaFactory({ zodInstance: z })
 
+/*
+ * Render options (panel-app/render/, proposal 14): overrides of the
+ * defaults, by task and option (`{ "layout": { "type": "mat", "mat": { "colour": "cream" } } }`),
+ * generated from the options the render tasks declare. They are built
+ * with plain zod (render/ stays browser-safe), so they are named with
+ * zod's own .meta({ id }), which the OpenAPI generator reads too.
+ */
+const OPTIONS = 'Render options, as overrides of the defaults, by task and option'
+export const EntryOptionsSchema = entryOptionsSchema.meta({
+  id: 'EntryOptions',
+  description: `${OPTIONS}: how this picture is shown (options of level entry), over the panel's options and the defaults`,
+  example: { layout: { type: 'mat', mat: { colour: 'cream', margin: 20 } } },
+})
+export const PanelOptionsSchema = panelOptionsSchema.meta({
+  id: 'PanelOptions',
+  description: `${OPTIONS}: the panel's (options of level panel), under each entry's: the light where it hangs, its look`,
+  example: { lift: { roomLux: 28 } },
+})
+export const RenderOptionsSchema = requestOptionsSchema.meta({ id: 'RenderOptions', description: `${OPTIONS}: any of them` })
+
 /** A panel as the API shows it: the PIN itself never leaves the server. */
 export const PanelSchema = createSelectSchema(panels)
   .omit({ pin: true })
-  .extend({ pinSet: z.boolean(), rotation: RotationSchema.nullable() })
+  .extend({ pinSet: z.boolean(), rotation: RotationSchema.nullable(), options: PanelOptionsSchema })
   .openapi('Panel')
 
 const entryRow = createSelectSchema(schedulerEntries)
-
-/** How a picture is shown (panel-app/presentation.ts): a type, and that type's settings. */
-const TYPE_DESCRIPTION = 'fill: covers the screen, the overflow cut off; mat: all of it in a passe-partout'
-const MatConfigSchema = z
-  .strictObject({
-    colour: z.enum(MAT_COLOURS).openapi({ description: "The passe-partout's colour" }),
-    margin: z.number().min(MARGIN_MM.min).max(MARGIN_MM.max).openapi({ description: "The passe-partout's width in millimetres", example: 20 }),
-  })
-  .openapi('MatConfig')
-const FillConfigSchema = z.strictObject({}).openapi('FillConfig', { description: 'No settings' })
-/** Each type's settings as they may be given: any left out are the type's defaults. */
-const CONFIG_INPUTS: Record<PresentationType, z.ZodType> = { fill: FillConfigSchema, mat: MatConfigSchema.partial() }
-
-/** How a picture is to be shown: the type (default mat), and as many of its settings as differ from its defaults. */
-const presentationInput = {
-  presentationType: z.enum(PRESENTATION_TYPES).default(DEFAULT_PRESENTATION.presentationType).openapi({ description: TYPE_DESCRIPTION }),
-  presentationConfig: z
-    .record(z.string(), z.unknown())
-    .optional()
-    .openapi({
-      description: "The type's settings (fill: none; mat: colour, margin, see MatConfig); any left out are the type's defaults (mat: white, 20 mm)",
-      example: { colour: 'white', margin: 20 },
-    }),
-}
-
-/** The config holds only settings its type has, each possible. */
-function checkConfig(
-  e: { presentationType: PresentationType; presentationConfig?: Record<string, unknown> | undefined },
-  ctx: z.RefinementCtx,
-): void {
-  const checked = CONFIG_INPUTS[e.presentationType].safeParse(e.presentationConfig ?? {})
-  for (const issue of checked.error?.issues ?? []) {
-    ctx.addIssue({ code: 'custom', message: `${e.presentationType}: ${issue.message}`, path: ['presentationConfig', ...issue.path] })
-  }
-}
-
-/** A presentation as asked for (previews). */
-export const PresentationInputSchema = z.object(presentationInput).superRefine(checkConfig)
-
-export const PresentationSchema = z
-  .discriminatedUnion('presentationType', [
-    z.object({ presentationType: z.literal('fill').openapi({ description: TYPE_DESCRIPTION }), presentationConfig: FillConfigSchema }),
-    z.object({ presentationType: z.literal('mat').openapi({ description: TYPE_DESCRIPTION }), presentationConfig: MatConfigSchema }),
-  ])
-  .openapi('Presentation')
 
 /** One entry of the scheduler: what, and when (five-field cron, in the server's time zone). */
 export const SchedulerEntrySchema = z
@@ -91,8 +66,8 @@ export const SchedulerEntrySchema = z
     url: entryRow.shape.url.openapi({ description: "Where a url entry's picture is downloaded from (see urlPictures); null for the others" }),
     setAt: entryRow.shape.setAt.openapi({ description: 'When a now entry was set' }),
     takenAt: z.string().nullable().openapi({ description: 'When the panel took a now entry (only in the copy the panel follows)' }),
+    options: EntryOptionsSchema,
   })
-  .and(PresentationSchema)
   .openapi('SchedulerEntry')
 
 /** How the panel sleeps, and what wakes it (panel-app/scheduler.ts). */
@@ -126,8 +101,8 @@ export const ShowingSchema = z
     from: z.enum(['now', 'entry', 'default']).openapi({ description: "now: the scheduler's now entry; entry: the latest image or url entry; default: nothing yet" }),
     /** The rendered picture: the file id the panel reports as shown. */
     file: z.string(),
+    options: EntryOptionsSchema,
   })
-  .and(PresentationSchema)
   .openapi('Showing')
 
 /** How long the battery lasts (panel-app/battery.ts): the costs learnt from the readings on battery, and a day at the scheduler. */
@@ -241,16 +216,7 @@ export const PanelInputSchema = z
     name: z.string().min(1).openapi({ example: 'Living room' }),
     host: z.string().min(1).openapi({ example: '192.168.1.50' }),
     pin: z.string().nullable().optional().openapi({ description: 'MDC PIN. Left out keeps it, "" or null removes it.' }),
-    roomLux: z
-      .number()
-      .min(0)
-      .max(100_000)
-      .nullable()
-      .optional()
-      .openapi({
-        description: "Light on the panel where it hangs, in lux: a dim room gets its pictures' dark tones lifted. Left out keeps it, null removes it.",
-        example: 30,
-      }),
+    options: PanelOptionsSchema.optional().openapi({ description: "The panel's render options (PanelOptions), replacing those it had; left out keeps them" }),
   })
   .openapi('PanelInput')
 
@@ -294,9 +260,8 @@ export const EntryInputSchema = z
       .nullable()
       .optional()
       .openapi({ description: "A url entry's URL: its picture (PNG, JPEG or any other kind, made a PNG) is downloaded from it anew each time the entry comes", example: 'https://example.com/today.jpg' }),
-    ...presentationInput,
+    options: EntryOptionsSchema.optional().openapi({ description: "How the picture is shown (EntryOptions); left out: the panel's options and the defaults" }),
   })
-  .superRefine(checkConfig)
   .refine((e) => e.type === 'wake' || e.type === 'url' || hasPicture(e), {
     message: 'a picture entry needs a picture: a stored one (image) or a new one (upload)',
     path: ['image'],

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MARGIN_MM, MAT_COLOURS, type MatColour } from '../../presentation.js'
+import { MARGIN_MM, MAT_COLOURS, type MatColour } from '../mat-board.js'
 import { linearOf, type Rgb, toward } from '../colour.js'
 import { perceivedLinear } from '../inks.js'
 import { option } from '../options.js'

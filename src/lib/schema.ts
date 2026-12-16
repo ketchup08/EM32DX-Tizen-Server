@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { check, index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { Activity, Reading, Run } from './panel-app/battery.js'
 import type { Rotation } from './rotation.js'
-import { DEFAULT_PRESENTATION, PRESENTATION_TYPES, type PresentationConfigs, type PresentationType } from './panel-app/presentation.js'
+import type { RenderOptions } from './panel-app/render/index.js'
 import { ENTRY_TYPES, type Scheduler, STANDBY } from './panel-app/scheduler.js'
 
 /*
@@ -23,11 +23,11 @@ export const panels = sqliteTable('panels', {
    */
   rotation: integer('rotation').$type<Rotation>(),
   /**
-   * How much light falls on the panel where it hangs, in lux, as measured by
-   * its owner; null: not said. A dim room gets its pictures' dark tones lifted
-   * (render/tasks/lift.ts, Frame's room_lux).
+   * The panel's render options (render/: those of level `panel`, as
+   * overrides of the defaults): the light where it hangs (`lift.roomLux`),
+   * and its look.
    */
-  roomLux: real('room_lux'),
+  options: text('render_options', { mode: 'json' }).$type<RenderOptions>().notNull().default(sql`'{}'`),
   createdAt: text('created_at').notNull(),
 })
 
@@ -107,12 +107,8 @@ export const schedulerEntries = sqliteTable(
     image: text('image'),
     /** Where a url entry downloads its picture from (each time it comes; see url_pictures). */
     url: text('url'),
-    /** How the picture is shown (panel-app/presentation.ts): the type, and its settings as JSON. */
-    presentationType: text('presentation_type', { enum: PRESENTATION_TYPES }).notNull().default(DEFAULT_PRESENTATION.presentationType),
-    presentationConfig: text('presentation_config', { mode: 'json' })
-      .$type<PresentationConfigs[PresentationType]>()
-      .notNull()
-      .default(DEFAULT_PRESENTATION.presentationConfig),
+    /** How the picture is shown: the entry's render options (render/: those of level `entry`, as overrides of the panel's and the defaults). */
+    options: text('render_options', { mode: 'json' }).$type<RenderOptions>().notNull().default(sql`'{}'`),
     /** When a now entry was set. */
     setAt: text('set_at'),
   },

@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ImageInfo } from '../../src/lib/api-schemas.js'
 import { type Db, openDb } from '../../src/lib/db.js'
 import { panelDir } from '../../src/lib/panel-app/paths.js'
-import { DEFAULT_PRESENTATION } from '../../src/lib/panel-app/presentation.js'
 import type { SchedulerEntry } from '../../src/lib/panel-app/scheduler.js'
 import { PackageRepo } from '../../src/lib/panel-app/store/package-repo.js'
 import { PanelStateRepo } from '../../src/lib/panel-app/store/panel-state-repo.js'
@@ -34,7 +33,7 @@ const entry = (type: SchedulerEntry['type'], fields: Partial<Pick<SchedulerEntry
   cron: type === 'now' ? null : '0 7 * * *',
   image: null,
   url: null,
-  ...DEFAULT_PRESENTATION,
+  options: {},
   setAt: null,
   takenAt: null,
   ...fields,

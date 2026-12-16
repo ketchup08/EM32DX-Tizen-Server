@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AppState } from '../../src/lib/api-schemas.js'
 import { type Decision, decideNext, type Facts, withDecision, withHello } from '../../src/lib/panel-app/decide.js'
-import { DEFAULT_PRESENTATION } from '../../src/lib/panel-app/presentation.js'
 import type { Scheduler, Standby } from '../../src/lib/panel-app/scheduler.js'
 import { TIMINGS } from '../../src/lib/panel-app/timings.js'
 import { toIso } from '../../src/lib/time.js'
@@ -20,7 +19,7 @@ const NOW = at('2026-10-28T12:10')
 
 const scheduler = (standby: Standby): Scheduler => ({
   standby,
-  entries: [{ id: 1, type: 'image', cron: '0 19 * * *', image: 'evening', url: null, ...DEFAULT_PRESENTATION, setAt: null, takenAt: null }],
+  entries: [{ id: 1, type: 'image', cron: '0 19 * * *', image: 'evening', url: null, setAt: null, takenAt: null, options: {} }],
 })
 
 /** On battery, nothing going on, the next wake in `nextWakeIn`. */

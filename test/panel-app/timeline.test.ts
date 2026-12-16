@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_PRESENTATION } from '../../src/lib/panel-app/presentation.js'
 import { MAX_AHEAD_MS, type Scheduler, type SchedulerEntry, type Standby } from '../../src/lib/panel-app/scheduler.js'
 import { type Downloads, dueDownloads, evaluate, type Current, type TimelineInput } from '../../src/lib/panel-app/timeline.js'
 import { TIMINGS } from '../../src/lib/panel-app/timings.js'
@@ -12,7 +11,7 @@ import { at } from '../helpers/time.js'
  */
 
 const entry = (e: Partial<SchedulerEntry> & Pick<SchedulerEntry, 'type'>): SchedulerEntry =>
-  ({ id: 0, cron: null, image: null, url: null, ...DEFAULT_PRESENTATION, setAt: null, takenAt: null, ...e }) as SchedulerEntry
+  ({ id: 0, cron: null, image: null, url: null, setAt: null, takenAt: null, options: {}, ...e }) as SchedulerEntry
 
 const morning = entry({ id: 1, type: 'image', cron: '0 7 * * *', image: 'morning' })
 const evening = entry({ id: 2, type: 'image', cron: '0 19 * * *', image: 'evening' })

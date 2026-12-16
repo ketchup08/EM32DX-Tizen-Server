@@ -4,6 +4,7 @@ import type { PanelInput, PanelView } from '../api-schemas.js'
 import type { Db } from '../db.js'
 import type { Rotation } from '../rotation.js'
 import { nowIso } from '../time.js'
+import { panelOptionsSchema, readPanelOptions, type RenderOptions } from '../panel-app/render/index.js'
 import { defaultScheduler } from '../panel-app/scheduler.js'
 import { SchedulerRepo } from '../panel-app/store/scheduler-repo.js'
 import { panels, panelState } from '../schema.js'
@@ -19,11 +20,12 @@ export class PanelRegistry {
   constructor(private readonly db: Db) {}
 
   list(): Panel[] {
-    return this.db.select().from(panels).orderBy(asc(panels.createdAt), sql`rowid`).all()
+    return this.db.select().from(panels).orderBy(asc(panels.createdAt), sql`rowid`).all().map(read)
   }
 
   get(id: string): Panel | null {
-    return this.db.select().from(panels).where(eq(panels.id, id)).get() ?? null
+    const row = this.db.select().from(panels).where(eq(panels.id, id)).get()
+    return row ? read(row) : null
   }
 
   add(input: PanelInput): Panel {
@@ -41,7 +43,7 @@ export class PanelRegistry {
     const old = this.get(id)
     if (!old) throw new PanelError(`no panel ${id}`)
     const { createdAt: _, id: __, ...changes } = { ...old, ...clean(input, old) }
-    return this.db.update(panels).set(changes).where(eq(panels.id, id)).returning().get()!
+    return read(this.db.update(panels).set(changes).where(eq(panels.id, id)).returning().get()!)
   }
 
   /** The screen's rotation, as read over MDC or by the app. */
@@ -64,14 +66,17 @@ export function view(panel: Panel): PanelView {
   return { ...rest, pinSet: Boolean(pin) }
 }
 
-function clean(input: PanelInput, old: Panel | null): Pick<Panel, 'name' | 'host' | 'pin' | 'roomLux'> {
+/** A panel as stored, its options read leniently (one since removed, or no longer possible, is dropped). */
+const read = (row: Panel): Panel => ({ ...row, options: readPanelOptions(row.options) })
+
+function clean(input: PanelInput, old: Panel | null): Pick<Panel, 'name' | 'host' | 'pin' | 'options'> {
   const name = input.name.trim()
   if (!name) throw new PanelError('the panel needs a name')
   return {
     name,
     host: cleanHost(input.host),
     pin: input.pin === undefined ? (old?.pin ?? null) : cleanPin(input.pin),
-    roomLux: input.roomLux === undefined ? (old?.roomLux ?? null) : cleanLux(input.roomLux),
+    options: input.options === undefined ? (old?.options ?? {}) : cleanOptions(input.options),
   }
 }
 
@@ -89,11 +94,12 @@ export function cleanPin(value: string | null): string | null {
   return pin || null
 }
 
-/** Lux at the panel: null for not said. */
-export function cleanLux(value: number | null): number | null {
-  if (value === null) return null
-  if (!Number.isFinite(value) || value < 0 || value > 100_000) throw new PanelError('the light at the panel is 0 to 100000 lux')
-  return value
+/** The panel's render options: only those of level `panel`, each possible. */
+export function cleanOptions(options: unknown): RenderOptions {
+  const checked = panelOptionsSchema.safeParse(options)
+  if (checked.success) return checked.data
+  const issue = checked.error.issues[0]!
+  throw new PanelError(`options.${issue.path.join('.')}: ${issue.message}`)
 }
 
 /** Short, URL-safe and lower case: it is part of the URL the panel's launcher is given. */

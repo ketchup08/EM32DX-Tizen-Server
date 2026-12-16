@@ -4,7 +4,7 @@ import { NoSuchEntry, PanelAppError } from './errors.js'
 import type { PanelEvents } from './events.js'
 import { checkImage } from './image-file.js'
 import type { NewPicture, PictureLibrary } from './picture-library.js'
-import { presentationOf, type PresentationType, samePresentation } from './presentation.js'
+import { activeOptions, entryOptionsSchema, type RenderOptions, sameOptions } from './render/index.js'
 import { MAX_ENTRIES, nowEntry, type Scheduler, type SchedulerEntry } from './scheduler.js'
 import type { SchedulerRepo } from './store/scheduler-repo.js'
 import type { Transaction } from './store/transaction.js'
@@ -21,9 +21,8 @@ import type { Transaction } from './store/transaction.js'
 interface PictureChange {
   image?: string | null
   upload?: number | null
-  presentationType?: PresentationType
-  /** The type's settings; any left out are its defaults. */
-  presentationConfig?: Record<string, unknown>
+  /** Render options of level `entry`; any left out are the panel's or the defaults. */
+  options?: RenderOptions
 }
 
 /** One entry as it is saved: a time for image, url and wake entries, a picture for image and now entries, a URL for url entries. */
@@ -147,7 +146,7 @@ export class SchedulerEditor {
     }
   }
 
-  /** An entry from its change: a now entry keeps `oldNow`'s set time while its picture and presentation stay the same. */
+  /** An entry from its change: a now entry keeps `oldNow`'s set time while its picture and options stay the same. */
   private entryOf(
     what: string,
     e: EntryChange,
@@ -155,18 +154,28 @@ export class SchedulerEditor {
     oldNow: SchedulerEntry | null,
     at: number,
   ): SchedulerEntry {
-    const shown = presentationOf(e)
+    const options = optionsOf(what, e.options)
     if (e.type === 'now') {
       const image = resolve.picture(what, e)
-      const same = oldNow && oldNow.image === image && samePresentation(presentationOf(oldNow), shown)
+      const same = oldNow && oldNow.image === image && sameOptions(oldNow.options, options)
       const setAt = same && oldNow.setAt ? oldNow.setAt : toIso(at)
-      return { id: 0, type: 'now', cron: null, image, url: null, ...shown, setAt, takenAt: null }
+      return { id: 0, type: 'now', cron: null, image, url: null, setAt, takenAt: null, options }
     }
     if (!e.cron) throw new PanelAppError(`${what}: ${e.type === 'wake' ? 'a wake' : `an ${e.type}`} entry needs a time (cron)`)
     const image = e.type === 'image' ? resolve.picture(what, e) : null
     const url = e.type === 'url' ? checkUrl(what, e.url) : null
-    return { id: 0, type: e.type, cron: e.cron, image, url, ...shown, setAt: null, takenAt: null }
+    return { id: 0, type: e.type, cron: e.cron, image, url, setAt: null, takenAt: null, options }
   }
+}
+
+/** An entry's options: only those of level `entry`, each possible; a layout's settings only while it is chosen. */
+function optionsOf(what: string, options: RenderOptions | undefined): RenderOptions {
+  const checked = entryOptionsSchema.safeParse(options ?? {})
+  if (!checked.success) {
+    const issue = checked.error.issues[0]!
+    throw new PanelAppError(`${what}: options.${issue.path.join('.')}: ${issue.message}`)
+  }
+  return activeOptions(checked.data)
 }
 
 /** A url entry's URL: http or https. */

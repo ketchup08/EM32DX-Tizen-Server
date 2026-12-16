@@ -48,6 +48,22 @@ describe('/api/panels', () => {
     expect((await app.request(`/api/panels/${panel.id}`)).status).toBe(404)
   })
 
+  it("keeps the panel's render options, and refuses an entry's", async () => {
+    const panel = await addPanel()
+    const put = (body: object) =>
+      app.request(`/api/panels/${panel.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Hall', host: '10.0.0.5', ...body }),
+      })
+    type Body = { panel: { options: unknown } }
+    expect(((await (await app.request(`/api/panels/${panel.id}`)).json()) as Body).panel.options).toEqual({})
+    expect(((await (await put({ options: { lift: { roomLux: 28 } } })).json()) as Body).panel.options).toEqual({ lift: { roomLux: 28 } })
+    expect(((await (await put({})).json()) as Body).panel.options).toEqual({ lift: { roomLux: 28 } }) // left out: kept
+    expect((await put({ options: { layout: { type: 'fill' } } })).status).toBe(422) // how a picture is shown is the entry's
+    expect((await put({ options: { lift: { roomLux: -1 } } })).status).toBe(422)
+  })
+
   it('answers 400 for an impossible value and 422 for a malformed body', async () => {
     const bad = await post('/api/panels', { name: 'Other', host: 'bad host!' })
     expect(bad.status).toBe(400)
@@ -69,7 +85,7 @@ describe('/api/panels', () => {
 
   it('sets the scheduler, in order, and refuses an impossible one', async () => {
     const panel = await addPanel()
-    const plain = { image: null, url: null, presentationType: 'mat', presentationConfig: { colour: 'white', margin: 20 }, setAt: null, takenAt: null }
+    const plain = { image: null, url: null, options: {}, setAt: null, takenAt: null }
     const scheduler = {
       standby: 'wifi',
       entries: [
@@ -94,11 +110,11 @@ describe('/api/panels', () => {
     expect((await put({ ...scheduler, entries: [{ type: 'image', cron: '0 7 * * *', image: null }] })).status).toBe(422)
     expect((await put({ ...scheduler, entries: [{ type: 'now' }] })).status).toBe(422) // a now entry without a picture
     const shownAs = (p: object) => put({ ...scheduler, entries: [{ type: 'wake', cron: '0 7 * * *', ...p }] })
-    expect((await shownAs({ presentationType: 'stretch' })).status).toBe(422)
-    expect((await shownAs({ presentationConfig: { margin: 101 } })).status).toBe(422)
-    expect((await shownAs({ presentationConfig: { colour: 'pink' } })).status).toBe(422)
-    expect((await shownAs({ presentationType: 'fill', presentationConfig: { colour: 'white' } })).status).toBe(422) // not a fill setting
-    expect((await shownAs({ presentationType: 'mat', presentationConfig: { margin: 5 } })).status).toBe(200) // the colour defaults
+    expect((await shownAs({ options: { layout: { type: 'stretch' } } })).status).toBe(422)
+    expect((await shownAs({ options: { layout: { mat: { margin: 101 } } } })).status).toBe(422)
+    expect((await shownAs({ options: { layout: { mat: { colour: 'pink' } } } })).status).toBe(422)
+    expect((await shownAs({ options: { jpeg: { quality: 80 } } })).status).toBe(422) // a panel option, not an entry's
+    expect((await shownAs({ options: { layout: { mat: { margin: 5 } } } })).status).toBe(200) // the rest defaults
   })
 
   it('saves the scheduler with its new pictures in one step, and serves them', async () => {
@@ -118,8 +134,8 @@ describe('/api/panels', () => {
         standby: 'deep',
         entries: [
           { type: 'image', cron: '0 7 * * *', upload: 0 },
-          { type: 'image', cron: '0 19 * * *', upload: 1, presentationType: 'mat', presentationConfig: { colour: 'cream', margin: 30 } },
-          { type: 'now', upload: 1, presentationType: 'fill' },
+          { type: 'image', cron: '0 19 * * *', upload: 1, options: { layout: { type: 'mat', mat: { colour: 'cream', margin: 30 } } } },
+          { type: 'now', upload: 1, options: { layout: { type: 'fill' } } },
         ],
       },
       png,
@@ -128,7 +144,7 @@ describe('/api/panels', () => {
     expect(res.status).toBe(200)
     type Body = {
       status: {
-        scheduler: { entries: { type: string; image: string; presentationType: string }[] }
+        scheduler: { entries: { type: string; image: string; options: unknown }[] }
         schedulerImages: { fileId: string; fileName: string; title: string; mime: string }[]
       }
     }
@@ -139,30 +155,30 @@ describe('/api/panels', () => {
       { title: 'evening.png', mime: 'image/jpeg' },
       { title: 'evening.png' }, // the now entry shows it too
     ])
-    expect(status.scheduler.entries[1]).toMatchObject({ presentationType: 'mat', presentationConfig: { colour: 'cream', margin: 30 } })
-    expect(status.scheduler.entries[2]).toMatchObject({ type: 'now', image: images[1]!.fileId, presentationType: 'fill', presentationConfig: {} })
+    expect(status.scheduler.entries[1]).toMatchObject({ options: { layout: { type: 'mat', mat: { colour: 'cream', margin: 30 } } } })
+    expect(status.scheduler.entries[2]).toMatchObject({ type: 'now', image: images[1]!.fileId, options: { layout: { type: 'fill' } } })
     const served = await app.request(`/api/panels/${panel.id}/images/${images[1]!.fileName}`)
     expect(served.headers.get('Content-Type')).toBe('image/jpeg')
     expect(Buffer.from(await served.arrayBuffer())).toEqual(jpegData)
     expect((await app.request(`/api/panels/${panel.id}/images/other.jpg`)).status).toBe(404)
 
     // Previews, as the panel's screen shows them.
-    const preview = await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?${new URLSearchParams({ presentationType: 'mat', presentationConfig: '{"colour":"black","margin":10}', w: '256' })}`)
+    const preview = await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?${new URLSearchParams({ options: '{"layout":{"type":"mat","mat":{"colour":"black","margin":10}}}', w: '256' })}`)
     expect(preview.headers.get('Content-Type')).toBe('image/jpeg')
     expect(await sharp(Buffer.from(await preview.arrayBuffer())).metadata()).toMatchObject({ width: 256, height: 144 })
-    expect((await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?presentationType=stretch`)).status).toBe(422)
-    expect((await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?presentationConfig={`)).status).toBe(422)
+    expect((await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?options=${encodeURIComponent('{"layout":{"type":"stretch"}}')}`)).status).toBe(422)
+    expect((await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?options={`)).status).toBe(422)
     expect((await app.request(`/api/panels/${panel.id}/preview/0123456789abcdef`)).status).toBe(404)
     const form = new FormData()
     form.append('file', png)
-    form.append('presentationType', 'fill')
+    form.append('options', '{"layout":{"type":"fill"}}')
     form.append('w', '128')
     const unsaved = await app.request(`/api/panels/${panel.id}/preview`, { method: 'POST', body: form })
     expect(await sharp(Buffer.from(await unsaved.arrayBuffer())).metadata()).toMatchObject({ width: 128, height: 72 })
-    form.set('presentationConfig', '{"margin":500}')
+    form.set('options', '{"layout":{"mat":{"margin":500}}}')
     const impossible = await app.request(`/api/panels/${panel.id}/preview`, { method: 'POST', body: form })
     expect(impossible.status).toBe(422)
-    expect(await impossible.json()).toMatchObject({ issues: [{ path: ['presentationConfig'] }] }) // fill has no settings
+    expect(await impossible.json()).toMatchObject({ issues: [{ path: ['options', 'layout', 'mat', 'margin'] }] })
     const noFile = new FormData()
     noFile.append('w', '128')
     expect((await app.request(`/api/panels/${panel.id}/preview`, { method: 'POST', body: noFile })).status).toBe(422)
@@ -305,11 +321,19 @@ describe('the API docs', () => {
   it('describe the previews, their options and their JPEG answer', async () => {
     const doc = (await (await app.request('/openapi.json')).json()) as { paths: Record<string, Record<string, any>> }
     const stored = doc.paths['/api/panels/{id}/preview/{fileId}']!.get
-    expect(stored.parameters.map((p: { name: string }) => p.name)).toEqual(expect.arrayContaining(['id', 'fileId', 'presentationType', 'presentationConfig', 'w']))
+    expect(stored.parameters.map((p: { name: string }) => p.name)).toEqual(expect.arrayContaining(['id', 'fileId', 'options', 'w']))
     expect(Object.keys(stored.responses['200'].content)).toEqual(['image/jpeg'])
     const fresh = doc.paths['/api/panels/{id}/preview']!.post
     expect(Object.keys(fresh.requestBody.content['multipart/form-data'].schema.properties)).toEqual(
-      expect.arrayContaining(['file', 'presentationType', 'presentationConfig', 'w']),
+      expect.arrayContaining(['file', 'options', 'w']),
     )
+
+  })
+
+  it('name the render options, generated from the render tasks', async () => {
+    const doc = (await (await app.request('/openapi.json')).json()) as { components: { schemas: Record<string, any> } }
+    expect(Object.keys(doc.components.schemas)).toEqual(expect.arrayContaining(['EntryOptions', 'PanelOptions']))
+    expect(doc.components.schemas.EntryOptions.properties.layout).toBeDefined()
+    expect(doc.components.schemas.PanelOptions.properties.lift).toBeDefined()
   })
 })

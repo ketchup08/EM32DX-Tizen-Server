@@ -1,7 +1,8 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { liftForLux, matWindow, PIXEL_PITCH_MM, renderPicture } from '../../src/lib/panel-app/render/index.js'
-import { presentationOf, samePresentation } from '../../src/lib/panel-app/presentation.js'
+import { liftForLux, matWindow, PIXEL_PITCH_MM } from '../../src/lib/panel-app/render/index.js'
+import { FILL, matIn } from '../helpers/panel-app.js'
+import { renderWith as renderPicture } from '../helpers/render.js'
 
 const LANDSCAPE = { width: 2560, height: 1440 }
 
@@ -26,7 +27,7 @@ describe('the passe-partout', () => {
   })
 
   it('is painted round the picture, with the window’s bevel and the board’s shadow', async () => {
-    const jpeg = await renderPicture(await red(300, 300), { presentationType: 'mat', presentationConfig: { colour: 'white', margin: 20 } }, 2560, 1440)
+    const jpeg = await renderPicture(await red(300, 300), matIn('white'), 2560, 1440)
     const { info, at } = await pixels(jpeg)
     expect(info).toMatchObject({ width: 2560, height: 1440 })
     const win = matWindow({ width: 300, height: 300 }, LANDSCAPE, 20)
@@ -43,7 +44,7 @@ describe('the passe-partout', () => {
   })
 
   it('takes its colour, and a black board keeps its cut visible', async () => {
-    const jpeg = await renderPicture(await red(300, 300), { presentationType: 'mat', presentationConfig: { colour: 'black', margin: 20 } }, 1440, 2560)
+    const jpeg = await renderPicture(await red(300, 300), matIn('black'), 1440, 2560)
     const { info, at } = await pixels(jpeg)
     expect(info).toMatchObject({ width: 1440, height: 2560 })
     expect(at(10, 10).every((v) => v < 8)).toBe(true)
@@ -54,7 +55,7 @@ describe('the passe-partout', () => {
 
 describe('filling the screen', () => {
   it('covers it all and cuts off the overflow', async () => {
-    const jpeg = await renderPicture(await red(400, 400), { presentationType: 'fill', presentationConfig: {} }, 2560, 1440)
+    const jpeg = await renderPicture(await red(400, 400), FILL, 2560, 1440)
     const { info, at } = await pixels(jpeg)
     expect(info).toMatchObject({ width: 2560, height: 1440 })
     for (const [x, y] of [
@@ -70,7 +71,7 @@ describe('filling the screen', () => {
 
 describe('the panel’s copy', () => {
   const plain = (colour: string, width = 300, height = 300) => sharp({ create: { width, height, channels: 3, background: colour } }).png().toBuffer()
-  const mat = (colour: 'white' | 'cream' | 'grey' | 'black') => ({ presentationType: 'mat' as const, presentationConfig: { colour, margin: 20 } })
+  const mat = (colour: 'white' | 'cream' | 'grey' | 'black') => matIn(colour)
   const panel = { target: 'panel' } as const
   const INKS = [
     [0, 0, 0],
@@ -85,7 +86,7 @@ describe('the panel’s copy', () => {
 
   it('has light parts pulled to paper white, where the view keeps the picture’s own', async () => {
     const light = await plain('#f0f0f0', 400, 400)
-    const fill = { presentationType: 'fill', presentationConfig: {} } as const
+    const fill = FILL
     const onPanel = await pixels(await renderPicture(light, fill, 2560, 1440, panel))
     const inView = await pixels(await renderPicture(light, fill, 2560, 1440))
     expect(onPanel.at(1280, 720).every((v) => v >= 252)).toBe(true)
@@ -123,7 +124,7 @@ describe('the panel’s copy', () => {
 })
 
 describe('the room’s lift', () => {
-  const fill = { presentationType: 'fill', presentationConfig: {} } as const
+  const fill = FILL
   const plain = (colour: string) => sharp({ create: { width: 400, height: 400, channels: 3, background: colour } }).png().toBuffer()
   const centre = async (jpeg: Buffer) => (await pixels(jpeg)).at(320, 180)[0]!
 
@@ -146,26 +147,5 @@ describe('the room’s lift', () => {
     expect(await centre(await render(dark, { target: 'panel', roomLux }))).toBeGreaterThan((await centre(await render(dark, { target: 'panel' }))) + 25)
     expect(Math.abs((await centre(await render(light, { target: 'panel', roomLux }))) - (await centre(await render(light, { target: 'panel' }))))).toBeLessThanOrEqual(2)
     expect(await render(dark, { roomLux })).toEqual(await render(dark, {}))
-  })
-})
-
-describe('presentations', () => {
-  it('are the same when they show a picture the same', () => {
-    const mat = (colour: 'white' | 'cream', margin: number) => ({ presentationType: 'mat', presentationConfig: { colour, margin } }) as const
-    const fill = { presentationType: 'fill', presentationConfig: {} } as const
-    expect(samePresentation(mat('cream', 12), mat('cream', 12))).toBe(true)
-    expect(samePresentation(mat('cream', 12), mat('cream', 13))).toBe(false)
-    expect(samePresentation(mat('cream', 12), mat('white', 12))).toBe(false)
-    expect(samePresentation(fill, fill)).toBe(true)
-    expect(samePresentation(fill, mat('white', 20))).toBe(false)
-  })
-
-  it('fill in a presentation from what is given', () => {
-    const mat = (colour: string, margin: number) => ({ presentationType: 'mat', presentationConfig: { colour, margin } })
-    expect(presentationOf(null)).toEqual(mat('white', 20))
-    expect(presentationOf({ presentationType: 'mat', presentationConfig: { margin: 5 } })).toEqual(mat('white', 5))
-    expect(presentationOf({ presentationType: 'mat', presentationConfig: { colour: 'pink', margin: 500, other: 1 } })).toEqual(mat('white', 20))
-    expect(presentationOf({ presentationType: 'fill', presentationConfig: { colour: 'black' } })).toEqual({ presentationType: 'fill', presentationConfig: {} })
-    expect(presentationOf({ presentationType: 'tiled' })).toEqual(mat('white', 20))
   })
 })

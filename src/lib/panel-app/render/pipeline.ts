@@ -1,4 +1,4 @@
-import type { MatColour } from '../presentation.js'
+import type { MatColour } from './mat-board.js'
 import type { Rgb } from './colour.js'
 import type { Options, Target, ValuesOf } from './options.js'
 

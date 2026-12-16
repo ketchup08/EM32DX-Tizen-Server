@@ -27,7 +27,7 @@ afterEach(() => cleanup())
 
 describe('url entries', () => {
   const URL_A = 'https://pictures.example/today.jpg'
-  const urlEntry = (cron: string, url = URL_A) => ({ type: 'url' as const, cron, url, presentationType: 'fill' as const })
+  const urlEntry = (cron: string, url = URL_A) => ({ type: 'url' as const, cron, url, options: FILL })
   const wifi = (...entries: SchedulerChange['entries']) => ctx.schedulers.replace(panel.id, { standby: 'wifi', entries })
   /** What the panel's app gets when it asks: the due url pictures downloaded first, as the route does. */
   const ask = async (local: string, hello: Hello = BATTERY) => {

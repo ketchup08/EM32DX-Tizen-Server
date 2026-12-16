@@ -1,7 +1,8 @@
 import sharp from 'sharp'
 import type { Clock } from '../../src/lib/clock.js'
 import { type Context, createContext } from '../../src/lib/context.js'
-import { DEFAULT_PRESENTATION, FILL, type Presentation } from '../../src/lib/panel-app/presentation.js'
+import type { MatColour } from '../../src/lib/panel-app/render/mat-board.js'
+import { FILL_OPTIONS, type RenderOptions } from '../../src/lib/panel-app/render/index.js'
 import type { Hello } from '../../src/lib/panel-app/protocol/hello.js'
 import { renderName, SCREEN, type ScreenSize, specOf } from '../../src/lib/panel-app/render-specs.js'
 import type { SchedulerChange } from '../../src/lib/panel-app/scheduler-editor.js'
@@ -20,10 +21,15 @@ export const BATTERY: Hello = { reason: 'wake', charging: false, battery: 80 }
 
 /** The picture of a rendered file id: its first 16 characters. */
 export const pictureIn = (answer: { file_id: string }) => answer.file_id.slice(0, 16)
-/** The name of the panel's copy of a picture in a presentation (render-specs.ts), as an answer gives it; in the panel's room. */
-export const nameFor = (panel: Pick<Panel, 'roomLux'>, fileId: string, presentation: Presentation = DEFAULT_PRESENTATION, size: ScreenSize = SCREEN.landscape) =>
-  renderName(specOf(panel, fileId, presentation, size))
-export { FILL }
+/** The name of the panel's copy of a picture with an entry's options (render-specs.ts), as an answer gives it; with the panel's own options. */
+export const nameFor = (panel: Pick<Panel, 'options'>, fileId: string, options: RenderOptions = {}, size: ScreenSize = SCREEN.landscape) =>
+  renderName(specOf(panel, fileId, options, size))
+/** Options: filling the screen. */
+export const FILL = FILL_OPTIONS
+/** Options: in a passe-partout. */
+export const matIn = (colour: MatColour, margin = 20): RenderOptions => ({ layout: { type: 'mat', mat: { colour, margin } } })
+/** The panel's options with the light in its room. */
+export const inRoom = (roomLux: number | null): RenderOptions => ({ lift: { roomLux } })
 /** A real picture, for rendering. */
 export const picture = (width: number, height: number, background = '#3a6') =>
   sharp({ create: { width, height, channels: 3, background } }).png().toBuffer()

@@ -18,7 +18,6 @@ import {
   planTotals,
   sendsPerDay,
 } from '../../src/lib/panel-app/battery.js'
-import { DEFAULT_PRESENTATION } from '../../src/lib/panel-app/presentation.js'
 import type { EntryType, Scheduler, Standby } from '../../src/lib/panel-app/scheduler.js'
 
 /*
@@ -40,7 +39,7 @@ const entry = (type: EntryType, cron: string) => ({
   cron,
   image: type === 'image' ? 'abcdef0123456789' : null,
   url: null,
-  ...DEFAULT_PRESENTATION,
+  options: {},
   setAt: null,
   takenAt: null,
 })

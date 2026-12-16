@@ -10,13 +10,12 @@ import {
   LogEntrySchema,
   PanelInputSchema as PanelInput,
   PanelWithStatusSchema as PanelWithStatus,
-  PresentationInputSchema as PresentationInput,
   RotationInputSchema as RotationInput,
   EntryInputSchema as EntryInput,
   SchedulerEntrySchema as SchedulerEntry,
   SchedulerInputSchema as SchedulerInput,
 } from '../lib/api-schemas.js'
-import { DEFAULT_PRESENTATION, type Presentation, PRESENTATION_TYPES, presentationOf } from '../lib/panel-app/presentation.js'
+import { type RenderOptions, requestOptionsSchema } from '../lib/panel-app/render/index.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
 
 const Id = z.object({ id: z.string().openapi({ param: { name: 'id', in: 'path' }, example: '3f9a1c0b2e' }) })
@@ -185,15 +184,11 @@ const events = createRoute({
 
 const notFound = { error: 'No such panel', issues: [] }
 
-/** How a preview is made (query parameters, or form fields next to the file): the picture's presentation, as in an entry, and the width. */
+/** How a preview is made (query parameters, or form fields next to the file): render options over the panel's, and the width. */
 const PreviewOptions = z.object({
-  presentationType: z
-    .enum(PRESENTATION_TYPES)
-    .default(DEFAULT_PRESENTATION.presentationType)
-    .openapi({ description: 'fill: covers the screen, the overflow cut off; mat: all of it in a passe-partout', example: 'mat' }),
-  presentationConfig: z.string().optional().openapi({
-    description: "The type's settings as JSON (fill: none; mat: colour, margin, see MatConfig); any left out are the type's defaults",
-    example: '{"colour":"cream","margin":20}',
+  options: z.string().optional().openapi({
+    description: "Render options as JSON (RenderOptions), over the panel's own: how the picture is shown, as an entry's options say",
+    example: '{"layout":{"type":"mat","mat":{"colour":"cream","margin":20}}}',
   }),
   w: z.coerce.number().int().min(16).max(1280).default(480).openapi({ description: "The preview's width in pixels", example: 480 }),
 })
@@ -206,7 +201,7 @@ const previewDescription =
 const previewStored = createRoute({
   method: 'get',
   path: '/{id}/preview/{fileId}',
-  summary: "A preview of one of the panel's pictures (or a default one), in a presentation",
+  summary: "A preview of one of the panel's pictures (or a default one), with render options",
   description: previewDescription,
   tags,
   request: { params: FileId, query: PreviewOptions },
@@ -216,7 +211,7 @@ const previewStored = createRoute({
 const previewNew = createRoute({
   method: 'post',
   path: '/{id}/preview',
-  summary: 'A preview of a new picture, not stored, in a presentation',
+  summary: 'A preview of a new picture, not stored, with render options',
   description: `${previewDescription} The picture (PNG or JPEG) comes as the form field \`file\`, the options as the other fields.`,
   tags,
   request: {
@@ -274,8 +269,8 @@ type PanelEnv = { Variables: { panel: Panel } }
 export function panelsRoutes(ctx: Context) {
   const withStatus = (panel: Panel) => ({ panel: view(panel), status: ctx.status.of(panel) })
   /** A picture laid out as on the panel's screen (its size from its rotation), `width` pixels wide. */
-  const previewOf = (panel: Panel, picture: string | Uint8Array, presentation: Presentation, width: number) =>
-    ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, presentation, width)
+  const previewOf = (panel: Panel, picture: string | Uint8Array, options: RenderOptions, width: number) =>
+    ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, [panel.options, options], width)
   /** The panel as it is now (after a change), with its status. */
   const fresh = (id: string) => withStatus(ctx.panels.get(id)!)
 
@@ -354,17 +349,17 @@ export function panelsRoutes(ctx: Context) {
     })
     .openapi(events, (c) => c.json(ctx.panelLog.latest(c.var.panel.id, c.req.valid('query').limit), 200))
     .openapi(previewStored, async (c) => {
-      const options = previewPresentation(c.req.valid('query'))
+      const options = previewOptions(c.req.valid('query'))
       if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
-      const preview = await previewOf(c.var.panel, c.req.valid('param').fileId, options.presentation, options.w)
+      const preview = await previewOf(c.var.panel, c.req.valid('param').fileId, options.options, options.w)
       if (!preview) return c.json({ error: 'No such picture', issues: [] }, 404)
       return c.body(new Uint8Array(preview), 200, PREVIEW_HEADERS)
     })
     .openapi(previewNew, async (c) => {
       const { file, ...fields } = c.req.valid('form')
-      const options = previewPresentation(fields)
+      const options = previewOptions(fields)
       if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
-      const preview = await previewOf(c.var.panel, new Uint8Array(await file.arrayBuffer()), options.presentation, options.w)
+      const preview = await previewOf(c.var.panel, new Uint8Array(await file.arrayBuffer()), options.options, options.w)
       return c.body(new Uint8Array(preview!), 200, PREVIEW_HEADERS)
     })
 
@@ -380,17 +375,15 @@ export function panelsRoutes(ctx: Context) {
 
 const PREVIEW_HEADERS = { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' }
 
-/** A preview's presentation from its options: the config's JSON, checked for its type (as an entry's). */
-function previewPresentation(
-  options: Omit<z.infer<typeof PreviewOptions>, 'presentationConfig'> & { presentationConfig?: string | undefined },
-): { presentation: Presentation; w: number } | { issues: unknown[] } {
-  let config: unknown
+/** A preview's options: their JSON, checked (any option may be given). */
+function previewOptions(fields: { options?: string | undefined; w: number }): { options: RenderOptions; w: number } | { issues: unknown[] } {
+  let raw: unknown
   try {
-    config = JSON.parse(options.presentationConfig ?? '{}')
+    raw = JSON.parse(fields.options ?? '{}')
   } catch {
-    return { issues: [{ path: ['presentationConfig'], message: 'not JSON' }] }
+    return { issues: [{ path: ['options'], message: 'not JSON' }] }
   }
-  const presentation = PresentationInput.safeParse({ presentationType: options.presentationType, presentationConfig: config })
-  if (!presentation.success) return { issues: presentation.error.issues }
-  return { presentation: presentationOf(presentation.data), w: options.w }
+  const checked = requestOptionsSchema.safeParse(raw)
+  if (!checked.success) return { issues: checked.error.issues.map((i) => ({ ...i, path: ['options', ...i.path] })) }
+  return { options: checked.data, w: fields.w }
 }

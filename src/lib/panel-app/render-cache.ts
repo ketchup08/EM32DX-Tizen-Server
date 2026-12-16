@@ -4,8 +4,7 @@ import sharp from 'sharp'
 import { checkImage } from './image-file.js'
 import { panelDir } from './paths.js'
 import type { PictureLibrary } from './picture-library.js'
-import type { Presentation } from './presentation.js'
-import { overridesOf, render, type Target } from './render/index.js'
+import { render, type RenderOptions, type Target } from './render/index.js'
 import { renderName, type RenderSpec, type RenderSpecs, type ScreenSize, valuesOf } from './render-specs.js'
 
 /*
@@ -37,16 +36,25 @@ export class RenderCache {
   }
 
   /**
-   * A preview, `width` pixels wide, of a picture as the web UI shows it on a
-   * screen of `size`: a stored one by its file id, or new data not stored.
+   * A preview, `width` pixels wide, of a picture on a screen of `size` with
+   * `layers` of options (the panel's, the entry's, the request's): a stored
+   * one by its file id, or new data not stored. As the web UI shows it, or
+   * (`target` panel) as the panel gets it.
    */
-  async preview(panelId: string, size: ScreenSize, picture: string | Uint8Array, presentation: Presentation, width: number): Promise<Buffer | null> {
+  async preview(
+    panelId: string,
+    size: ScreenSize,
+    picture: string | Uint8Array,
+    layers: RenderOptions[],
+    width: number,
+    target: Target = 'view',
+  ): Promise<Buffer | null> {
     let full: Buffer | null
     if (typeof picture === 'string') {
-      full = await this.made(panelId, { fileId: picture, size, layers: [overridesOf(presentation)] }, 'view')
+      full = await this.made(panelId, { fileId: picture, size, layers }, target)
     } else {
       checkImage(picture)
-      full = await render(picture, 'view', size, valuesOf({ fileId: '', size, layers: [overridesOf(presentation)] }, 'view'))
+      full = await render(picture, target, size, valuesOf({ fileId: '', size, layers }, target))
     }
     if (!full) return null
     const w = Math.max(16, Math.min(MAX_PREVIEW_WIDTH, Math.round(width)))

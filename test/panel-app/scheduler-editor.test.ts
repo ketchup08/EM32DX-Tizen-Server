@@ -38,8 +38,8 @@ describe('editing the scheduler', () => {
     expect(second).toMatchObject({ id: first.id, setAt: iso('2026-10-28T11:00') })
     // The same picture again: still the one set at 11:00; shown another way, it is set anew.
     expect(ctx.schedulers.update(panel.id, first.id, { type: 'now', image: second.image }, [], at('2026-10-28T12:00')).setAt).toBe(iso('2026-10-28T11:00'))
-    const filled = ctx.schedulers.update(panel.id, first.id, { type: 'now', image: second.image, presentationType: 'fill' }, [], at('2026-10-28T12:30'))
-    expect(filled).toMatchObject({ presentationType: 'fill', setAt: iso('2026-10-28T12:30') })
+    const filled = ctx.schedulers.update(panel.id, first.id, { type: 'now', image: second.image, options: { layout: { type: 'fill' } } }, [], at('2026-10-28T12:30'))
+    expect(filled).toMatchObject({ options: { layout: { type: 'fill' } }, setAt: iso('2026-10-28T12:30') })
     // Another entry turned into a now entry: the old one goes.
     const wakeId = ctx.schedulers.get(panel.id).entries[0]!.id
     ctx.schedulers.update(panel.id, wakeId, { type: 'now', image: late.image })

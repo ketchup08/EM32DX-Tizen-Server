@@ -42,7 +42,7 @@ describe('answer', () => {
     expect(answer.title).toBe(DEFAULT_IMAGE_TITLE)
     expect(answer.file_id).toMatch(/^[0-9a-f]{16}-2560x1440-[0-9a-f]{8}$/)
     expect(answer.file_id).toBe(nameFor(panel, pictureIn(answer), FILL))
-    expect(ctx.status.of(panel).showing).toMatchObject({ from: 'default', presentationType: 'fill', file: answer.file_id, image: { fileId: pictureIn(answer) } })
+    expect(ctx.status.of(panel).showing).toMatchObject({ from: 'default', options: FILL, file: answer.file_id, image: { fileId: pictureIn(answer) } })
     const file = ctx.pictures.file(panel.id, `${pictureIn(answer)}.png`)!
     expect(file.mime).toBe('image/png')
     expect(file.data.subarray(0, 8)).toEqual(PNG.subarray(0, 8))
@@ -212,7 +212,7 @@ describe('the scheduler, as the panel follows it', () => {
   it("shows an image entry's own picture from its time on, as its presentation says", () => {
     ctx.schedulers.replace(
       panel.id,
-      { standby: 'wifi', entries: [fresh('0 7 * * *', 0), { ...fresh('0 19 * * *', 1), presentationType: 'fill' }, wake('0 12 * * *')] },
+      { standby: 'wifi', entries: [fresh('0 7 * * *', 0), { ...fresh('0 19 * * *', 1), options: FILL }, wake('0 12 * * *')] },
       [
         { data: PNG, title: 'morning.png' },
         { data: JPEG, title: 'evening.jpg' },

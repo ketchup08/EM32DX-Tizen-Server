@@ -1,4 +1,4 @@
-import type { Presentation } from '../presentation.js'
+import type { z } from 'zod'
 import { choose } from './choose.js'
 import { newRender, type Target } from './pipeline.js'
 import { crease } from './tasks/crease.js'
@@ -11,7 +11,7 @@ import { lift } from './tasks/lift.js'
 import { mat } from './tasks/mat.js'
 import { shadow } from './tasks/shadow.js'
 import { sharpen } from './tasks/sharpen.js'
-import { type Overrides, type PipelineValues, resolve } from './values.js'
+import { activeOnly, canonical, type Overrides, overridesSchema, type PipelineValues, readOverrides, readValues, resolve } from './values.js'
 
 /*
  * Renders a picture for the screen, as Frame does (imaging/pipeline.py): the
@@ -49,23 +49,28 @@ export async function render(source: Uint8Array, target: Target, size: { width: 
 /** The values for `target`: the defaults with `layers` over them, in order. */
 export const resolveValues = (target: Target, ...layers: RenderOverrides[]): RenderValues => resolve(PIPELINE, target, ...layers)
 
-/** A presentation as overrides: until the entries store their options (proposal 14, step 4). */
-export function overridesOf(presentation: Presentation): RenderOverrides {
-  return { layout: presentation.presentationType === 'fill' ? { type: 'fill' } : { type: 'mat', mat: presentation.presentationConfig } }
-}
-
-export interface RenderOptions {
-  target?: Target
-  /** The light at the panel, for its copy (liftForLux); null: no lift. */
-  roomLux?: number | null
-}
-
 /**
- * The picture laid out on a screen of `width` x `height` in `presentation`,
- * upright, as a JPEG for the target. The app's page follows the screen's
- * rotation, so it is shown as it is.
+ * Options as stored or sent: overrides of the defaults. The panel's (its
+ * room, its look) and an entry's (how its picture is shown) are checked
+ * against the options of that level; a request (a preview) may override any.
  */
-export function renderPicture(source: Uint8Array, presentation: Presentation, width: number, height: number, options: RenderOptions = {}): Promise<Buffer> {
-  const target = options.target ?? 'view'
-  return render(source, target, { width, height }, resolveValues(target, { lift: { roomLux: options.roomLux ?? null } }, overridesOf(presentation)))
-}
+export type RenderOptions = RenderOverrides
+
+export const entryOptionsSchema = overridesSchema(PIPELINE, 'entry') as z.ZodType<RenderOptions>
+export const panelOptionsSchema = overridesSchema(PIPELINE, 'panel') as z.ZodType<RenderOptions>
+export const requestOptionsSchema = overridesSchema(PIPELINE) as z.ZodType<RenderOptions>
+
+/** Filling the screen: how the default pictures are shown. */
+export const FILL_OPTIONS: RenderOptions = { layout: { type: 'fill' } }
+
+/** An entry's options as stored (or in the copy the panel follows), read leniently: what is not valid any more is dropped. */
+export const readEntryOptions = (raw: unknown): RenderOptions => readOverrides(PIPELINE, 'entry', raw) as RenderOptions
+/** The panel's options as stored, read leniently. */
+export const readPanelOptions = (raw: unknown): RenderOptions => readOverrides(PIPELINE, 'panel', raw) as RenderOptions
+
+/** Options as they are kept: without the settings of a layout not chosen. */
+export const activeOptions = (options: RenderOptions): RenderOptions => activeOnly(PIPELINE, options as Record<string, unknown>) as RenderOptions
+
+/** Whether two sets of options render a picture the same (for the panel). */
+export const sameOptions = (a: RenderOptions, b: RenderOptions): boolean =>
+  canonical(readValues(PIPELINE, 'panel', resolveValues('panel', a))) === canonical(readValues(PIPELINE, 'panel', resolveValues('panel', b)))
