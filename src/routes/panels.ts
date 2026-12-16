@@ -15,7 +15,7 @@ import {
   SchedulerEntrySchema as SchedulerEntry,
   SchedulerInputSchema as SchedulerInput,
 } from '../lib/api-schemas.js'
-import { type RenderOptions, requestOptionsSchema } from '../lib/panel-app/render/index.js'
+import { type RenderOptions, requestOptionsSchema, type Target } from '../lib/panel-app/render/index.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
 
 const Id = z.object({ id: z.string().openapi({ param: { name: 'id', in: 'path' }, example: '3f9a1c0b2e' }) })
@@ -191,12 +191,16 @@ const PreviewOptions = z.object({
     example: '{"layout":{"type":"mat","mat":{"colour":"cream","margin":20}}}',
   }),
   w: z.coerce.number().int().min(16).max(1280).default(480).openapi({ description: "The preview's width in pixels", example: 480 }),
+  target: z.enum(['view', 'panel']).default('view').openapi({
+    description: "view: as the web UI shows it, in the picture's own colours; panel: as the panel gets it (graded for its inks, the room's lift), for checking",
+    example: 'view',
+  }),
 })
 const FileId = Id.extend({ fileId: z.string().openapi({ param: { name: 'fileId', in: 'path' }, example: '3f2a9c0d1e4b5a6c' }) })
 const JPEG = { description: 'The preview, as a JPEG', content: { 'image/jpeg': { schema: z.string().openapi({ type: 'string', format: 'binary' }) } } }
 const previewDescription =
-  "Laid out as on the panel's screen (its size from the panel's rotation) and as the web UI shows it: the picture's own colours, " +
-  "not graded for the panel's inks, and without the room's lift."
+  "Laid out as on the panel's screen (its size from the panel's rotation), scaled to `w`. With target view (the default) as the web UI " +
+  "shows it: the picture's own colours, not graded for the panel's inks, and without the room's lift; with target panel as the panel gets it."
 
 const previewStored = createRoute({
   method: 'get',
@@ -269,8 +273,8 @@ type PanelEnv = { Variables: { panel: Panel } }
 export function panelsRoutes(ctx: Context) {
   const withStatus = (panel: Panel) => ({ panel: view(panel), status: ctx.status.of(panel) })
   /** A picture laid out as on the panel's screen (its size from its rotation), `width` pixels wide. */
-  const previewOf = (panel: Panel, picture: string | Uint8Array, options: RenderOptions, width: number) =>
-    ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, [panel.options, options], width)
+  const previewOf = (panel: Panel, picture: string | Uint8Array, { options, w, target }: PreviewRequest) =>
+    ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, [panel.options, options], w, target)
   /** The panel as it is now (after a change), with its status. */
   const fresh = (id: string) => withStatus(ctx.panels.get(id)!)
 
@@ -351,7 +355,7 @@ export function panelsRoutes(ctx: Context) {
     .openapi(previewStored, async (c) => {
       const options = previewOptions(c.req.valid('query'))
       if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
-      const preview = await previewOf(c.var.panel, c.req.valid('param').fileId, options.options, options.w)
+      const preview = await previewOf(c.var.panel, c.req.valid('param').fileId, options)
       if (!preview) return c.json({ error: 'No such picture', issues: [] }, 404)
       return c.body(new Uint8Array(preview), 200, PREVIEW_HEADERS)
     })
@@ -359,7 +363,7 @@ export function panelsRoutes(ctx: Context) {
       const { file, ...fields } = c.req.valid('form')
       const options = previewOptions(fields)
       if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
-      const preview = await previewOf(c.var.panel, new Uint8Array(await file.arrayBuffer()), options.options, options.w)
+      const preview = await previewOf(c.var.panel, new Uint8Array(await file.arrayBuffer()), options)
       return c.body(new Uint8Array(preview!), 200, PREVIEW_HEADERS)
     })
 
@@ -376,7 +380,9 @@ export function panelsRoutes(ctx: Context) {
 const PREVIEW_HEADERS = { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' }
 
 /** A preview's options: their JSON, checked (any option may be given). */
-function previewOptions(fields: { options?: string | undefined; w: number }): { options: RenderOptions; w: number } | { issues: unknown[] } {
+type PreviewRequest = { options: RenderOptions; w: number; target: Target }
+
+function previewOptions(fields: { options?: string | undefined; w: number; target: Target }): PreviewRequest | { issues: unknown[] } {
   let raw: unknown
   try {
     raw = JSON.parse(fields.options ?? '{}')
@@ -385,5 +391,5 @@ function previewOptions(fields: { options?: string | undefined; w: number }): { 
   }
   const checked = requestOptionsSchema.safeParse(raw)
   if (!checked.success) return { issues: checked.error.issues.map((i) => ({ ...i, path: ['options', ...i.path] })) }
-  return { options: checked.data, w: fields.w }
+  return { options: checked.data, w: fields.w, target: fields.target }
 }

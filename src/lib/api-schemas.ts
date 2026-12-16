@@ -210,6 +210,32 @@ export const SettingsSchema = z
   })
   .openapi('Settings')
 
+const TargetSchema = z.enum(['panel', 'view'])
+/** One render option, as the render tasks declare it (render/describe.ts): the web UI's forms are built from these. */
+export const RenderOptionInfoSchema = z
+  .object({
+    key: z.string().openapi({ description: 'Its place in RenderOptions, dotted', example: 'layout.mat.colour' }),
+    label: z.string(),
+    description: z.string().nullable(),
+    unit: z.string().nullable().openapi({ example: 'mm' }),
+    input: z
+      .discriminatedUnion('kind', [
+        z.object({ kind: z.literal('choice'), values: z.array(z.string()), labels: z.record(z.string(), z.string()) }),
+        z.object({ kind: z.literal('number'), min: z.number().nullable(), max: z.number().nullable(), integer: z.boolean(), nullable: z.boolean() }),
+        z.object({ kind: z.literal('toggle') }),
+      ])
+      .openapi({ description: 'The form field it takes, from its type and range' }),
+    default: z.record(TargetSchema, z.unknown()).openapi({ description: 'Its value when nothing overrides it, for the panel and for the view (the previews)' }),
+    levels: z.array(z.enum(['panel', 'entry'])).openapi({ description: "Where it may be stored: in the panel's options, in an entry's. A preview may override any." }),
+    ui: z.enum(['main', 'advanced', 'api']).openapi({ description: 'main: in the form; advanced: behind "Advanced"; api: over the API only' }),
+    targets: z.array(TargetSchema).openapi({ description: "The renders that read it: one only the panel's reads shows only in its copy (preview target panel)" }),
+    when: z
+      .object({ key: z.string(), is: z.string() })
+      .nullable()
+      .openapi({ description: 'It matters only while the option `key` has the value `is`', example: { key: 'layout.type', is: 'mat' } }),
+  })
+  .openapi('RenderOptionInfo')
+
 /** Adding or changing a panel. */
 export const PanelInputSchema = z
   .object({
@@ -293,6 +319,7 @@ export type LogEntry = z.infer<typeof LogEntrySchema>
 export type CertificateInfo = z.infer<typeof CertificateInfoSchema>
 export type CertificatesView = z.infer<typeof CertificatesSchema>
 export type Settings = z.infer<typeof SettingsSchema>
+export type RenderOptionInfo = z.infer<typeof RenderOptionInfoSchema>
 export type PanelInput = z.infer<typeof PanelInputSchema>
 export type SchedulerView = z.infer<typeof SchedulerSchema>
 export type SchedulerInput = z.input<typeof SchedulerInputSchema>

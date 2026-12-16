@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { choose } from './choose.js'
+import { describe, type OptionInfo } from './describe.js'
 import { newRender, type Target } from './pipeline.js'
 import { crease } from './tasks/crease.js'
 import { fill } from './tasks/fill.js'
@@ -26,13 +27,21 @@ import { activeOnly, canonical, type Overrides, overridesSchema, type PipelineVa
  */
 
 export type { Target } from './pipeline.js'
+export type { OptionInfo, OptionInput } from './describe.js'
 export { matWindow, PIXEL_PITCH_MM } from './tasks/mat.js'
 export { LIFT_MOST, liftForLux } from './tasks/lift.js'
 
 /** How the picture is laid out: covering the screen, or in a passe-partout. */
-export const layout = choose('layout', { label: 'How the picture is shown', default: 'mat', levels: ['entry'], ui: 'main' }, { fill, mat })
+export const layout = choose(
+  'layout',
+  { label: 'How the picture is shown', default: 'mat', levels: ['entry'], ui: 'main', labels: { fill: 'Fill the screen', mat: 'Passe-partout' } },
+  { fill, mat },
+)
 
 export const PIPELINE = [layout, lift, sharpen, grade, shadow, grain, ink, crease, jpeg] as const
+
+/** Every option, described for clients (GET /api/render-options). */
+export const RENDER_OPTIONS: OptionInfo[] = describe(PIPELINE)
 
 /** Every task's values, by task name: `{ layout: { type, mat: { colour, margin, bevel } }, lift: { roomLux }, … }`. */
 export type RenderValues = PipelineValues<typeof PIPELINE>

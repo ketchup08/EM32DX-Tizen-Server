@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MARGIN_MM, MAT_COLOURS, type MatColour } from '../mat-board.js'
+import { COLOUR_LABELS, MARGIN_MM, MAT_COLOURS, type MatColour } from '../mat-board.js'
 import { linearOf, type Rgb, toward } from '../colour.js'
 import { perceivedLinear } from '../inks.js'
 import { option } from '../options.js'
@@ -86,7 +86,7 @@ export const mat = task({
   name: 'mat',
   targets: ['panel', 'view'],
   options: {
-    colour: option({ label: 'Colour', description: "The passe-partout's colour", schema: z.enum(MAT_COLOURS), default: 'white', levels: ['entry'], ui: 'main' }),
+    colour: option({ label: 'Colour', description: "The passe-partout's colour", schema: z.enum(MAT_COLOURS), default: 'white', levels: ['entry'], ui: 'main', labels: COLOUR_LABELS }),
     margin: option({
       label: 'Width',
       unit: 'mm',

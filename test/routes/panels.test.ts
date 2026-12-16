@@ -166,6 +166,11 @@ describe('/api/panels', () => {
     const preview = await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?${new URLSearchParams({ options: '{"layout":{"type":"mat","mat":{"colour":"black","margin":10}}}', w: '256' })}`)
     expect(preview.headers.get('Content-Type')).toBe('image/jpeg')
     expect(await sharp(Buffer.from(await preview.arrayBuffer())).metadata()).toMatchObject({ width: 256, height: 144 })
+    const raw = await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?w=256&target=panel`)
+    expect(raw.headers.get('Content-Type')).toBe('image/jpeg')
+    const view = await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?w=256`)
+    expect(Buffer.from(await raw.arrayBuffer())).not.toEqual(Buffer.from(await view.arrayBuffer())) // graded for the inks
+    expect((await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?target=print`)).status).toBe(422)
     expect((await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?options=${encodeURIComponent('{"layout":{"type":"stretch"}}')}`)).status).toBe(422)
     expect((await app.request(`/api/panels/${panel.id}/preview/${images[1]!.fileId}?options={`)).status).toBe(422)
     expect((await app.request(`/api/panels/${panel.id}/preview/0123456789abcdef`)).status).toBe(404)
@@ -328,6 +333,20 @@ describe('the API docs', () => {
       expect.arrayContaining(['file', 'options', 'w']),
     )
 
+  })
+
+  it('list the render options, for the web UI to build its forms from', async () => {
+    const res = await app.request('/api/render-options')
+    expect(res.status).toBe(200)
+    const options = (await res.json()) as { key: string }[]
+    expect(options).toContainEqual(
+      expect.objectContaining({
+        key: 'layout.mat.colour',
+        input: expect.objectContaining({ kind: 'choice', labels: expect.objectContaining({ cream: 'Cream' }) }),
+        when: { key: 'layout.type', is: 'mat' },
+      }),
+    )
+    expect(options).toContainEqual(expect.objectContaining({ key: 'lift.roomLux', input: expect.objectContaining({ kind: 'number', nullable: true }) }))
   })
 
   it('name the render options, generated from the render tasks', async () => {

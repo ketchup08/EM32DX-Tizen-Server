@@ -9,6 +9,7 @@ import { SettingsError } from './lib/settings.js'
 import { certificatesRoutes } from './routes/certificates.js'
 import { panelRoutes } from './routes/panel.js'
 import { panelsRoutes } from './routes/panels.js'
+import { renderOptionsRoutes } from './routes/render-options.js'
 import { settingsRoutes } from './routes/settings.js'
 
 export function createApp(ctx: Context) {
@@ -16,6 +17,7 @@ export function createApp(ctx: Context) {
 
   app.route('/api/settings', settingsRoutes(ctx))
   app.route('/api/panels', panelsRoutes(ctx))
+  app.route('/api/render-options', renderOptionsRoutes())
   app.route('/api/certificates', certificatesRoutes(ctx))
   // What each panel's app and launcher call
   app.route('/p/:panelId/panel', panelRoutes(ctx))
