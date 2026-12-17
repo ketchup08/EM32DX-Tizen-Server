@@ -35,9 +35,10 @@ const CASES: { name: string; options: RenderOptions; size: [number, number]; tar
 
 /** The renders' SHA-256, as the pipeline made them before it got declared options (proposal 14, step 2). */
 const BEFORE: Record<string, string> = {
-  'fill, view': '6cfe152954a4de09e3c29da2eafc2f129320498ba38fff6ece6268aba730cee7',
-  'fill, panel': '10c02fc4261aa2b2e3475f1e53d53eafcd450303bee181f82494c1174d9e6af1',
-  'fill, panel, dim room': '8ba02cce75ad35f4610ba7c084d78bc24017025322c03d6658a96a2813b8c9dc',
+  // The fill entries below changed when fill switched to sharp's entropy crop (fit cover, position entropy).
+  'fill, view': 'ce7301ee71b2789ba707a10252599fd5053c0b05c21abd4e8aa0c59e1eaa5d2a',
+  'fill, panel': 'aa7e58bac20eb66e5ca0dbf7ca347b62c7d565ad2c103a591f8025ed02c68f28',
+  'fill, panel, dim room': 'ddd243d1c7f09d73bf48bb3aab937d28a1b798d773000d820faefe59aa7967a5',
   'white mat, view': 'fd5d3f6da689e39b88324429b335eddcb96d2adca6926cb6409a7eaed74f56aa',
   'white mat, panel': '491fcd6620441bab373fb5f85e330a1a2299ef4032ffa4ae00ef684b9f14cf9b',
   'cream mat, panel': '37cc4e4e7d834a0a3ac4b530293d19d936b247f8f43de71da62dff567485cd95',
