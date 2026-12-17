@@ -29,7 +29,7 @@ describe("the pipeline's options", () => {
 
   it('default to how the panel has always been rendered', () => {
     expect(defaults(PIPELINE, 'panel')).toEqual({
-      layout: { type: 'mat', fill: {}, mat: { colour: 'white', margin: 20, bevel: 0.006 } },
+      layout: { type: 'mat', fill: { strategy: 'entropy' }, mat: { colour: 'white', margin: 20, bevel: 0.006 } },
       lift: { roomLux: null },
       sharpen: { amount: 0.6 },
       grade: { gamma: 1, shadows: 0, highlights: 0, contrast: 1.05, saturation: 1.05, whitePoint: 0.93, highlightChroma: 0.55, tint: 0.006, temperature: -0.003 },
@@ -61,7 +61,7 @@ describe("the pipeline's options", () => {
     const panel = { lift: { roomLux: 28 }, sharpen: { amount: 1 } }
     const entry = { layout: { type: 'mat' as const, mat: { colour: 'cream' as const } }, sharpen: { amount: 0 } }
     const values = resolveValues('panel', panel, entry)
-    expect(values.layout).toEqual({ type: 'mat', fill: {}, mat: { colour: 'cream', margin: 20, bevel: 0.006 } })
+    expect(values.layout).toEqual({ type: 'mat', fill: { strategy: 'entropy' }, mat: { colour: 'cream', margin: 20, bevel: 0.006 } })
     expect(values.lift.roomLux).toBe(28)
     expect(values.sharpen.amount).toBe(0)
     // null is a value (no lift), undefined leaves the one below.
@@ -100,9 +100,14 @@ describe('the options, described for clients', () => {
   it('describe every option once, with its field, its defaults and when it matters', () => {
     const keys = RENDER_OPTIONS.map((o) => o.key)
     expect(new Set(keys).size).toBe(keys.length)
-    expect(keys).toEqual(expect.arrayContaining(['layout.type', 'layout.mat.colour', 'layout.mat.margin', 'lift.roomLux', 'jpeg.quality']))
+    expect(keys).toEqual(expect.arrayContaining(['layout.type', 'layout.fill.strategy', 'layout.mat.colour', 'layout.mat.margin', 'lift.roomLux', 'jpeg.quality']))
     const byKey = Object.fromEntries(RENDER_OPTIONS.map((o) => [o.key, o]))
     expect(byKey['layout.type']).toMatchObject({ input: { kind: 'choice', values: ['fill', 'mat'] }, default: { panel: 'mat', view: 'mat' }, when: null })
+    expect(byKey['layout.fill.strategy']).toMatchObject({
+      input: { kind: 'choice', values: ['centre', 'entropy', 'attention'] },
+      default: { panel: 'entropy', view: 'entropy' },
+      when: { key: 'layout.type', is: 'fill' },
+    })
     expect(byKey['layout.mat.margin']).toMatchObject({ input: { kind: 'number', min: 0, max: 100, integer: false }, unit: 'mm', when: { key: 'layout.type', is: 'mat' } })
     expect(byKey['jpeg.quality']).toMatchObject({ input: { kind: 'number', integer: true }, default: { panel: 95, view: 92 }, levels: ['panel'] })
     expect(byKey['sharpen.amount']).toMatchObject({ ui: 'advanced', targets: ['panel'] })

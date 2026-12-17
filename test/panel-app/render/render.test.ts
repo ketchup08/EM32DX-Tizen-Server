@@ -67,6 +67,32 @@ describe('filling the screen', () => {
       expect(at(x!, y!)[1]!).toBeLessThan(20)
     }
   })
+
+  it('cuts where the strategy says: the middle, or the part with the most detail', async () => {
+    // A tall picture: grey on top, a checkerboard (the most detail) below.
+    const data = Buffer.alloc(400 * 800 * 3)
+    for (let y = 0; y < 800; y++) {
+      for (let x = 0; x < 400; x++) {
+        const p = (y * 400 + x) * 3
+        if (y < 600) {
+          data[p] = data[p + 1] = data[p + 2] = 128
+        } else {
+          const on = ((x >> 4) + (y >> 4)) % 2 === 0
+          data[p] = on ? 192 : 0 // red or black squares
+          data[p + 1] = data[p + 2] = 0
+        }
+      }
+    }
+    const picture = await sharp(data, { raw: { width: 400, height: 800, channels: 3 } }).png().toBuffer()
+    const crop = (strategy: 'centre' | 'entropy') => renderPicture(picture, { layout: { type: 'fill', fill: { strategy } } }, 640, 360)
+    const middle = await pixels(await crop('centre'))
+    const detailed = await pixels(await crop('entropy'))
+    // The middle crop shows the grey; the entropy crop went to the checkerboard.
+    expect(middle.at(320, 180).every((v, i) => Math.abs(v - [128, 128, 128][i]!) <= 3)).toBe(true)
+    expect(detailed.at(320, 180).every((v, i) => Math.abs(v - [128, 128, 128][i]!) <= 3)).toBe(false)
+    const bottom = detailed.at(320, 350)
+    expect(bottom[0]! < 30 || (bottom[0]! > 160 && bottom[1]! < 30)).toBe(true) // a black or red square
+  })
 })
 
 describe('the panel’s copy', () => {
