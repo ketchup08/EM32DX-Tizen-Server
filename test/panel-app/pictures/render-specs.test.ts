@@ -30,7 +30,7 @@ describe('render names', () => {
 
   it('stay when only what the target does not read differs', () => {
     // The default presentation said or not; the room's light for the view; a variant not chosen.
-    expect(name({ fileId: FILE, size: SCREEN.landscape, layers: [] })).toBe(name(specOf(unsaid, FILE, mat('white'), SCREEN.landscape)))
+    expect(name({ fileId: FILE, size: SCREEN.landscape, layers: [] })).toBe(name(specOf(unsaid, FILE, mat('self'), SCREEN.landscape)))
     expect(name(specOf(dim, FILE, mat('white'), SCREEN.landscape), 'view')).toBe(name(specOf(unsaid, FILE, mat('white'), SCREEN.landscape), 'view'))
     expect(name({ fileId: FILE, size: SCREEN.landscape, layers: [{ layout: { type: 'fill', mat: { colour: 'black' } } }] })).toBe(
       name(specOf(unsaid, FILE, FILL, SCREEN.landscape)),

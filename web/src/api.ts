@@ -159,7 +159,10 @@ const TYPE_LABELS = { fill: 'Fill the screen', mat: 'Passe-partout' } as const
 export function describeOptions(options: RenderOptions): string {
   const layout = options.layout
   if (layout?.type === 'fill') return TYPE_LABELS.fill.toLowerCase()
-  return `in a ${COLOUR_LABELS[layout?.mat?.colour ?? 'white'].toLowerCase()} passe-partout (${layout?.mat?.margin ?? MARGIN_MM.default} mm)`
+  const colour = layout?.mat?.colour ?? 'self'
+  const mm = layout?.mat?.margin ?? MARGIN_MM.default
+  if (colour === 'self') return `in a passe-partout of the picture itself, blurred (${mm} mm)`
+  return `in a ${COLOUR_LABELS[colour].toLowerCase()} passe-partout (${mm} mm)`
 }
 
 export function when(iso: string | null | undefined): string {

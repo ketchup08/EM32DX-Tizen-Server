@@ -27,9 +27,9 @@ describe("the pipeline's options", () => {
     expectTypeOf(values).toEqualTypeOf<RenderValues>()
   })
 
-  it('default to how the panel has always been rendered', () => {
-    expect(defaults(PIPELINE, 'panel')).toEqual({
-      layout: { type: 'mat', fill: { strategy: 'entropy' }, mat: { colour: 'white', margin: 20, bevel: 0.006 } },
+  it('default to the picture itself as the passe-partout', () => {
+      expect(defaults(PIPELINE, 'panel')).toEqual({
+        layout: { type: 'mat', fill: { strategy: 'entropy' }, mat: { colour: 'self', margin: 20, bevel: 0.006 } },
       lift: { roomLux: null },
       sharpen: { amount: 0.6 },
       grade: { gamma: 1, shadows: 0, highlights: 0, contrast: 1.05, saturation: 1.05, whitePoint: 0.93, highlightChroma: 0.55, tint: 0.006, temperature: -0.003 },
@@ -91,7 +91,8 @@ describe("the pipeline's options", () => {
   it('are kept without the settings of a layout not chosen', () => {
     expect(activeOptions({ layout: { type: 'fill', mat: { colour: 'black' } } })).toEqual({ layout: { type: 'fill' } })
     expect(activeOptions({ layout: { mat: { colour: 'black' } } })).toEqual({ layout: { mat: { colour: 'black' } } }) // mat is the default
-    expect(sameOptions({}, { layout: { type: 'mat', mat: { colour: 'white', margin: 20 } } })).toBe(true)
+    expect(sameOptions({}, { layout: { type: 'mat', mat: { colour: 'self', margin: 20 } } })).toBe(true)
+    expect(sameOptions({}, { layout: { type: 'mat', mat: { colour: 'white', margin: 20 } } })).toBe(false) // white is no longer the default
     expect(sameOptions({}, { layout: { type: 'fill' } })).toBe(false)
   })
 })
@@ -109,6 +110,7 @@ describe('the options, described for clients', () => {
       when: { key: 'layout.type', is: 'fill' },
     })
     expect(byKey['layout.mat.margin']).toMatchObject({ input: { kind: 'number', min: 0, max: 100, integer: false }, unit: 'mm', when: { key: 'layout.type', is: 'mat' } })
+    expect(byKey['layout.mat.colour']).toMatchObject({ input: { kind: 'choice', values: ['white', 'cream', 'grey', 'black', 'self'] } })
     expect(byKey['jpeg.quality']).toMatchObject({ input: { kind: 'number', integer: true }, default: { panel: 95, view: 92 }, levels: ['panel'] })
     expect(byKey['sharpen.amount']).toMatchObject({ ui: 'advanced', targets: ['panel'] })
   })

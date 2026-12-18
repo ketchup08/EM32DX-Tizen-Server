@@ -1,6 +1,7 @@
+import sharp from 'sharp'
 import { z } from 'zod'
 import { COLOUR_LABELS, MARGIN_MM, MAT_COLOURS, type MatColour } from '../mat-board.js'
-import { linearOf, type Rgb, toward } from '../colour.js'
+import { linearOf, type Rgb, toward, u8ToLinear } from '../colour.js'
 import { perceivedLinear } from '../inks.js'
 import { option } from '../options.js'
 import { task, type Window } from '../pipeline.js'
@@ -16,7 +17,7 @@ const BLACK: Rgb = [0, 0, 0]
  * white; cream is white with 30 % of the panel's yellow ink, as it looks
  * beside the panel's white (mat.py _cream with Frame's measured EM32DX inks).
  */
-export const BOARDS: Record<MatColour, Rgb> = {
+export const BOARDS: Record<Exclude<MatColour, 'self'>, Rgb> = {
   white: WHITE,
   cream: linearOf([255, 248, 218]),
   grey: [0.42, 0.42, 0.42],
@@ -25,7 +26,7 @@ export const BOARDS: Record<MatColour, Rgb> = {
 /** The black board's core, lit and shaded (how far toward white): its own black would hide the cut. */
 const BLACK_CORE = { lit: 0.34, shaded: 0.22 }
 /** The boards' plain colours, which Frame composes the picture on before it sharpens (pipeline.py _NOMINAL_MATS). */
-const BEHIND: Record<MatColour, Rgb> = {
+const BEHIND: Record<Exclude<MatColour, 'self'>, Rgb> = {
   white: linearOf([255, 255, 255]),
   cream: linearOf([255, 248, 218]),
   grey: linearOf([150, 150, 150]),
@@ -33,16 +34,20 @@ const BEHIND: Record<MatColour, Rgb> = {
 }
 /** The cream board on the panel: white with this share of yellow ink and no other (0.2-0.25 drew streaks of yellow). */
 const CREAM_YELLOW = 0.3
+/** The self board: the picture itself, covering the screen as fill does, blurred this hard, as a share of the screen's short side. */
+const SELF_BLUR = 1 / 30
+/** The self board's bevel, the picture's own light multiplied: shade, then light. */
+const SELF_BEVEL = { shaded: 0.85, lit: 1.15 }
 
 /** White, black and the board, as the target shows them: the panel's inks, or ideal ones. */
-function palette(target: 'panel' | 'view', colour: MatColour): { white: Rgb; black: Rgb; board: Rgb } {
+function palette(target: 'panel' | 'view', colour: Exclude<MatColour, 'self'>): { white: Rgb; black: Rgb; board: Rgb } {
   if (target === 'view') return { white: WHITE, black: BLACK, board: BOARDS[colour] }
   // Frame's mat_color: the boards made of the panel's perceived inks.
   const white = perceivedLinear('white')
   const black = perceivedLinear('black')
   const yellow = perceivedLinear('yellow')
   const f = Math.fround
-  const board: Record<MatColour, Rgb> = {
+  const board: Record<Exclude<MatColour, 'self'>, Rgb> = {
     white,
     black,
     // In 32-bit floats, step by step, as Frame's numpy: the mat's dither follows to the bit.
@@ -78,7 +83,8 @@ export function eachBevel(width: number, height: number, win: Window, bevel: num
 
 /**
  * Layout `mat` (Frame's imaging/mat.py): all of the picture, in a window cut
- * into a passe-partout of `colour`, at least `margin` mm wide; the window's
+  * into a passe-partout of `colour` (`self`: the picture itself, blurred, its
+  * own board — the default), at least `margin` mm wide; the window's
  * bevel shaded on the left and top, lit on the right and bottom (the light
  * comes from the upper left). The board in the target's colours.
  */
@@ -86,7 +92,7 @@ export const mat = task({
   name: 'mat',
   targets: ['panel', 'view'],
   options: {
-    colour: option({ label: 'Colour', description: "The passe-partout's colour", schema: z.enum(MAT_COLOURS), default: 'white', levels: ['entry'], ui: 'main', labels: COLOUR_LABELS }),
+    colour: option({ label: 'Colour', description: "The passe-partout's colour, or the picture itself blurred as its own board", schema: z.enum(MAT_COLOURS), default: 'self', levels: ['entry'], ui: 'main', labels: COLOUR_LABELS }),
     margin: option({
       label: 'Width',
       unit: 'mm',
@@ -112,15 +118,46 @@ export const mat = task({
     const win = matWindow(picture, render, margin)
     render.picture = scaled(picture, win.w, win.h)
     render.window = win
-
-    const { white, black, board } = palette(render.target, colour)
-    const data = new Float32Array(width * height * 3)
-    for (let p = 0; p < width * height; p++) data.set(board, p * 3)
-    const [lit, shaded] =
-      colour === 'black' ? [toward(board, white, BLACK_CORE.lit), toward(board, white, BLACK_CORE.shaded)] : [toward(board, white, 0.2), toward(board, black, 0.15)]
     const bevel = Math.max(3, Math.round(Math.min(width, height) * values.bevel))
-    eachBevel(width, height, win, bevel, (p, side) => data.set(side < 2 ? shaded : lit, p * 3))
+
+    let data: Float32Array
+    let board: Rgb
+    let behind: Rgb
+    if (colour === 'self') {
+      // The picture itself as the board: covering the screen as fill does, blurred with sharp.
+      const sigma = Math.max(6, Math.round(Math.min(width, height) * SELF_BLUR))
+      const { data: raw } = await sharp(picture.data, { raw: { width: picture.width, height: picture.height, channels: 3 } })
+        .resize({ width, height, fit: sharp.fit.cover })
+        .blur(sigma)
+        .raw()
+        .toBuffer({ resolveWithObject: true })
+      data = u8ToLinear(raw as Uint8Array<ArrayBuffer>)
+      // The board's mean colour, for the crease's dots and the sharpening behind the picture.
+      board = [0, 0, 0]
+      for (let i = 0; i < data.length; i += 3) {
+        board[0]! += data[i]!
+        board[1]! += data[i + 1]!
+        board[2]! += data[i + 2]!
+      }
+      const n = data.length / 3
+      board = [board[0]! / n, board[1]! / n, board[2]! / n]
+      behind = board
+      // The bevel shades and lights the picture's own light, as the flat boards shade theirs.
+      eachBevel(width, height, win, bevel, (p, side) => {
+        const f = side < 2 ? SELF_BEVEL.shaded : SELF_BEVEL.lit
+        for (let c = 0; c < 3; c++) data[p * 3 + c] = Math.min(1, data[p * 3 + c]! * f)
+      })
+    } else {
+      const { white, black, board: b } = palette(render.target, colour)
+      data = new Float32Array(width * height * 3)
+      for (let p = 0; p < width * height; p++) data.set(b, p * 3)
+      const [lit, shaded] =
+        colour === 'black' ? [toward(b, white, BLACK_CORE.lit), toward(b, white, BLACK_CORE.shaded)] : [toward(b, white, 0.2), toward(b, black, 0.15)]
+      eachBevel(width, height, win, bevel, (p, side) => data.set(side < 2 ? shaded : lit, p * 3))
+      board = b
+      behind = BEHIND[colour]
+    }
     render.surround = { width, height, data }
-    render.mat = { colour, board, bevel, behind: BEHIND[colour] }
+    render.mat = { colour, board, bevel, behind }
   },
 })

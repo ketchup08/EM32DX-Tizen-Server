@@ -8,6 +8,18 @@ const LANDSCAPE = { width: 2560, height: 1440 }
 
 /** A red picture of this size. */
 const red = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#c00000' } }).png().toBuffer()
+/** A picture red above, blue below: a self board shows the cut blurred. */
+const redBlue = () => {
+  const data = Buffer.alloc(400 * 400 * 3)
+  for (let y = 0; y < 400; y++) {
+    for (let x = 0; x < 400; x++) {
+      const p = (y * 400 + x) * 3
+      data[p] = y < 200 ? 192 : 0
+      data[p + 2] = y < 200 ? 0 : 192
+    }
+  }
+  return sharp(data, { raw: { width: 400, height: 400, channels: 3 } }).png().toBuffer()
+}
 
 async function pixels(jpeg: Buffer) {
   const { data, info } = await sharp(jpeg).raw().toBuffer({ resolveWithObject: true })
@@ -50,6 +62,31 @@ describe('the passe-partout', () => {
     expect(at(10, 10).every((v) => v < 8)).toBe(true)
     const win = matWindow({ width: 300, height: 300 }, { width: 1440, height: 2560 }, 20)
     expect(at(win.x + win.w + 3, 1280)[0]!).toBeGreaterThan(30) // the lit grey core
+  })
+
+  it('can be the picture itself, blurred as its own board', async () => {
+    const { at } = await pixels(await renderPicture(await redBlue(), matIn('self'), 2560, 1440))
+    const win = matWindow({ width: 400, height: 400 }, LANDSCAPE, 20)
+    // The picture stays sharp in its window.
+    expect(at(1280, win.y + 100)[0]!).toBeGreaterThan(150) // red above
+    expect(at(1280, win.y + win.h - 100)[2]!).toBeGreaterThan(150) // blue below
+    // The board is the picture covering the screen, blurred: red above, blue below.
+    expect(at(200, 300)[0]!).toBeGreaterThan(140)
+    expect(at(200, 1200)[2]!).toBeGreaterThan(140)
+    // And blurred: where the halves meet, the board blends them (the cut is at screen y 720).
+    const blend = at(200, 720)
+    expect(blend[0]!).toBeGreaterThan(30)
+    expect(blend[2]!).toBeGreaterThan(30)
+  })
+
+  it('defaults to the picture itself', async () => {
+    const { at } = await pixels(await renderPicture(await redBlue(), {}, 2560, 1440))
+    // No colour given: the blurred picture is the board, not a flat white one.
+    expect(at(200, 300)[0]!).toBeGreaterThan(140) // red above the cut
+    expect(at(200, 1200)[2]!).toBeGreaterThan(140) // blue below
+    const blend = at(200, 720)
+    expect(blend[0]!).toBeGreaterThan(30)
+    expect(blend[2]!).toBeGreaterThan(30)
   })
 })
 
@@ -146,6 +183,14 @@ describe('the panel’s copy', () => {
     expect(at(x - 3, y)[0]!).toBeGreaterThan(200) // the bevel itself: white
     // Graded to paper white, the picture still shows the board's shadow along its top edge.
     expect(at(1280, win.y + 1)[0]!).toBeLessThan(at(1280, win.y + 40)[0]! - 10)
+  })
+
+  it('blurs the picture into its board, and dithers it to inks', async () => {
+    const { at } = await pixels(await renderPicture(await redBlue(), matIn('self'), 2560, 1440, panel))
+    // Every board pixel is near one of the panel's inks (the blurred photo is dithered).
+    for (const [x, y] of [[200, 300], [200, 1200], [200, 720], [2300, 300], [100, 1300]]) {
+      expect(dist(nearestInk(at(x, y)), at(x, y))).toBeLessThan(60)
+    }
   })
 })
 
