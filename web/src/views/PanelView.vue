@@ -384,7 +384,7 @@ onUnmounted(() => {
       :portrait="portrait"
       :panel-options="panelOptions"
       :busy="busy"
-      @save="(p, pictures) => run(() => api.setPlaylist(props.id, p, pictures), 'Playlist saved: a playlist entry in the scheduler shows it, taking its next picture at every fresh wake.')"
+      @save="(p, pictures) => run(() => api.setPlaylist(props.id, p, pictures), 'Playlist saved: a playlist entry in the scheduler shows it, taking its next picture when that entry comes around.')"
     />
 
     <section class="card">

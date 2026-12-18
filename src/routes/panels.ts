@@ -176,7 +176,7 @@ const removeEntry = createRoute({
 })
 
 const playlistDescription =
-  'The playlist the panel rotates through: at every fresh wake it takes the next picture, as a now entry, and shows it until the ' +
+  'The playlist the panel rotates through: it shows the playlist while a playlist scheduler entry is current, and takes the next picture when that entry comes around (its cron) — not on waking alone — and shows it until the ' +
   'next picture entry comes. Each entry is a stored picture (image) or one downloaded from a URL (url), with its own render options.'
 
 const getPlaylist = createRoute({

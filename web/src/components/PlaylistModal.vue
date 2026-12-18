@@ -10,7 +10,8 @@ import RenderOptionsForm from './RenderOptionsForm.vue'
 /*
  * A panel's playlist in a modal, saved as a whole: every entry is a picture
  * (stored or new, PNG or JPEG) or one downloaded from a URL, each with its
- * own render options. The panel takes them one by one at every fresh wake;
+ * own render options. The panel takes them one by one as the playlist entry
+ * comes around (on the next wake or poll); waking alone does not advance it.
  * new pictures are stored with the playlist when it is saved, and the
  * rotation starts over. Mirrors SchedulerForm's rows, minus the times.
  */
@@ -84,7 +85,7 @@ function save() {
     <div class="modal">
       <h2>Playlist</h2>
       <p class="hint">
-        The pictures the panel rotates through: at every fresh wake it takes the next one, and shows it until a scheduler
+        The pictures the panel rotates through: when the playlist entry in the scheduler comes around it takes the next one, and shows it until a scheduler
         picture entry comes. Each picture fills the screen or sits in a passe-partout, as its thumbnail shows. New pictures
         are stored with the playlist when it is saved; the rotation starts over.
       </p>

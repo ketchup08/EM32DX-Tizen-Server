@@ -2,10 +2,11 @@ import { readEntryOptions, type RenderOptions } from '../render/index.js'
 
 /*
  * A panel's playlist: the pictures it rotates through, in order. A playlist
- * entry in the scheduler shows the playlist — at every fresh wake while it
- * is current, the panel takes the playlist's next picture — so other entries
- * (another picture, a url, a now entry) show in between, and the playlist
- * picks up where it left off when its entry comes again. Each entry is a
+ * entry in the scheduler shows the playlist — when that entry comes around
+ * (its cron), the panel takes the playlist's next picture on the next
+ * question, wake or poll, and waking alone does not advance it — so other
+ * entries (another picture, a url, a now entry) show in between, and the
+ * playlist picks up where it left off. Each entry is a
  * picture like a scheduler picture entry's — a stored one (`image`), or one
  * downloaded from a `url` — with its own render options (the picture part is
  * shared with scheduler entries; pictures/source.ts).

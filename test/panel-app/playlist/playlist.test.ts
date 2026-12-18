@@ -95,7 +95,7 @@ describe('the playlist', () => {
     expect(ctx.playlistRotation.due(panel.id, stale, noon() + 1)).toEqual([{ url: 'http://example.com/a.jpg', forAt: noon() + 1 }])
   })
 
-  it('the panel shows the playlist picture while a playlist entry is current', () => {
+  it('the playlist advances when its entry comes around, not on a wake alone', () => {
     ctx.playlists.replace(panel.id, { entries: [{ type: 'image', upload: 0 }, { type: 'image', upload: 0 }] }, [
       { data: PNG, title: 'a' },
       { data: JPEG, title: 'b' },
@@ -103,21 +103,19 @@ describe('the playlist', () => {
     const [first, second] = ctx.playlists.get(panel.id)
     ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'playlist', cron: '* * * * *' }] })
 
-    // The panel's fresh wake: it is told the playlist's first picture.
-    const answer = ctx.conversation.answer(panel, BATTERY, noon())
-    expect(pictureIn(answer)).toBe(first.image)
-    // The cursor moved on; no now entry was made for the take.
-    expect(ctx.playlistRotation.state(panel.id)).toMatchObject({ cursor: 1 })
-    expect(ctx.schedulers.get(panel.id).entries.some((e) => e.type === 'now')).toBe(false)
-
-    // A poll keeps the picture showing: the same one, the cursor stays.
-    const poll = ctx.conversation.answer(panel, { ...BATTERY, reason: 'poll' }, noon() + 60_000)
-    expect(pictureIn(poll)).toBe(first.image)
+    // A fresh wake takes the first picture (nothing taken yet).
+    const firstAnswer = ctx.conversation.answer(panel, BATTERY, noon())
+    expect(pictureIn(firstAnswer)).toBe(first.image)
     expect(ctx.playlistRotation.state(panel.id)).toMatchObject({ cursor: 1 })
 
-    // The next fresh wake takes the second picture.
-    const next = ctx.conversation.answer(panel, BATTERY, noon() + 120_000)
-    expect(pictureIn(next)).toBe(second.image)
+    // A poll in the same minute: the playlist entry has not come around again — no take, the picture stays.
+    const sameMinute = ctx.conversation.answer(panel, { ...BATTERY, reason: 'poll' }, noon() + 30_000)
+    expect(pictureIn(sameMinute)).toBe(first.image)
+    expect(ctx.playlistRotation.state(panel.id)).toMatchObject({ cursor: 1 })
+
+    // A poll after the entry's next minute: it has come around — the next picture, on a poll (not a wake).
+    const nextMinute = ctx.conversation.answer(panel, { ...BATTERY, reason: 'poll' }, noon() + 60_000)
+    expect(pictureIn(nextMinute)).toBe(second.image)
     expect(ctx.playlistRotation.state(panel.id)).toMatchObject({ cursor: 0 })
   })
 

@@ -13,7 +13,7 @@ import RenderOptionsForm from './RenderOptionsForm.vue'
  * on these days") as a time and weekdays and writes them back as cron, and
  * any other one as its cron text. A url entry downloads its picture anew
  * each time it comes. A playlist entry shows the playlist's pictures, a new
- * one at every fresh wake while it is current. A now entry (at most one) has
+ * one when it comes around (while it is current). A now entry (at most one) has
  * no time: its picture shows from the panel's next wake until the next
  * picture entry.
  */
@@ -184,7 +184,7 @@ function save() {
             <RenderOptionsForm v-model="row.picture.options" level="entry" :below="[panelOptions]" />
           </div>
           <div v-else-if="row.type === 'playlist'" class="url">
-            <span class="hint">Shows the playlist's pictures (a new one at every fresh wake while this entry is current).</span>
+            <span class="hint">Shows the playlist's pictures (a new one when this entry comes around).</span>
             <RenderOptionsForm v-model="row.picture.options" level="entry" :below="[panelOptions]" />
           </div>
         </td>
@@ -196,7 +196,7 @@ function save() {
     <p class="hint">
       A picture entry shows its picture from its time on (PNG or JPEG, ideally {{ portrait ? '1440×2560' : '2560×1440' }}); a
       picture from URL entry downloads its picture each time it comes, so it can be a different one every time; a playlist entry
-      shows the playlist's pictures, a new one at every fresh wake while it is current (edit the playlist above); a
+      shows the playlist's pictures, a new one when it comes around (while it is current; edit the playlist above); a
       wake entry only wakes the panel, to take a new scheduler or picture; a now entry shows its picture from the next wake
       until the next picture entry, and then goes. Each picture fills the screen or sits in a passe-partout, as its thumbnail shows. New
       pictures are stored with the scheduler when it is saved.

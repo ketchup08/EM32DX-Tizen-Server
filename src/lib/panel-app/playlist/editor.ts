@@ -39,8 +39,8 @@ export class PlaylistEditor {
   /**
    * Saves the whole playlist and its new pictures, in one step; the entries
    * replace all there were (new ids, the rotation starts over, nothing taken
-   * yet — the panel takes the first entry at its next fresh wake while a
-   * playlist entry is current).
+   * yet — the panel shows the first entry, and takes the next when the
+   * playlist entry comes around).
    */
   replace(panelId: string, input: PlaylistChange, pictures: NewPicture[] = []): PlaylistEntry[] {
     if (input.entries.length > MAX_PLAYLIST_ENTRIES) throw new InvalidInput(`at most ${MAX_PLAYLIST_ENTRIES} entries`)

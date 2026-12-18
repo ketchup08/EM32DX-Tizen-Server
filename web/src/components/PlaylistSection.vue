@@ -7,9 +7,10 @@ import PreviewImage from './PreviewImage.vue'
 
 /*
  * A panel's playlist, above the scheduler: the next few pictures it will
- * take — a playlist entry in the scheduler shows the playlist, and at every
- * fresh wake while that entry is current the panel takes the next picture —
- * and the editing of them all in a modal, saved as a whole with new pictures.
+ * take — a playlist entry in the scheduler shows the playlist, and when that
+ * entry comes around (its time) the panel takes the next picture on the next
+ * question, wake or poll — and the editing of them all in a modal, saved as
+ * a whole with new pictures.
  */
 const props = defineProps<{
   panelId: string
@@ -50,7 +51,7 @@ const shotWidth = () => (props.portrait ? 64 : 140)
       <button @click="editing = true">Edit playlist</button>
       <span v-if="playlist.entries.length" class="hint">
         {{ playlist.entries.length }} {{ playlist.entries.length === 1 ? 'picture' : 'pictures' }}: while a playlist entry is
-        current, the panel takes the next one at every fresh wake.
+        current, the panel takes the next one when that entry comes around (not on waking alone).
         <template v-if="playlist.lastTakenAt"> Last taken {{ when(playlist.lastTakenAt) }}.</template>
       </span>
     </p>

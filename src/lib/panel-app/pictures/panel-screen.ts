@@ -4,6 +4,7 @@ import type { PictureLibrary } from './library.js'
 import { FILL_OPTIONS, type RenderOptions } from '../render/index.js'
 import { renderName, SCREEN, type ScreenSize, specOf } from './render-specs.js'
 import type { Scheduler } from '../scheduler/model.js'
+import { lastOccurrence } from '../scheduler/model.js'
 import { type Current, evaluate, type Timeline } from '../scheduler/timeline.js'
 import type { Timings } from '../timings.js'
 import type { PlaylistRotation } from '../playlist/rotation.js'
@@ -13,8 +14,9 @@ import type { UrlPictureRepo } from '../store/url-picture-repo.js'
  * What a panel's screen shows: its size (turned or not), and the scheduler
  * evaluated for it (timeline.ts) as a Showing, the picture with its
  * render options and name. A playlist entry in the scheduler shows the
- * playlist: at a fresh wake its next picture is taken (playlist/rotation.ts),
- * polls keep the one showing.
+ * playlist: its next picture is taken when that entry comes around
+ * (playlist/rotation.ts) — not on waking alone; other questions keep it
+ * showing.
  */
 
 export class PanelScreen {
@@ -54,15 +56,22 @@ export class PanelScreen {
         playlist,
         sleep: this.timings,
       })
-    // A playlist entry shows the playlist's picture: taken at a fresh wake
-    // (the rotation moves on), else the one showing — polls do not turn it.
+    // A playlist entry shows the playlist's picture, and advances only when the
+    // playlist entry itself has come around — a new occurrence since the last
+    // take — whether the panel woke or merely polled. Waking alone does not:
+    // the picture changes with the scheduler event, not with the panel waking.
     let playlist = this.playlistRotation.peek(panel.id, downloads) ?? { picture: null, options: {} }
     let timeline = withPlaylist(playlist)
-    if (fresh && timeline.current.from !== 'default' && timeline.current.entry.type === 'playlist') {
-      const taken = this.playlistRotation.take(panel.id, downloads, now)
-      if (taken) {
-        playlist = { picture: taken.picture, options: taken.entry.options }
-        timeline = withPlaylist(playlist)
+    const current = timeline.current
+    if (current.from !== 'default' && current.entry.type === 'playlist') {
+      const came = lastOccurrence(scheduler, now, 0, ['playlist'])
+      const takenAt = this.playlistRotation.state(panel.id).lastTakenAt
+      if (came && (takenAt === null || came.at > Date.parse(takenAt))) {
+        const taken = this.playlistRotation.take(panel.id, downloads, came.at)
+        if (taken) {
+          playlist = { picture: taken.picture, options: taken.entry.options }
+          timeline = withPlaylist(playlist)
+        }
       }
     }
     const pick = timeline.current

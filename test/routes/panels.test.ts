@@ -336,7 +336,7 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     expect((await app.request(`/p/${panel.id}/panel/images/other.jpg`)).status).toBe(404)
   })
 
-  it('shows the playlist picture at the panel fresh wake, and keeps it on polls', async () => {
+  it('shows the playlist picture when its entry comes around, and keeps it when it does not', async () => {
     const panel = await addPanel()
     // Two different pictures (identical bytes would store as one picture).
     const pngOf = (background: string) => sharp({ create: { width: 40, height: 30, channels: 3, background } }).png().toBuffer()
@@ -352,24 +352,24 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     })
     expect(scheduler.status).toBe(200)
 
-    // The panel's fresh wake: told the playlist's first picture, served from the server; the cursor moves on.
-    const first = (await (await app.request(`/p/${panel.id}/panel/next?reason=start`)).json()) as { image: string }
-    const served = await app.request(new URL(first.image).pathname)
-    expect(served.status).toBe(200)
-    expect(served.headers.get('Content-Type')).toBe('image/jpeg')
-    let playlist = (await (await app.request(`/api/panels/${panel.id}/playlist`)).json()) as { cursor: number }
-    expect(playlist.cursor).toBe(1)
+    const ask = async (reason: string) => (await (await app.request(`/p/${panel.id}/panel/next?reason=${reason}`)).json()) as { image: string }
+    const cursor = async () => ((await (await app.request(`/api/panels/${panel.id}/playlist`)).json()) as { cursor: number }).cursor
 
-    // A poll keeps the picture showing: no new take, the cursor stays.
-    await app.request(`/p/${panel.id}/panel/next?reason=poll`)
-    playlist = (await (await app.request(`/api/panels/${panel.id}/playlist`)).json()) as { cursor: number }
-    expect(playlist.cursor).toBe(1)
+    // The panel's fresh start: the first picture (nothing taken yet); the cursor moves on.
+    const first = await ask('start')
+    expect((await app.request(new URL(first.image).pathname)).status).toBe(200)
+    expect(await cursor()).toBe(1)
 
-    // The next fresh wake takes the second picture; the cursor wraps to 0.
-    const second = (await (await app.request(`/p/${panel.id}/panel/next?reason=wake`)).json()) as { image: string }
+    // A poll in the same minute: the playlist entry has not come around again — no take, the picture and cursor stay.
+    clock.set(Date.parse('2026-12-15T10:00:40Z'))
+    await ask('poll')
+    expect(await cursor()).toBe(1)
+
+    // The playlist entry comes around (the next minute): the next picture, taken on a poll — not a wake.
+    clock.set(Date.parse('2026-12-15T10:01:30Z'))
+    const second = await ask('poll')
     expect(second.image).not.toEqual(first.image)
-    playlist = (await (await app.request(`/api/panels/${panel.id}/playlist`)).json()) as { cursor: number }
-    expect(playlist.cursor).toBe(0)
+    expect(await cursor()).toBe(0)
 
     // The take leaves the scheduler alone: the playlist entry stays a playlist entry, no now entry is made.
     const status = (await (await app.request(`/api/panels/${panel.id}`)).json()) as {

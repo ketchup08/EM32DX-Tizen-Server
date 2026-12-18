@@ -62,7 +62,7 @@ export interface PanelApp {
   schedulers: SchedulerEditor
   /** The panel's playlist as the web UI edits it; while a playlist entry is current the panel takes its next picture at every fresh wake (playlist/). */
   playlists: PlaylistEditor
-  /** The panel's playlist as the panel shows it: the picture its current playlist entry takes at a fresh wake (playlist/rotation.ts). */
+  /** The panel's playlist as the panel shows it: the picture its current playlist entry shows, advancing when that entry comes around (playlist/rotation.ts). */
   playlistRotation: PlaylistRotation
   /** The url entries' downloads going on (what they gave: PanelStatus, the screen). */
   urls: UrlPictureFetcher

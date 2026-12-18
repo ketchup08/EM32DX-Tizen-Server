@@ -51,7 +51,7 @@ export interface TimelineInput {
   hasPicture: (fileId: string) => boolean
   /** url → its last download: a url entry not downloaded yet does not count. */
   downloads: Downloads
-  /** The playlist a playlist entry shows: the picture (taken at a fresh wake, else the one showing) and its entry's options, over the entry's. A playlist entry without a picture does not count. */
+  /** The playlist a playlist entry shows: the picture (taken when the entry comes around, else the one showing) and its entry's options, over the entry's. A playlist entry without a picture does not count. */
   playlist: { picture: string | null; options: RenderOptions }
   sleep: Timings['sleep']
 }

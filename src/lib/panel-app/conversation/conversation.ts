@@ -34,7 +34,7 @@ export interface ConversationParts {
   packages: AppPackages
   states: PanelStateStore
   schedulers: SchedulerRepo
-  /** The panel's playlist: while a playlist entry is current, its fresh wake takes the next picture (playlist/rotation.ts). */
+  /** The panel's playlist: while a playlist entry is current, the panel takes its next picture when that entry comes around (playlist/rotation.ts). */
   playlists: PlaylistRotation
   screen: PanelScreen
   urls: UrlPictureFetcher
