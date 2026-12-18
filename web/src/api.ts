@@ -153,12 +153,14 @@ export function roomLuxOf(panel: Panel): number | null {
   return panel.options.lift?.roomLux ?? null
 }
 
-const TYPE_LABELS = { fill: 'Fill the screen', mat: 'Passe-partout' } as const
+const TYPE_LABELS = { fill: 'Fill the screen', mat: 'Passe-partout', auto: 'Auto' } as const
 
 /** How a picture is shown, in words: "fill the screen", "in a white passe-partout (20 mm)". */
 export function describeOptions(options: RenderOptions): string {
   const layout = options.layout
-  if (layout?.type === 'fill') return TYPE_LABELS.fill.toLowerCase()
+  const type = layout?.type ?? 'auto' // the default: the picture chooses
+  if (type === 'fill') return TYPE_LABELS.fill.toLowerCase()
+  if (type === 'auto') return 'fill or in a passe-partout, as the picture asks'
   const colour = layout?.mat?.colour ?? 'self'
   const mm = layout?.mat?.margin ?? MARGIN_MM.default
   if (colour === 'self') return `in a passe-partout of the picture itself, blurred (${mm} mm)`

@@ -355,6 +355,15 @@ describe('the API docs', () => {
         when: { key: 'layout.type', is: 'mat' },
       }),
     )
+    expect(options).toContainEqual(
+      expect.objectContaining({ key: 'layout.type', input: expect.objectContaining({ kind: 'choice', values: ['fill', 'mat', 'auto'] }), default: { panel: 'auto', view: 'auto' } }),
+    )
+    expect(options).toContainEqual(
+      expect.objectContaining({ key: 'layout.cropShare', unit: '%', default: { panel: 85, view: 85 }, when: { key: 'layout.type', is: 'auto' } }),
+    )
+    expect(options).toContainEqual(
+      expect.objectContaining({ key: 'layout.matShare', unit: '%', default: { panel: 20, view: 20 }, when: { key: 'layout.type', is: 'auto' } }),
+    )
     expect(options).toContainEqual(expect.objectContaining({ key: 'lift.roomLux', input: expect.objectContaining({ kind: 'number', nullable: true }) }))
   })
 

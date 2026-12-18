@@ -52,7 +52,7 @@ function describeOption(o: RenderOption, at: string[], targets: readonly Target[
     levels: [...o.levels],
     ui: o.ui,
     targets: [...targets],
-    when,
+    when: o.when ?? when,
   }
 }
 

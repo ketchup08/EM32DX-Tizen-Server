@@ -65,7 +65,17 @@ export interface Task<O extends Options = Options, V = ValuesOf<O>> {
   targets: readonly Target[]
   options: O
   variants?: Readonly<Record<string, AnyTask>>
+  /** A choice's `type` value that is no variant (the layout's `auto`): which variant the picture gets. */
+  auto?: Auto
   apply(render: Render, values: V): void | Promise<void>
+}
+
+/** A choice's `type` value that is no variant (choose.ts's `auto`), and the variant the picture gets. */
+export interface Auto {
+  /** The value of `type` that stands for auto (not a variant's name). */
+  value: string
+  /** Which variant the picture gets, from its own pixels and the screen. */
+  pick(source: Uint8Array, screen: { width: number; height: number }, values: any): string | Promise<string>
 }
 
 /** Any task, whatever its values (a pipeline mixes them). */

@@ -31,6 +31,8 @@ export interface RenderOption<S extends z.ZodType = z.ZodType> {
   description?: string
   /** Words for a choice's values (an enum), for the form: `{ fill: 'Fill the screen' }`. */
   labels?: Record<string, string>
+  /** It matters only while the choice `key` has the value `is` (the layout's shares, while `type` is `auto`). */
+  when?: { key: string; is: string }
 }
 
 export type Options = Record<string, RenderOption>

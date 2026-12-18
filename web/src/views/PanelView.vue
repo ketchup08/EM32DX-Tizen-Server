@@ -360,8 +360,9 @@ onUnmounted(() => {
         <input type="file" accept="image/png,image/jpeg" :disabled="busy" @change="showNow" />
       </label>
       <p class="hint">
-        As the panel gets it. A picture shown now becomes the scheduler's now entry, in a white passe-partout (change it in the
-        scheduler below): from the panel's next wake (at once in Wi-Fi sleep) until the next picture entry.
+        As the panel gets it. A picture shown now becomes the scheduler's now entry, shown as its picture asks — fill or in a
+        passe-partout (change it in the scheduler below): from the panel's next wake (at once in Wi-Fi sleep) until the next
+        picture entry.
       </p>
     </section>
 

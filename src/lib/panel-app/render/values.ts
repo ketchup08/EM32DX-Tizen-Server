@@ -37,8 +37,9 @@ export function resolve<P extends readonly AnyTask[]>(pipeline: P, target: Targe
 
 /**
  * The values `target`'s render reads: those of the tasks that run for it,
- * of a choice only the chosen variant's (choose.ts: `type`). Two renders
- * with the same read values are the same picture.
+ * of a choice only the chosen variant's (choose.ts: `type`); when the choice
+ * is `auto`, the picture decides at render time, so all variants are read.
+ * Two renders with the same read values are the same picture.
  */
 export function readValues(pipeline: readonly AnyTask[], target: Target, values: Record<string, unknown>): Record<string, unknown> {
   const read: Record<string, unknown> = {}
@@ -49,6 +50,11 @@ export function readValues(pipeline: readonly AnyTask[], target: Target, values:
 function taskRead(t: AnyTask, values: Record<string, unknown>): Record<string, unknown> {
   if (!t.variants) return values
   const chosen = values.type as string
+  if (t.auto && chosen === t.auto.value) {
+    // The picture decides which variant runs: all of them are read, and the choice's own options (the shares) with them.
+    const own = Object.fromEntries(Object.keys(t.options).filter((key) => key !== 'type').map((key) => [key, values[key]]))
+    return { ...own, type: chosen, ...Object.fromEntries(Object.entries(t.variants).map(([key, v]) => [key, taskRead(v, values[key] as Record<string, unknown>)])) }
+  }
   return { type: chosen, [chosen]: taskRead(t.variants[chosen]!, values[chosen] as Record<string, unknown>) }
 }
 
@@ -82,14 +88,19 @@ export function readOverrides(pipeline: readonly AnyTask[], level: Level, raw: u
   return read
 }
 
-/** Overrides without the values of a choice's variants not chosen (when no `type` is given, the default's is chosen). */
+/**
+ * Overrides without the values of a choice's variants not chosen (when no
+ * `type` is given, the default's is chosen; `auto` keeps them all, for the
+ * picture may choose any).
+ */
 export function activeOnly(pipeline: readonly AnyTask[], overrides: Record<string, unknown>): Record<string, unknown> {
   const out = { ...overrides }
   for (const t of pipeline) {
     const own = out[t.name]
     if (!t.variants || !isObject(own)) continue
     const chosen = (own.type ?? defaultOf(t.options.type!, 'panel')) as string
-    out[t.name] = Object.fromEntries(Object.entries(own).filter(([key]) => key === 'type' || key === chosen || !(key in t.variants!)))
+    const kept = t.auto && chosen === t.auto.value ? Object.keys(t.variants) : [chosen]
+    out[t.name] = Object.fromEntries(Object.entries(own).filter(([key]) => key === 'type' || kept.includes(key) || !(key in t.variants!)))
   }
   return out
 }

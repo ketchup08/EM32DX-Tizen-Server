@@ -4,6 +4,7 @@ import { describe, type OptionInfo } from './describe.js'
 import type { Target } from './options.js'
 import { newRender } from './pipeline.js'
 import { crease } from './tasks/crease.js'
+import { autoPick, AUTO_SHARES } from './tasks/auto.js'
 import { fill } from './tasks/fill.js'
 import { grade } from './tasks/grade.js'
 import { grain } from './tasks/grain.js'
@@ -33,11 +34,19 @@ export type { OptionInfo, OptionInput } from './describe.js'
 export { matWindow, PIXEL_PITCH_MM } from './tasks/mat.js'
 export { LIFT_MOST, liftForLux } from './room-light.js'
 
-/** How the picture is laid out: covering the screen, or in a passe-partout. */
+/** How the picture is laid out: covering the screen, in a passe-partout, or — the default — as the picture asks (`auto`, tasks/auto.ts). */
 export const layout = choose(
   'layout',
-  { label: 'How the picture is shown', default: 'mat', levels: ['entry'], ui: 'main', labels: { fill: 'Fill the screen', mat: 'Passe-partout' } },
+  {
+    label: 'How the picture is shown',
+    description: 'Auto: fill when the crop of fill would keep nearly all of the picture, mat otherwise',
+    default: 'auto',
+    levels: ['entry'],
+    ui: 'main',
+    labels: { fill: 'Fill the screen', mat: 'Passe-partout', auto: 'Auto' },
+  },
   { fill, mat },
+  { options: AUTO_SHARES, auto: { value: 'auto', pick: autoPick } },
 )
 
 export const PIPELINE = [layout, lift, sharpen, grade, shadow, grain, ink, crease, jpeg] as const
