@@ -15,7 +15,7 @@ import { mat } from './tasks/mat.js'
 import { shadow } from './tasks/shadow.js'
 import { sharpen } from './tasks/sharpen.js'
 import { canonical } from '../../canonical.js'
-import { activeOnly, type Overrides, overridesSchema, type PipelineValues, readOverrides, readValues, resolve } from './values.js'
+import { activeOnly, layered, type Overrides, overridesSchema, type PipelineValues, readOverrides, readValues, resolve } from './values.js'
 
 /*
  * Renders a picture for the screen, as Frame does (imaging/pipeline.py): the
@@ -90,6 +90,10 @@ export const readPanelOptions = (raw: unknown): RenderOptions => readOverrides(P
 
 /** Options as they are kept: without the settings of a layout not chosen. */
 export const activeOptions = (options: RenderOptions): RenderOptions => activeOnly(PIPELINE, options as Record<string, unknown>) as RenderOptions
+
+/** `over` put over `base`, object by object, as the layers resolve — e.g. a playlist entry's options over its scheduler entry's. */
+export const layeredOptions = (base: RenderOptions, over: RenderOptions): RenderOptions =>
+  layered(base as Record<string, unknown>, over as Record<string, unknown>) as RenderOptions
 
 /** Whether two sets of options render a picture the same (for the panel). */
 export const sameOptions = (a: RenderOptions, b: RenderOptions): boolean =>

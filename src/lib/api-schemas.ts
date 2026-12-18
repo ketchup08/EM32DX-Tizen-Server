@@ -4,6 +4,7 @@ import { ROTATIONS, SETTABLE_ROTATIONS } from './rotation.js'
 import { isCron } from './panel-app/scheduler/cron.js'
 import { entryOptionsSchema, panelOptionsSchema, requestOptionsSchema } from './panel-app/render/index.js'
 import { ENTRY_TYPES, MAX_ENTRIES, STANDBY } from './panel-app/scheduler/model.js'
+import { MAX_PLAYLIST_ENTRIES, PLAYLIST_TYPES } from './panel-app/playlist/model.js'
 import { certificates, panelPackages, panels, panelState, schedulerEntries, schedulerImages, urlPictures } from './schema.js'
 
 /*
@@ -59,10 +60,11 @@ export const SchedulerEntrySchema = z
     type: entryRow.shape.type.openapi({
       description:
         'image: the picture changes, to its own; url: the picture changes, to one downloaded from its URL anew each time it comes; ' +
-        'wake: the panel only wakes; now: its picture shows from the next wake until the next image or url entry',
+        'playlist: the picture changes, to the next picture of the playlist, taken at every fresh wake while the entry is current; ' +
+        'wake: the panel only wakes; now: its picture shows from the next wake until the next picture entry',
     }),
-    cron: entryRow.shape.cron.openapi({ description: 'When an image, url or wake entry comes; null for a now entry', example: '0 7 * * *' }),
-    image: entryRow.shape.image.openapi({ description: "An image or now entry's picture (a file id, see schedulerImages); null for the others" }),
+    cron: entryRow.shape.cron.openapi({ description: 'When an image, url, playlist or wake entry comes; null for a now entry', example: '0 7 * * *' }),
+    image: entryRow.shape.image.openapi({ description: "An image or now entry's picture (a file id, see schedulerImages); null for the others (a playlist entry shows the playlist's picture)" }),
     url: entryRow.shape.url.openapi({ description: "Where a url entry's picture is downloaded from (see urlPictures); null for the others" }),
     setAt: entryRow.shape.setAt.openapi({ description: 'When a now entry was set' }),
     takenAt: z.string().nullable().openapi({ description: 'When the panel took a now entry (only in the copy the panel follows)' }),
@@ -290,20 +292,14 @@ export const RotationInputSchema = z
 const hasPicture = (e: { image?: string | null; upload?: number | null }) => !!e.image || (e.upload !== undefined && e.upload !== null)
 
 /**
- * One entry as it is saved. Its picture (image and now entries) is a stored
- * one by its file id, or a new one sent along, by its index among the
- * `pictures` files.
+ * Where an entry's picture comes from — the part scheduler entries and
+ * playlist entries share: a stored picture (`image`, its file id), a new
+ * upload (`upload`, its index among the request's pictures), or a `url` to
+ * download its picture from. Each entry kind adds its own fields and checks
+ * on top of these (scheduler entries: a time; playlist entries: none).
  */
-export const EntryInputSchema = z
+export const PictureInputSchema = z
   .object({
-    type: z.enum(ENTRY_TYPES),
-    cron: z
-      .string()
-      .transform((v) => v.trim().split(/\s+/).join(' '))
-      .refine(isCron, 'not a five-field cron expression (minute hour day month weekday)')
-      .nullable()
-      .optional()
-      .openapi({ description: 'When an image, url or wake entry comes; left out for a now entry', example: '0 7 * * *' }),
     image: z.string().nullable().optional().openapi({ description: "Keep a stored picture (its file id, from the status's schedulerImages)" }),
     upload: z
       .number()
@@ -319,15 +315,42 @@ export const EntryInputSchema = z
       .refine((v) => /^https?:/i.test(v), 'only http and https URLs')
       .nullable()
       .optional()
-      .openapi({ description: "A url entry's URL: its picture (PNG, JPEG or any other kind, made a PNG) is downloaded from it anew each time the entry comes", example: 'https://example.com/today.jpg' }),
+      .openapi({
+        description: "A url entry's URL: its picture (PNG, JPEG or any other kind, made a PNG) is downloaded from it, anew each time it comes",
+        example: 'https://example.com/today.jpg',
+      }),
+  })
+  .openapi('PictureInput')
+
+/**
+ * One entry as it is saved. Its picture (image and now entries) is a stored
+ * one by its file id, or a new one sent along, by its index among the
+ * `pictures` files; a url entry has a URL to download it from; a playlist
+ * entry has no picture of its own — it shows the panel's playlist.
+ */
+export const EntryInputSchema = z
+  .object({
+    type: z.enum(ENTRY_TYPES),
+    cron: z
+      .string()
+      .transform((v) => v.trim().split(/\s+/).join(' '))
+      .refine(isCron, 'not a five-field cron expression (minute hour day month weekday)')
+      .nullable()
+      .optional()
+      .openapi({ description: 'When an image, url, playlist or wake entry comes; left out for a now entry', example: '0 7 * * *' }),
     options: EntryOptionsSchema.optional().openapi({ description: "How the picture is shown (EntryOptions); left out: the panel's options and the defaults" }),
   })
-  .refine((e) => e.type === 'wake' || e.type === 'url' || hasPicture(e), {
+  .merge(PictureInputSchema)
+  .refine((e) => e.type === 'wake' || e.type === 'url' || e.type === 'playlist' || hasPicture(e), {
     message: 'a picture entry needs a picture: a stored one (image) or a new one (upload)',
     path: ['image'],
   })
   .refine((e) => e.type !== 'url' || !!e.url, { message: 'a url entry needs a URL to download its picture from', path: ['url'] })
-  .refine((e) => e.type === 'now' || !!e.cron, { message: 'an image, url or wake entry needs a time (cron)', path: ['cron'] })
+  .refine((e) => e.type !== 'playlist' || (!hasPicture(e) && !e.url), {
+    message: "a playlist entry has no picture of its own: it shows the panel's playlist",
+    path: ['image'],
+  })
+  .refine((e) => e.type === 'now' || !!e.cron, { message: 'an image, url, playlist or wake entry needs a time (cron)', path: ['cron'] })
   .refine((e) => e.type !== 'now' || !e.cron, { message: 'a now entry has no time', path: ['cron'] })
   .openapi('EntryInput')
 
@@ -341,6 +364,58 @@ export const SchedulerInputSchema = z
       .refine((entries) => entries.filter((e) => e.type === 'now').length <= 1, 'at most one now entry'),
   })
   .openapi('SchedulerInput')
+
+/** One playlist entry as the API shows it: where its picture comes from, and how it is shown. */
+export const PlaylistEntrySchema = z
+  .object({
+    id: z.number().int().openapi({ description: 'The entry, for changing or removing it alone' }),
+    type: z.enum(PLAYLIST_TYPES),
+    image: z.string().nullable().openapi({ description: "An image entry's picture (a file id, see schedulerImages); null for the others" }),
+    url: z.string().nullable().openapi({ description: "A url entry's URL (see urlPictures); null for the others" }),
+    options: EntryOptionsSchema,
+  })
+  .openapi('PlaylistEntry')
+
+/** One playlist entry with the picture it brings right now — a stored one, or the url's last download; null when there is none. */
+export const PlaylistPreviewSchema = z
+  .object({
+    entry: PlaylistEntrySchema,
+    picture: z.string().nullable().openapi({ description: 'The picture it brings right now (a file id, see schedulerImages); null when there is none (a url never downloaded)' }),
+  })
+  .openapi('PlaylistPreview')
+
+/** A panel's playlist: its entries in order, the next few pictures (the preview strip), and where the rotation is. */
+export const PlaylistSchema = z
+  .object({
+    entries: z.array(PlaylistEntrySchema).openapi({ description: 'The playlist, in order (for editing)' }),
+    next: z.array(PlaylistPreviewSchema).openapi({ description: 'The next few pictures, starting at the cursor and wrapping' }),
+    /** The position of the next picture to take; while a playlist entry is current, the panel takes it at its next fresh wake. */
+    cursor: z.number().int(),
+    /** When the playlist last took a picture; null when it never did since its last save. */
+    lastTakenAt: z.string().nullable(),
+  })
+  .openapi('Playlist')
+
+/** One playlist entry as it is saved: its picture (as EntryInput's), and how it is shown. */
+export const PlaylistEntryInputSchema = z
+  .object({
+    type: z.enum(PLAYLIST_TYPES),
+    options: EntryOptionsSchema.optional().openapi({ description: "How the picture is shown (EntryOptions); left out: the panel's options and the defaults" }),
+  })
+  .merge(PictureInputSchema)
+  .refine((e) => e.type === 'url' || hasPicture(e), {
+    message: 'a picture entry needs a picture: a stored one (image) or a new one (upload)',
+    path: ['image'],
+  })
+  .refine((e) => e.type !== 'url' || !!e.url, { message: 'a url entry needs a URL to download its picture from', path: ['url'] })
+  .openapi('PlaylistEntryInput')
+
+/** Changing a panel's whole playlist: the entries replace all there were, and the rotation starts over. */
+export const PlaylistInputSchema = z
+  .object({
+    entries: z.array(PlaylistEntryInputSchema).max(MAX_PLAYLIST_ENTRIES),
+  })
+  .openapi('PlaylistInput')
 
 export type PanelView = z.infer<typeof PanelSchema>
 export type AppState = z.infer<typeof AppStateSchema>
@@ -358,6 +433,12 @@ export type PanelInput = z.infer<typeof PanelInputSchema>
 export type SchedulerView = z.infer<typeof SchedulerSchema>
 export type SchedulerInput = z.input<typeof SchedulerInputSchema>
 export type EntryInput = z.input<typeof EntryInputSchema>
+export type PictureInput = z.input<typeof PictureInputSchema>
+export type PlaylistView = z.infer<typeof PlaylistSchema>
+export type PlaylistEntryView = z.infer<typeof PlaylistEntrySchema>
+export type PlaylistPreview = z.infer<typeof PlaylistPreviewSchema>
+export type PlaylistInput = z.input<typeof PlaylistInputSchema>
+export type PlaylistEntryInput = z.input<typeof PlaylistEntryInputSchema>
 export type Showing = z.infer<typeof ShowingSchema>
 export type BatteryEstimateView = z.infer<typeof BatteryEstimateSchema>
 export type PanelActivity = z.infer<typeof PanelActivitySchema>

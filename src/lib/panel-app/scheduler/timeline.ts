@@ -1,4 +1,5 @@
 import { lastOccurrence, MAX_AHEAD_MS, nextOccurrence, nowEntry, PICTURE_TYPES, type Scheduler, type SchedulerEntry, type Standby } from './model.js'
+import { layeredOptions, type RenderOptions } from '../render/index.js'
 import type { Timings } from '../timings.js'
 
 /*
@@ -32,7 +33,7 @@ export type Downloads = ReadonlyMap<string, Download>
 /** What the panel shows: its now entry's picture, the latest picture entry's, or the default picture. */
 export type Current =
   | { from: 'now'; entry: SchedulerEntry; fileId: string }
-  /** `entry.image` is `fileId`, for a url entry its download's. */
+  /** `entry.image` is `fileId`, for a url entry its download's, for a playlist entry the playlist's. */
   | { from: 'entry'; entry: SchedulerEntry; fileId: string; at: number }
   | { from: 'default' }
 
@@ -50,6 +51,8 @@ export interface TimelineInput {
   hasPicture: (fileId: string) => boolean
   /** url → its last download: a url entry not downloaded yet does not count. */
   downloads: Downloads
+  /** The playlist a playlist entry shows: the picture (taken at a fresh wake, else the one showing) and its entry's options, over the entry's. A playlist entry without a picture does not count. */
+  playlist: { picture: string | null; options: RenderOptions }
   sleep: Timings['sleep']
 }
 
@@ -61,7 +64,7 @@ export interface Timeline {
   nowExpired: boolean
   /** The next wake, at most MAX_AHEAD_MS away; it skips the early window when `current` is the picture within it. */
   nextWake: number
-  /** The next image or url entry (status: nextImageAt). */
+  /** The next image, url or playlist entry (status: nextImageAt). */
   nextPictureAt: number | null
 }
 
@@ -116,6 +119,9 @@ function pictureAt(input: TimelineInput, window: number, early: number): Current
     return { from: 'now', entry: current, fileId: current.image }
   }
   const entries = scheduler.entries.flatMap((e) => {
+    if (e.type === 'playlist') {
+      return input.playlist.picture ? [{ ...e, image: input.playlist.picture, options: layeredOptions(e.options, input.playlist.options) }] : []
+    }
     const fileId = e.type === 'image' ? e.image : e.type === 'url' && e.url ? (input.downloads.get(e.url)?.fileId ?? null) : null
     return fileId ? [{ ...e, image: fileId }] : []
   })

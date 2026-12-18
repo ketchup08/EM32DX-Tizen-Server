@@ -2,9 +2,9 @@ import type { Clock } from '../../clock.js'
 import { toIso } from '../../time.js'
 import { InvalidInput, NoSuchEntry } from '../errors.js'
 import type { PanelEvents } from '../events.js'
-import { checkImage } from '../pictures/image-file.js'
+import { checkUrl, intake, optionsOf, type PictureChange } from '../pictures/source.js'
 import type { NewPicture, PictureLibrary } from '../pictures/library.js'
-import { activeOptions, entryOptionsSchema, type RenderOptions, sameOptions } from '../render/index.js'
+import { sameOptions } from '../render/index.js'
 import { MAX_ENTRIES, nowEntry, type Scheduler, type SchedulerEntry } from './model.js'
 import type { SchedulerRepo } from '../store/scheduler-repo.js'
 import type { Transaction } from '../store/transaction.js'
@@ -17,19 +17,10 @@ import type { Transaction } from '../store/transaction.js'
  * announces `schedulerChanged` (what follows is wired in panelApp()).
  */
 
-/** A picture as it is saved: a stored one (`image`) or a new one (`upload`), and how it is shown. */
-interface PictureChange {
-  image?: string | null
-  upload?: number | null
-  /** Render options of level `entry`; any left out are the panel's or the defaults. */
-  options?: RenderOptions
-}
-
-/** One entry as it is saved: a time for image, url and wake entries, a picture for image and now entries, a URL for url entries. */
+/** One entry as it is saved: a time for image, url, playlist and wake entries, a picture for image and now entries, a URL for url entries, none for playlist (it shows the playlist). The picture part is shared with playlist entries (pictures/source.ts). */
 export interface EntryChange extends PictureChange {
   type: SchedulerEntry['type']
   cron?: string | null
-  url?: string | null
 }
 
 /** A scheduler as it is saved. */
@@ -62,7 +53,7 @@ export class SchedulerEditor {
   replace(panelId: string, input: SchedulerChange, pictures: NewPicture[] = [], at = this.clock.now()): Scheduler {
     if (input.entries.length > MAX_ENTRIES) throw new InvalidInput(`at most ${MAX_ENTRIES} entries`)
     if (input.entries.filter((e) => e.type === 'now').length > 1) throw new InvalidInput('at most one now entry')
-    const resolve = this.intake(panelId, pictures)
+    const resolve = intake(this.pictures, panelId, pictures)
     const oldNow = nowEntry(this.repo.get(panelId))
     const entries = input.entries.map((e, i) => this.entryOf(`entry ${i + 1}`, e, resolve, oldNow, at))
     this.transaction(() => {
@@ -82,7 +73,7 @@ export class SchedulerEditor {
     const oldNow = nowEntry(scheduler)
     if (input.type === 'now' && oldNow) return this.update(panelId, oldNow.id, input, pictures, at)
     if (scheduler.entries.length >= MAX_ENTRIES) throw new InvalidInput(`at most ${MAX_ENTRIES} entries`)
-    const resolve = this.intake(panelId, pictures)
+    const resolve = intake(this.pictures, panelId, pictures)
     const entry = this.entryOf('the entry', input, resolve, null, at)
     const id = this.transaction(() => {
       resolve.store()
@@ -100,7 +91,7 @@ export class SchedulerEditor {
     const scheduler = this.repo.get(panelId)
     const old = scheduler.entries.find((e) => e.id === entryId)
     if (!old) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
-    const resolve = this.intake(panelId, pictures)
+    const resolve = intake(this.pictures, panelId, pictures)
     const entry = this.entryOf('the entry', input, resolve, old.type === 'now' ? old : null, at)
     const other = nowEntry(scheduler)
     this.transaction(() => {
@@ -119,31 +110,6 @@ export class SchedulerEditor {
 
   private changed(panelId: string, what: string): void {
     this.events.emit({ type: 'schedulerChanged', panelId, what })
-  }
-
-  /**
-   * New pictures sent with a change, checked at once (before anything is
-   * stored); `picture` resolves an entry's picture to a file id: a stored one
-   * (`image`) or a new one (`upload`, its index). `store` keeps the new ones.
-   */
-  private intake(panelId: string, pictures: NewPicture[]) {
-    const checked = pictures.map((p) => ({ ...p, ...checkImage(p.data) }))
-    const known = new Set(this.pictures.list(panelId).map((i) => i.fileId))
-    return {
-      picture: (what: string, e: PictureChange): string => {
-        if (e.upload === undefined || e.upload === null) {
-          if (!e.image) throw new InvalidInput(`${what}: a picture entry needs a picture`)
-          if (!known.has(e.image)) throw new InvalidInput(`${what}: no stored picture ${e.image}`)
-          return e.image
-        }
-        const picture = checked[e.upload]
-        if (!picture) throw new InvalidInput(`${what}: no new picture ${e.upload} was sent`)
-        return picture.fileId
-      },
-      store: () => {
-        for (const picture of checked) this.pictures.store(panelId, picture)
-      },
-    }
   }
 
   /** An entry from its change: a now entry keeps `oldNow`'s set time while its picture and options stay the same. */
@@ -166,27 +132,4 @@ export class SchedulerEditor {
     const url = e.type === 'url' ? checkUrl(what, e.url) : null
     return { id: 0, type: e.type, cron: e.cron, image, url, setAt: null, takenAt: null, options }
   }
-}
-
-/** An entry's options: only those of level `entry`, each possible; a layout's settings only while it is chosen. */
-function optionsOf(what: string, options: RenderOptions | undefined): RenderOptions {
-  const checked = entryOptionsSchema.safeParse(options ?? {})
-  if (!checked.success) {
-    const issue = checked.error.issues[0]!
-    throw new InvalidInput(`${what}: options.${issue.path.join('.')}: ${issue.message}`)
-  }
-  return activeOptions(checked.data)
-}
-
-/** A url entry's URL: http or https. */
-function checkUrl(what: string, url: string | null | undefined): string {
-  const text = (url ?? '').trim()
-  let parsed: URL
-  try {
-    parsed = new URL(text)
-  } catch {
-    throw new InvalidInput(`${what}: a url entry needs a URL to download its picture from`)
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new InvalidInput(`${what}: only http and https URLs`)
-  return text
 }

@@ -15,12 +15,15 @@ import { PicturePruner } from './panel-app/pictures/pruner.js'
 import { RenderCache } from './panel-app/pictures/render-cache.js'
 import { RenderSpecs } from './panel-app/pictures/render-specs.js'
 import { SchedulerEditor } from './panel-app/scheduler/editor.js'
+import { PlaylistEditor } from './panel-app/playlist/editor.js'
+import { PlaylistRotation } from './panel-app/playlist/rotation.js'
 import { BatteryRepo } from './panel-app/store/battery-repo.js'
 import { PackageRepo } from './panel-app/store/package-repo.js'
 import { PanelLog } from './panel-app/store/panel-log.js'
 import { PanelStateRepo } from './panel-app/store/panel-state-repo.js'
 import { PictureRepo } from './panel-app/store/picture-repo.js'
 import { SchedulerRepo } from './panel-app/store/scheduler-repo.js'
+import { PlaylistRepo } from './panel-app/store/playlist-repo.js'
 import { transactionOf } from './panel-app/store/transaction.js'
 import { UrlPictureRepo } from './panel-app/store/url-picture-repo.js'
 import { PanelStateStore } from './panel-app/lifecycle/state-store.js'
@@ -57,8 +60,14 @@ export interface PanelApp {
   events: PanelEvents
   /** The configured scheduler as the web UI edits it. */
   schedulers: SchedulerEditor
+  /** The panel's playlist as the web UI edits it; while a playlist entry is current the panel takes its next picture at every fresh wake (playlist/). */
+  playlists: PlaylistEditor
+  /** The panel's playlist as the panel shows it: the picture its current playlist entry takes at a fresh wake (playlist/rotation.ts). */
+  playlistRotation: PlaylistRotation
   /** The url entries' downloads going on (what they gave: PanelStatus, the screen). */
   urls: UrlPictureFetcher
+  /** The url pictures as stored: each panel's downloads by URL (the playlist's previews, the pruner). */
+  downloads: UrlPictureRepo
   /** What the panel shows and when, and its screen size. */
   screen: PanelScreen
   /** Magic packets. */
@@ -151,13 +160,16 @@ export function panelApp(
   const transaction = transactionOf(db)
   const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock)
   const schedulerRepo = new SchedulerRepo(db)
+  const playlistRepo = new PlaylistRepo(db)
   const downloads = new UrlPictureRepo(db)
-  const renderSpecs = new RenderSpecs(panels, schedulerRepo, states, downloads, pictures)
+  const renderSpecs = new RenderSpecs(panels, schedulerRepo, playlistRepo, states, downloads, pictures)
   const renders = new RenderCache(dataDir, pictures, renderSpecs)
   const schedulers = new SchedulerEditor(schedulerRepo, transaction, pictures, clock, events)
+  const playlists = new PlaylistEditor(playlistRepo, transaction, pictures, events)
+  const playlistRotation = new PlaylistRotation(playlistRepo, pictures, clock)
   const urls = new UrlPictureFetcher(downloads, transaction, pictures, panelLog, clock, timings.fetch, log, events, { download: options.download })
-  const pruner = new PicturePruner(schedulerRepo, states, downloads, pictures, renderSpecs, renders)
-  const screen = new PanelScreen(pictures, downloads, timings.sleep)
+  const pruner = new PicturePruner(schedulerRepo, playlistRepo, states, downloads, pictures, renderSpecs, renders)
+  const screen = new PanelScreen(pictures, downloads, playlistRotation, timings.sleep)
   const wol = new WakeOnLan(
     options.wake ?? wakePanel,
     {
@@ -179,7 +191,7 @@ export function panelApp(
     events,
   )
   const device = new PanelDevice(panels, packages, wol, clock, timings, activity, log, options.mdc)
-  const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, events, panelLog, clock, timings, log, activity })
+  const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, playlists: playlistRotation, screen, urls, downloads, device, events, panelLog, clock, timings, log, activity })
   const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock, activity })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log, activity })
   const websocket = new WebSocketHub()
@@ -189,12 +201,16 @@ export function panelApp(
   events.on('schedulerChanged', (e) => pruner.prune(e.panelId))
   events.on('nowEntryExpired', (e) => pruner.prune(e.panelId))
   events.on('urlPictureStored', (e) => pruner.prune(e.panelId))
+  events.on('playlistChanged', (e) => pruner.prune(e.panelId))
   // A changed scheduler: what the panel needs now.
   events.on('schedulerChanged', (e) => void conversation.fetchDue(e.panelId)) // a new url entry's first picture, for the web UI
   events.on('schedulerChanged', async (e) => {
     const panel = panels.get(e.panelId)
     if (panel && (await wol.wakeForChange(panel, e.what))) activity.wake(e.panelId, e.what)
   })
+  // A changed playlist: a new url entry's picture is fetched for the web UI; while a playlist entry
+  // is current the panel takes the playlist's next picture at its next fresh wake, so no wake is sent for an edit.
+  events.on('playlistChanged', (e) => void conversation.fetchDue(e.panelId))
   // The battery estimate learns what the panel does (battery/model.ts).
   events.on('panelModeChanged', (e) => battery.track(e.panelId, e.at, e.mode, e.onBattery))
   events.on('levelRead', (e) => battery.note(e.panelId, e.at, e.level, e.onBattery))
@@ -203,5 +219,5 @@ export function panelApp(
   // Every event also goes out to the WebSocket clients connected at /ws.
   websocket.subscribe(events)
 
-  return { clock, timings, battery, packages, panelLog, states, events, activity, pictures, renderSpecs, renders, schedulers, urls, screen, wol, device, conversation, status, installer, websocket }
+  return { clock, timings, battery, packages, panelLog, states, events, activity, pictures, renderSpecs, renders, schedulers, playlists, playlistRotation, downloads, urls, screen, wol, device, conversation, status, installer, websocket }
 }

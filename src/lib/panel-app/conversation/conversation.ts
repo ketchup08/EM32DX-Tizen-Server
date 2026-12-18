@@ -16,6 +16,7 @@ import { formatGap, type Hello, isFreshWake } from '../protocol/hello.js'
 import { type KnownReport, logChars, type Report, type ReportOf } from '../protocol/report.js'
 import { nowEntry, type Scheduler, type SchedulerEntry } from '../scheduler/model.js'
 import type { SchedulerRepo } from '../store/scheduler-repo.js'
+import type { PlaylistRotation } from '../playlist/rotation.js'
 import type { PanelStateStore } from '../lifecycle/state-store.js'
 import { dueDownloads } from '../scheduler/timeline.js'
 import type { Timings } from '../timings.js'
@@ -33,6 +34,8 @@ export interface ConversationParts {
   packages: AppPackages
   states: PanelStateStore
   schedulers: SchedulerRepo
+  /** The panel's playlist: while a playlist entry is current, its fresh wake takes the next picture (playlist/rotation.ts). */
+  playlists: PlaylistRotation
   screen: PanelScreen
   urls: UrlPictureFetcher
   downloads: UrlPictureRepo
@@ -55,8 +58,12 @@ export class AppConversation {
    * this answer.
    */
   fetchDue(panelId: string, { now = this.p.clock.now(), fresh = false }: { now?: number; fresh?: boolean } = {}): Promise<void> {
-    const { urls, downloads, schedulers, timings } = this.p
-    return urls.fetch(panelId, dueDownloads(schedulers.get(panelId), downloads.downloaded(panelId), now, fresh, timings.sleep))
+    const { urls, downloads, schedulers, timings, playlists } = this.p
+    const downloaded = downloads.downloaded(panelId)
+    // The scheduler's url entries' pictures (timeline.ts), and the playlist's next one when it is a url entry whose picture is due (PlaylistRotation.due).
+    const due = new Map(dueDownloads(schedulers.get(panelId), downloaded, now, fresh, timings.sleep).map((d) => [d.url, d]))
+    for (const d of playlists.due(panelId, downloaded, now)) due.set(d.url, d)
+    return urls.fetch(panelId, [...due.values()])
   }
 
   /** What the app shows and does next; it asked, so it is awake. */
@@ -84,8 +91,9 @@ export class AppConversation {
 
     // From this question on the panel follows the configured scheduler: a copy goes into its state.
     // Just woken (or started): an entry due within the early window is this wake's (timeline.ts).
-    const followed = follow(asked.scheduler, this.p.schedulers.get(panel.id), now)
-    const { timeline, showing } = this.p.screen.evaluate(panel, asked, followed, now, isFreshWake(hello.reason))
+    let followed = follow(asked.scheduler, this.p.schedulers.get(panel.id), now)
+    const freshWake = isFreshWake(hello.reason)
+    const { timeline, showing } = this.p.screen.evaluate(panel, asked, followed, now, freshWake)
     // An image entry came after the now entry: it is gone, here and in the configured scheduler (commit).
     const ended = timeline.nowExpired ? nowEntry(followed) : null
     const scheduler = ended ? { ...followed, entries: followed.entries.filter((e) => e.id !== ended.id) } : followed

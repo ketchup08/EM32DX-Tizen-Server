@@ -141,4 +141,9 @@ function merged(base: Record<string, unknown>, over: Record<string, unknown>): R
   return out
 }
 
+/** `over` put over `base`, object by object, as the layers resolve — two sets of options as one. */
+export function layered(base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {
+  return merged(base, over)
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

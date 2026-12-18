@@ -4,6 +4,7 @@ import type { Activity, Reading, Run } from './panel-app/battery/model.js'
 import type { Rotation } from './rotation.js'
 import type { RenderOptions } from './panel-app/render/index.js'
 import { ENTRY_TYPES, type Scheduler, STANDBY } from './panel-app/scheduler/model.js'
+import { PLAYLIST_TYPES } from './panel-app/playlist/model.js'
 
 /*
  * The database schema. After changing it, run `npm run db:generate` to write
@@ -149,6 +150,38 @@ export const urlPictures = sqliteTable(
     fetchedAt: text('fetched_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.panelId, t.url] })],
+)
+
+/** Where each panel's playlist has rotated to (playlist_entries below; the panel takes the next picture while a playlist entry is current). */
+export const panelPlaylists = sqliteTable('panel_playlists', {
+  panelId: text('panel_id')
+    .primaryKey()
+    .references(() => panels.id, { onDelete: 'cascade' }),
+  /** The position of the next picture to take, wrapping around the playlist. */
+  cursor: integer('cursor').notNull().default(0),
+  /** When the playlist last took a picture (null: none since the last save); a url entry's picture is downloaded anew when it comes around again. */
+  takenAt: text('taken_at'),
+})
+
+/** What the playlist shows, in order: one row per entry, by `position`. Its pictures are the scheduler's scheduler_images. */
+export const playlistEntries = sqliteTable(
+  'playlist_entries',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    panelId: text('panel_id')
+      .notNull()
+      .references(() => panels.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    /** Where the picture comes from: a stored one (image), or one downloaded from `url` (as scheduler picture entries'). */
+    type: text('type', { enum: PLAYLIST_TYPES }).notNull(),
+    /** An image entry's picture: a file id in scheduler_images. */
+    image: text('image'),
+    /** Where a url entry downloads its picture from (each time it comes around; see url_pictures). */
+    url: text('url'),
+    /** How the picture is shown: the entry's render options (as a scheduler entry's). */
+    options: text('render_options', { mode: 'json' }).$type<RenderOptions>().notNull().default(sql`'{}'`),
+  },
+  (t) => [index('playlist_entries_by_panel').on(t.panelId, t.position)],
 )
 
 /** The signed package built for each panel (the .wgt itself is a file). */

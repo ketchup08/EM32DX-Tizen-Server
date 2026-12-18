@@ -12,8 +12,10 @@ import RenderOptionsForm from './RenderOptionsForm.vue'
  * times stored as cron expressions; the form shows the usual ones ("at 07:00
  * on these days") as a time and weekdays and writes them back as cron, and
  * any other one as its cron text. A url entry downloads its picture anew
- * each time it comes. A now entry (at most one) has no time: its picture
- * shows from the panel's next wake until the next picture entry.
+ * each time it comes. A playlist entry shows the playlist's pictures, a new
+ * one at every fresh wake while it is current. A now entry (at most one) has
+ * no time: its picture shows from the panel's next wake until the next
+ * picture entry.
  */
 const props = defineProps<{
   panelId: string
@@ -115,6 +117,7 @@ function save() {
     if (r.type === 'now') return { type: r.type, ...send(r.picture) }
     const entry = { type: r.type, cron: cronOf(r) }
     if (r.type === 'url') return { ...entry, url: r.url.trim(), options: r.picture.options }
+    if (r.type === 'playlist') return { ...entry, image: null, options: r.picture.options }
     return r.type === 'image' ? { ...entry, ...send(r.picture) } : { ...entry, image: null }
   })
   emit('save', { standby: form.standby, entries }, files)
@@ -140,6 +143,7 @@ function save() {
           <select v-model="row.type">
             <option value="image">Picture</option>
             <option value="url">Picture from URL</option>
+            <option value="playlist">Playlist</option>
             <option value="wake">Wake</option>
             <option value="now" :disabled="otherNow(row)">Now</option>
           </select>
@@ -179,6 +183,10 @@ function save() {
             <input v-model="row.url" type="url" required placeholder="https://… (downloaded anew each time)" />
             <RenderOptionsForm v-model="row.picture.options" level="entry" :below="[panelOptions]" />
           </div>
+          <div v-else-if="row.type === 'playlist'" class="url">
+            <span class="hint">Shows the playlist's pictures (a new one at every fresh wake while this entry is current).</span>
+            <RenderOptionsForm v-model="row.picture.options" level="entry" :below="[panelOptions]" />
+          </div>
         </td>
         <td>
           <button type="button" class="secondary" title="Remove" @click="form.rows.splice(i, 1)">×</button>
@@ -187,7 +195,8 @@ function save() {
     </table>
     <p class="hint">
       A picture entry shows its picture from its time on (PNG or JPEG, ideally {{ portrait ? '1440×2560' : '2560×1440' }}); a
-      picture from URL entry downloads its picture each time it comes, so it can be a different one every time; a
+      picture from URL entry downloads its picture each time it comes, so it can be a different one every time; a playlist entry
+      shows the playlist's pictures, a new one at every fresh wake while it is current (edit the playlist above); a
       wake entry only wakes the panel, to take a new scheduler or picture; a now entry shows its picture from the next wake
       until the next picture entry, and then goes. Each picture fills the screen or sits in a passe-partout, as its thumbnail shows. New
       pictures are stored with the scheduler when it is saved.

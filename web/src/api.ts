@@ -16,6 +16,11 @@ import type {
   RenderOptionInfo,
   SchedulerInput,
   SchedulerView,
+  PlaylistEntryInput,
+  PlaylistEntryView,
+  PlaylistInput,
+  PlaylistPreview,
+  PlaylistView,
   Settings,
   Showing,
   UrlPicture,
@@ -49,6 +54,11 @@ export type {
   RenderOptionInfo,
   SchedulerInput,
   SchedulerView,
+  PlaylistEntryInput,
+  PlaylistEntryView as PlaylistEntry,
+  PlaylistInput,
+  PlaylistPreview,
+  PlaylistView as Playlist,
   Settings,
   Showing,
   UrlPicture,
@@ -103,6 +113,22 @@ export const api = {
   updateEntry: (id: string, entryId: number, entry: EntryInput, picture?: File) =>
     request<SchedulerEntry>('PUT', `/api/panels/${id}/scheduler/entries/${entryId}`, entryBody(entry, picture)),
   removeEntry: (id: string, entryId: number) => request<void>('DELETE', `/api/panels/${id}/scheduler/entries/${entryId}`),
+  /** The playlist: its entries in order, the next few pictures (starting at the cursor), and where the rotation is. */
+  playlist: (id: string, count = 5) => request<PlaylistView>('GET', `/api/panels/${id}/playlist?count=${count}`),
+  /** The playlist, with the new pictures its entries show (by `upload`, their index) in the same request; the entries replace all there were, the rotation starts over. */
+  setPlaylist: (id: string, input: PlaylistInput, pictures: File[] = []) => {
+    if (!pictures.length) return request<PlaylistView>('PUT', `/api/panels/${id}/playlist`, input)
+    const form = new FormData()
+    form.append('playlist', JSON.stringify(input))
+    for (const p of pictures) form.append('pictures', p)
+    return request<PlaylistView>('PUT', `/api/panels/${id}/playlist`, form)
+  },
+  /** One entry added to the end of the playlist, with its new picture if it brings one. */
+  addPlaylistEntry: (id: string, entry: PlaylistEntryInput, picture?: File) =>
+    request<PlaylistEntryView>('POST', `/api/panels/${id}/playlist/entries`, entryBody(entry, picture)),
+  updatePlaylistEntry: (id: string, entryId: number, entry: PlaylistEntryInput, picture?: File) =>
+    request<PlaylistEntryView>('PUT', `/api/panels/${id}/playlist/entries/${entryId}`, entryBody(entry, picture)),
+  removePlaylistEntry: (id: string, entryId: number) => request<void>('DELETE', `/api/panels/${id}/playlist/entries/${entryId}`),
   events: (id: string) => request<LogEntry[]>('GET', `/api/panels/${id}/events?limit=30`),
   /** A new picture as the screen would show it, not stored: a JPEG. */
   previewOf: async (id: string, file: File, options: RenderOptions, width: number, target: PreviewTarget = 'view') => {
@@ -130,8 +156,8 @@ export const api = {
   renderOptions: () => request<RenderOptionInfo[]>('GET', '/api/render-options'),
 }
 
-/** An entry as JSON, or with its picture as multipart. */
-function entryBody(entry: EntryInput, picture?: File): EntryInput | FormData {
+/** An entry as JSON, or with its picture as multipart (scheduler or playlist entry alike). */
+function entryBody<T extends object>(entry: T, picture?: File): T | FormData {
   if (!picture) return entry
   const form = new FormData()
   form.append('entry', JSON.stringify({ ...entry, upload: 0 }))

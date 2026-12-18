@@ -6,18 +6,22 @@ import { renderName, SCREEN, type ScreenSize, specOf } from './render-specs.js'
 import type { Scheduler } from '../scheduler/model.js'
 import { type Current, evaluate, type Timeline } from '../scheduler/timeline.js'
 import type { Timings } from '../timings.js'
+import type { PlaylistRotation } from '../playlist/rotation.js'
 import type { UrlPictureRepo } from '../store/url-picture-repo.js'
 
 /*
  * What a panel's screen shows: its size (turned or not), and the scheduler
  * evaluated for it (timeline.ts) as a Showing, the picture with its
- * render options and name.
+ * render options and name. A playlist entry in the scheduler shows the
+ * playlist: at a fresh wake its next picture is taken (playlist/rotation.ts),
+ * polls keep the one showing.
  */
 
 export class PanelScreen {
   constructor(
     private readonly pictures: PictureLibrary,
     private readonly downloads: UrlPictureRepo,
+    private readonly playlistRotation: PlaylistRotation,
     private readonly timings: Timings['sleep'],
   ) {}
 
@@ -37,16 +41,30 @@ export class PanelScreen {
     const imageOf = (pick: Current): ImageInfo => (pick.from === 'default' ? fallback : images.get(pick.fileId)!)
     const shownAs = (pick: Current): RenderOptions => (pick.from === 'default' ? FILL_OPTIONS : pick.entry.options)
     const nameOf = (pick: Current): string => renderName(specOf(panel, imageOf(pick).fileId, shownAs(pick), size))
-    const timeline = evaluate({
-      scheduler,
-      now,
-      fresh,
-      shown: state.shown,
-      nameOf,
-      hasPicture: (fileId) => images.has(fileId),
-      downloads: this.downloads.downloaded(panel.id),
-      sleep: this.timings,
-    })
+    const downloads = this.downloads.downloaded(panel.id)
+    const withPlaylist = (playlist: { picture: string | null; options: RenderOptions }) =>
+      evaluate({
+        scheduler,
+        now,
+        fresh,
+        shown: state.shown,
+        nameOf,
+        hasPicture: (fileId) => images.has(fileId),
+        downloads,
+        playlist,
+        sleep: this.timings,
+      })
+    // A playlist entry shows the playlist's picture: taken at a fresh wake
+    // (the rotation moves on), else the one showing — polls do not turn it.
+    let playlist = this.playlistRotation.peek(panel.id, downloads) ?? { picture: null, options: {} }
+    let timeline = withPlaylist(playlist)
+    if (fresh && timeline.current.from !== 'default' && timeline.current.entry.type === 'playlist') {
+      const taken = this.playlistRotation.take(panel.id, downloads, now)
+      if (taken) {
+        playlist = { picture: taken.picture, options: taken.entry.options }
+        timeline = withPlaylist(playlist)
+      }
+    }
     const pick = timeline.current
     return { timeline, showing: { image: imageOf(pick), options: shownAs(pick), from: pick.from, file: nameOf(pick) } }
   }

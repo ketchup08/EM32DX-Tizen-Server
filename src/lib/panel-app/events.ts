@@ -13,6 +13,8 @@ export type PanelEvent =
   | { type: 'activityChanged'; panelId: string; activity: PanelActivityState }
   /** The configured scheduler was edited (`what`: for the log, e.g. "a new scheduler entry"). */
   | { type: 'schedulerChanged'; panelId: string; what: string }
+  /** The playlist was edited (`what`: for the log, e.g. "a new playlist entry"); the rotation itself takes silently. */
+  | { type: 'playlistChanged'; panelId: string; what: string }
   /** The now entry gave way to the next image entry: gone from the configured scheduler too. */
   | { type: 'nowEntryExpired'; panelId: string }
   /** A url entry's picture was downloaded and stored as the url's (the one before is no longer the url's). */

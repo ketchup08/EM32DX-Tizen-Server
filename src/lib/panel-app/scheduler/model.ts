@@ -18,6 +18,11 @@ import { readEntryOptions, type RenderOptions } from '../render/index.js'
  *   anew each time the entry comes (at the panel's first question for it),
  *   so it can be a different one every time. Until the first download it
  *   shows nothing; a download that fails keeps the picture of the one before.
+ * - `playlist`: at the times its cron expression names it shows the panel's
+ *   playlist (playlist/model.ts), taking its next picture at every fresh wake
+ *   while it is current — so other entries show in between, and the playlist
+ *   goes on where it left off when the entry comes again. It has no picture
+ *   of its own; its render options say how the playlist's pictures are shown.
  * - `wake`: at its times the panel only wakes, to take a new scheduler or
  *   picture.
  * - `now`: no time; a picture to show from the panel's next wake (`takenAt`,
@@ -26,16 +31,17 @@ import { readEntryOptions, type RenderOptions } from '../render/index.js'
  *   changes.
  *
  * The panel shows the now entry's picture while there is one, else the
- * picture of the latest image or url entry that has come, as the entry's
- * render options say (render/: fill the screen, or in a passe-partout, …).
+ * picture of the latest image, url or playlist entry that has come (a
+ * playlist entry's: the playlist's), as the entry's render options say
+ * (render/: fill the screen, or in a passe-partout, …).
  */
 
 export const STANDBY = ['deep', 'wifi'] as const
-export const ENTRY_TYPES = ['image', 'url', 'wake', 'now'] as const
+export const ENTRY_TYPES = ['image', 'url', 'playlist', 'wake', 'now'] as const
 /** The entries that come at times (cron). */
-export const TIMED_TYPES = ['image', 'url', 'wake'] as const satisfies readonly EntryType[]
-/** The timed entries that change the picture. */
-export const PICTURE_TYPES = ['image', 'url'] as const satisfies readonly EntryType[]
+export const TIMED_TYPES = ['image', 'url', 'playlist', 'wake'] as const satisfies readonly EntryType[]
+/** The timed entries that change the picture: image and url entries theirs, playlist entries the playlist's. */
+export const PICTURE_TYPES = ['image', 'url', 'playlist'] as const satisfies readonly EntryType[]
 export const MAX_ENTRIES = 24
 /** The panel's alarm reaches a week ahead at most (604800 s). */
 export const MAX_AHEAD_MS = 7 * 86_400_000 - 3_600_000
@@ -48,9 +54,9 @@ export interface SchedulerEntry {
   /** The entry's own, while it is stored (0 in a scheduler not stored yet). */
   id: number
   type: EntryType
-  /** When an image, url or wake entry comes; null for a now entry. */
+  /** When an image, url, playlist or wake entry comes; null for a now entry. */
   cron: string | null
-  /** The picture of an image or now entry (its file id); null for the others. */
+  /** The picture of an image or now entry (its file id); null for the others (a playlist entry shows the playlist's picture). */
   image: string | null
   /** Where a url entry downloads its picture from; null for the others. */
   url: string | null

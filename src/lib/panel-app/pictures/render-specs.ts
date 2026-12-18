@@ -6,11 +6,12 @@ import { canonical } from '../../canonical.js'
 import { readValues } from '../render/values.js'
 import type { PanelStateStore } from '../lifecycle/state-store.js'
 import type { SchedulerRepo } from '../store/scheduler-repo.js'
+import type { PlaylistRepo } from '../store/playlist-repo.js'
 import type { UrlPictureRepo } from '../store/url-picture-repo.js'
 
 /*
  * What a panel's screen may be given (proposal 14, section 6): each picture
- * its schedulers show, with the panel's options under the entry's, at both screen sizes, and the defaults. Each render is named
+ * its schedulers and its playlist show, with the panel's options under the entry's, at both screen sizes, and the defaults. Each render is named
  * by the picture, the size and a hash of the values its target reads, so any
  * change names a new file and the panel draws it again. A name is not parsed:
  * it is looked up among these (RenderCache), and what is not among them is
@@ -54,17 +55,18 @@ export class RenderSpecs {
   constructor(
     private readonly panels: PanelRegistry,
     private readonly schedulers: SchedulerRepo,
+    private readonly playlists: PlaylistRepo,
     private readonly states: PanelStateStore,
     private readonly downloads: UrlPictureRepo,
     private readonly pictures: PictureLibrary,
   ) {}
 
-  /** The pictures the panel's schedulers show (the configured one and the one it follows), each with its entry's options; a url entry's is its last download. */
+  /** The pictures the panel shows — its schedulers' (the configured one and the one it follows) and its playlist's — each with its entry's options; a url entry's is its last download. */
   shown(panelId: string): { fileId: string; options: RenderOptions }[] {
     const downloaded = this.downloads.downloaded(panelId)
     const schedulers = [this.schedulers.get(panelId), this.states.get(panelId).scheduler]
-    return schedulers
-      .flatMap((s) => s?.entries ?? [])
+    const entries = [...schedulers.flatMap((s) => s?.entries ?? []), ...this.playlists.get(panelId)]
+    return entries
       .flatMap((entry) => {
         const fileId = entry.type === 'url' ? (entry.url && downloaded.get(entry.url)?.fileId) || null : entry.image
         return fileId ? [{ fileId, options: entry.options }] : []

@@ -9,6 +9,7 @@ import {
   LIFT_GONE,
   liftForLux,
   type PanelWithStatus,
+  type Playlist,
   describeOptions,
   type RenderOptions,
   ROTATION_LABELS,
@@ -18,6 +19,7 @@ import {
 } from '../api'
 import PanelForm from '../components/PanelForm.vue'
 import PanelActivityCard from '../components/PanelActivityCard.vue'
+import PlaylistSection from '../components/PlaylistSection.vue'
 import PreviewImage from '../components/PreviewImage.vue'
 import RenderOptionsForm from '../components/RenderOptionsForm.vue'
 import SchedulerForm from '../components/SchedulerForm.vue'
@@ -33,6 +35,8 @@ const data = ref<PanelWithStatus | null>(null)
 const certs = ref<Certificates | null>(null)
 const events = ref<LogEntry[]>([])
 const activity = ref<PanelActivity | null>(null)
+/** The panel's playlist: its entries, the next few pictures, and where the rotation is. */
+const playlist = ref<Playlist | null>(null)
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
@@ -89,11 +93,17 @@ function turn() {
 
 async function load() {
   try {
-    const [panel, certificates, logEntries] = await Promise.all([api.panel(props.id), api.certificates(), api.events(props.id)])
+    const [panel, certificates, logEntries, playlistView] = await Promise.all([
+      api.panel(props.id),
+      api.certificates(),
+      api.events(props.id),
+      api.playlist(props.id),
+    ])
     data.value = panel
     certs.value = certificates
     events.value = logEntries
     activity.value = panel.status.activity
+    playlist.value = playlistView
   } catch (err) {
     error.value = (err as Error).message
   }
@@ -365,6 +375,17 @@ onUnmounted(() => {
         picture entry.
       </p>
     </section>
+
+    <PlaylistSection
+      :panel-id="props.id"
+      :playlist="playlist"
+      :images="data.status.schedulerImages"
+      :url-pictures="data.status.urlPictures"
+      :portrait="portrait"
+      :panel-options="panelOptions"
+      :busy="busy"
+      @save="(p, pictures) => run(() => api.setPlaylist(props.id, p, pictures), 'Playlist saved: a playlist entry in the scheduler shows it, taking its next picture at every fresh wake.')"
+    />
 
     <section class="card">
       <h2>Scheduler</h2>
