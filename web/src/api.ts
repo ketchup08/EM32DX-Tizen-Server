@@ -2,12 +2,14 @@
 // (src/lib/api-schemas.ts, derived from the database schema); this import is
 // type-only, so no server code reaches the browser bundle.
 import type {
+  ActivityStep,
   AppState,
   AppStatus,
   CertificatesView as Certificates,
   EntryInput,
   ImageInfo,
   LogEntry,
+  PanelActivity,
   PanelView as Panel,
   PanelInput,
   PanelWithStatus,
@@ -33,6 +35,7 @@ export type RenderOptions = SchedulerEntry['options']
 /** Who a preview is for: the web (the picture's own colours) or the panel (as it gets it: "show raw"). */
 export type PreviewTarget = 'view' | 'panel'
 export type {
+  ActivityStep,
   AppState,
   AppStatus,
   Certificates,
@@ -42,6 +45,7 @@ export type {
   Panel,
   PanelInput,
   PanelWithStatus,
+  PanelActivity,
   RenderOptionInfo,
   SchedulerInput,
   SchedulerView,

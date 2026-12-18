@@ -33,6 +33,8 @@ export function panelRoutes(ctx: Context) {
 
   routes.get(`/app/${WIDGET}.wgt`, (c) => {
     const panel = c.get('panel')
+    // The launcher is getting the package: the web UI can say "installing" while it does.
+    ctx.activity.installing(panel.id, 'downloading-package')
     const wgt = ctx.packages.file(panel.id)
     if (!wgt) return c.text('no app package yet', 404)
     return c.body(new Uint8Array(wgt), 200, { 'Content-Type': 'application/widget' })

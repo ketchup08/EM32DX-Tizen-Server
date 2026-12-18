@@ -105,6 +105,36 @@ export const ShowingSchema = z
   })
   .openapi('Showing')
 
+/** What the panel is doing right now, for the web UI (lifecycle/activity.ts). */
+export const ActivityStepSchema = z
+  .object({
+    key: z.enum(['wake', 'app', 'download', 'render', 'display']),
+    at: z.string(),
+    label: z.string(),
+  })
+  .openapi('ActivityStep')
+
+export const PanelActivitySchema = z
+  .object({
+    phase: z.enum(['idle', 'waking', 'installing', 'rebooting', 'app', 'downloading', 'rendering', 'displayed', 'sleeping']),
+    since: z.string().nullable().openapi({ description: 'When this phase started; null when idle' }),
+    label: z.string(),
+    detail: z.string(),
+    steps: z.array(ActivityStepSchema),
+    image: z
+      .object({
+        fileId: z.string(),
+        title: z.string().optional(),
+        loaded: z.number(),
+        total: z.number().nullable().openapi({ description: 'Null when the size is unknown; the bar is then indeterminate' }),
+      })
+      .optional()
+      .openapi({ description: 'The picture being downloaded, while phase is downloading' }),
+    wakeAt: z.string().nullable().openapi({ description: 'When the current sleep ends, while phase is sleeping' }),
+    why: z.string().optional(),
+  })
+  .openapi('PanelActivity')
+
 /** How long the battery lasts (panel-app/battery/model.ts): the costs learnt from the readings on battery, and a day at the scheduler. */
 export const BatteryEstimateSchema = z
   .object({
@@ -172,6 +202,8 @@ export const AppStatusSchema = z
     packageOutdated: z.boolean(),
     /** What the panel shows by the scheduler it follows. */
     showing: ShowingSchema,
+    /** What the panel is doing right now (a wake, a download, a picture shown, an install). */
+    activity: PanelActivitySchema,
     /** How long the battery lasts; null until the app read its level. */
     battery: BatteryEstimateSchema.nullable(),
     /** The address set as the launcher's Custom app URL. */
@@ -328,3 +360,5 @@ export type SchedulerInput = z.input<typeof SchedulerInputSchema>
 export type EntryInput = z.input<typeof EntryInputSchema>
 export type Showing = z.infer<typeof ShowingSchema>
 export type BatteryEstimateView = z.infer<typeof BatteryEstimateSchema>
+export type PanelActivity = z.infer<typeof PanelActivitySchema>
+export type ActivityStep = z.infer<typeof ActivityStepSchema>

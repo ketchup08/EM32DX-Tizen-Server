@@ -6,8 +6,11 @@
  */
 
 import type { Mode } from './battery/model.js'
+import type { PanelActivityState } from './lifecycle/activity.js'
 
 export type PanelEvent =
+  /** What the panel is doing right now changed (a wake, a download, a picture shown, an install, sleep). */
+  | { type: 'activityChanged'; panelId: string; activity: PanelActivityState }
   /** The configured scheduler was edited (`what`: for the log, e.g. "a new scheduler entry"). */
   | { type: 'schedulerChanged'; panelId: string; what: string }
   /** The now entry gave way to the next image entry: gone from the configured scheduler too. */

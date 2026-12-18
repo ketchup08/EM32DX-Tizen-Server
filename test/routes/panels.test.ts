@@ -32,6 +32,15 @@ async function addPanel() {
   return ((await res.json()) as { panel: { id: string; pinSet: boolean } }).panel
 }
 
+it('includes the panel activity in the status', async () => {
+  const panel = await addPanel()
+  const body = (await (await app.request(`/api/panels/${panel.id}`)).json()) as {
+    status: { activity: { phase: string; label: string; steps: unknown[] } }
+  }
+  // A fresh server has no activity yet; the web UI falls back to the persisted state.
+  expect(body.status.activity).toMatchObject({ phase: 'idle', label: 'No activity yet', steps: [] })
+})
+
 describe('/api/panels', () => {
   it('adds, lists, changes and removes panels without ever returning the PIN', async () => {
     const panel = await addPanel()

@@ -44,7 +44,7 @@ export const fill = task({
       .resize({ width: render.width, height: render.height, fit: sharp.fit.cover, position: POSITION[values.strategy] })
       .raw()
       .toBuffer({ resolveWithObject: true })
-    render.picture = { width: info.width, height: info.height, data: u8ToLinear(data) }
+    render.picture = { width: info.width, height: info.height, data: u8ToLinear(data as Uint8Array<ArrayBuffer>) }
     render.window = { x: 0, y: 0, w: render.width, h: render.height }
   },
 })

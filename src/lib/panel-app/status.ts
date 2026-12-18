@@ -2,6 +2,7 @@ import type { AppStatus } from '../api-schemas.js'
 import type { Clock } from '../clock.js'
 import type { Panel } from '../panels/registry.js'
 import { toIso } from '../time.js'
+import type { PanelActivity } from './lifecycle/activity.js'
 import type { BatteryLog } from './battery/log.js'
 import { CODE_VERSION, type AppPackages } from './package/packages.js'
 import type { PanelScreen } from './pictures/panel-screen.js'
@@ -20,6 +21,8 @@ export interface StatusParts {
   downloads: UrlPictureRepo
   battery: BatteryLog
   clock: Clock
+  /** What the panel is doing now, for the web UI. */
+  activity: PanelActivity
 }
 
 /** The panel's app as the API shows it (AppStatus): package, state, schedulers, pictures, what shows, battery. */
@@ -49,6 +52,7 @@ export class PanelStatus {
       schedulerImages: this.p.pictures.list(panel.id),
       urlPictures: this.p.downloads.list(panel.id),
       showing,
+      activity: this.p.activity.get(panel.id),
       battery: state.battery === null ? null : this.p.battery.estimate(panel.id, state.battery, state.charging === false, scheduler, now),
       appUrl,
       code: CODE_VERSION,

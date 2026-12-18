@@ -24,6 +24,7 @@ import { SchedulerRepo } from './panel-app/store/scheduler-repo.js'
 import { transactionOf } from './panel-app/store/transaction.js'
 import { UrlPictureRepo } from './panel-app/store/url-picture-repo.js'
 import { PanelStateStore } from './panel-app/lifecycle/state-store.js'
+import { PanelActivity } from './panel-app/lifecycle/activity.js'
 import { PanelStatus } from './panel-app/status.js'
 import { Supervisor } from './panel-app/lifecycle/supervisor.js'
 import { type Timings, type TimingsChange, withTimings } from './panel-app/timings.js'
@@ -66,7 +67,9 @@ export interface PanelApp {
   device: PanelDevice
   /** The app's questions (/next) and reports (/report). */
   conversation: AppConversation
-  /** The panel's app as the API shows it. */
+  /** What the panel is doing right now (a wake, a download, a picture shown, an install), for the web UI. */
+  activity: PanelActivity
+  /** What the panel's app as the API shows it. */
   status: PanelStatus
   /** Getting the app onto a panel. */
   installer: AppInstaller
@@ -140,6 +143,7 @@ export function panelApp(
   const clock = options.clock ?? systemClock
   const timings = withTimings(options.timings)
   const events = new PanelEvents(log)
+  const activity = new PanelActivity(clock, events)
   const battery = new BatteryLog(new BatteryRepo(db))
   const packages = new AppPackages(new PackageRepo(db, dataDir), settings, certs, clock, log)
   const panelLog = new PanelLog(db, clock)
@@ -174,10 +178,10 @@ export function panelApp(
     log,
     events,
   )
-  const device = new PanelDevice(panels, packages, wol, clock, timings, log, options.mdc)
-  const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, events, panelLog, clock, timings, log })
-  const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock })
-  const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log })
+  const device = new PanelDevice(panels, packages, wol, clock, timings, activity, log, options.mdc)
+  const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, screen, urls, downloads, device, events, panelLog, clock, timings, log, activity })
+  const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock, activity })
+  const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log, activity })
   const websocket = new WebSocketHub()
 
   // What follows what (in this order).
@@ -189,7 +193,7 @@ export function panelApp(
   events.on('schedulerChanged', (e) => void conversation.fetchDue(e.panelId)) // a new url entry's first picture, for the web UI
   events.on('schedulerChanged', async (e) => {
     const panel = panels.get(e.panelId)
-    if (panel) await wol.wakeForChange(panel, e.what)
+    if (panel && (await wol.wakeForChange(panel, e.what))) activity.wake(e.panelId, e.what)
   })
   // The battery estimate learns what the panel does (battery/model.ts).
   events.on('panelModeChanged', (e) => battery.track(e.panelId, e.at, e.mode, e.onBattery))
@@ -199,5 +203,5 @@ export function panelApp(
   // Every event also goes out to the WebSocket clients connected at /ws.
   websocket.subscribe(events)
 
-  return { clock, timings, battery, packages, panelLog, states, events, pictures, renderSpecs, renders, schedulers, urls, screen, wol, device, conversation, status, installer, websocket }
+  return { clock, timings, battery, packages, panelLog, states, events, activity, pictures, renderSpecs, renders, schedulers, urls, screen, wol, device, conversation, status, installer, websocket }
 }

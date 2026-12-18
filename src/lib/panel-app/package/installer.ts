@@ -4,6 +4,7 @@ import type { Clock } from '../../clock.js'
 import type { Panel } from '../../panels/registry.js'
 import type { Settings } from '../../settings.js'
 import { toIso } from '../../time.js'
+import type { PanelActivity } from '../lifecycle/activity.js'
 import { NotReady } from '../errors.js'
 import type { AppPackages } from './packages.js'
 import type { PanelDevice } from '../device/panel-device.js'
@@ -20,6 +21,8 @@ export interface InstallerParts {
   panelLog: PanelLog
   status: PanelStatus
   clock: Clock
+  /** What the panel is doing now, for the web UI. */
+  activity: PanelActivity
   log: (panelId: string, message: string) => void
 }
 
@@ -39,6 +42,7 @@ export class AppInstaller {
     if (!certs.present()) throw new NotReady('no signing certificates yet: upload them on the Certificates page first')
     this.p.device.requirePin(panel)
     if (!packages.ensure(panel)) throw new NotReady('the app package could not be built')
+    this.p.activity.installing(panel.id, 'launching')
     await device.session(
       panel,
       async (mdc) => {

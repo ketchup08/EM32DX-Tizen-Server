@@ -6,6 +6,7 @@ import { toIso } from '../../time.js'
 import { decideNext, withDecision, withHello } from './decide.js'
 import type { PanelEvents } from '../events.js'
 import { CODE_VERSION, type AppPackages } from '../package/packages.js'
+import type { PanelActivity } from '../lifecycle/activity.js'
 import type { PanelDevice } from '../device/panel-device.js'
 import type { PanelLog } from '../store/panel-log.js'
 import type { Transaction } from '../store/transaction.js'
@@ -40,6 +41,8 @@ export interface ConversationParts {
   panelLog: PanelLog
   clock: Clock
   timings: Timings
+  /** What the panel is doing now, for the web UI. */
+  activity: PanelActivity
   log: (panelId: string, message: string) => void
 }
 
@@ -111,6 +114,15 @@ export class AppConversation {
     this.commit(panel.id, withDecision({ ...asked, scheduler }, decision, now), ended)
     if (decision.action === 'reboot') log(panel.id, `app ${hello.build} reboots the panel to install ${decision.version}`)
     if (decision.action === 'sleep') events.emit({ type: 'panelModeChanged', panelId: panel.id, at: now, mode: decision.standby ? 'standby' : 'deep', onBattery })
+    // What the web UI shows: wake → app → download → shown, or install/reboot/sleep.
+    const fresh = hello.reason === 'start' || hello.reason === 'wake' || hello.reason === 'resume'
+    const draw = picture.fileId !== (hello.shown ?? '') || picture.redraw
+    if (decision.action === 'reboot') this.p.activity.rebooting(panel.id, decision.version)
+    else {
+      this.p.activity.connected(panel.id, fresh, hello.reason)
+      if (draw) this.p.activity.downloading(panel.id, picture.fileId, picture.title)
+      else if (decision.action === 'sleep') this.p.activity.sleeping(panel.id, toIso(decision.wakeAt))
+    }
     return toWire(decision, picture, { code: CODE_VERSION, pollS: timings.answer.pollS })
   }
 
@@ -127,6 +139,33 @@ export class AppConversation {
     if (known?.event === 'sleep' || known?.event === 'reboot') runtime.wentDown(now)
     else runtime.heard(now)
     if (known) this.onReport(panelId, known, now)
+    if (event === 'progress') {
+      // The app reports how far the picture download is; the web UI shows it as a progress bar.
+      const fileId = typeof report.data.file_id === 'string' ? report.data.file_id : null
+      const loaded = typeof report.data.loaded === 'number' ? report.data.loaded : null
+      const total = typeof report.data.total === 'number' && report.data.total > 0 ? report.data.total : null
+      if (fileId && loaded !== null) this.p.activity.progress(panelId, fileId, loaded, total)
+    } else if (event === 'shown') {
+      // "shown" is the picture on the page; the e-paper refresh is running.
+      const fileId = typeof report.data.file_id === 'string' ? report.data.file_id : null
+      const title = typeof report.data.title === 'string' ? report.data.title : undefined
+      if (fileId) this.p.activity.rendering(panelId, fileId, title)
+    } else if (event === 'displayed') {
+      // The e-paper finished the refresh: the picture is on the screen.
+      const fileId = typeof report.data.file_id === 'string' ? report.data.file_id : null
+      const title = typeof report.data.title === 'string' ? report.data.title : undefined
+      if (fileId) this.p.activity.displayed(panelId, fileId, title)
+    } else if (known?.event === 'reboot') {
+      this.p.activity.rebooting(panelId, null)
+    } else if (known?.event === 'sleep') {
+      // A lost "displayed" (or an older app) still slept after the refresh:
+      // don't leave the card on "rendering" when the panel goes down.
+      const activity = this.p.activity.get(panelId)
+      if (activity.phase === 'rendering') {
+        this.p.activity.displayed(panelId, activity.image?.fileId ?? '', activity.image?.title)
+      }
+      this.p.activity.sleeping(panelId, this.p.states.get(panelId).wakeAt)
+    }
   }
 
   /**

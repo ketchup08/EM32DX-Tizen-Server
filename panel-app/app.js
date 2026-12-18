@@ -20,9 +20,14 @@
   var HEARTBEAT_MS = 15000;
   var ASLEEP_GAP_MS = 45000;
   // After a change of the screen the panel prepares ~10 s and redraws ~30 s.
-  // goToSleep() does not wait for it: a sleep mid-refresh left a half-drawn
-  // grey screen and lost the alarm (E16). Sleep this long after the last one.
-  var SETTLE_MS = 60000;
+  // The app cannot hear the e-paper finish, so it reports "shown" when the
+  // picture is on the page and "displayed" DISPLAY_MS later, and sleeps only
+  // after that: a sleep mid-refresh left a half-drawn grey screen and lost
+  // the alarm (E16). DISPLAY_MS is a guard, not a measurement (a full
+  // refresh on a weak panel can take longer); the sleep waits for the same
+  // guard, so the two never disagree.
+  var DISPLAY_MS = 90000;
+  var SETTLE_MS = 90000;  // was 60 s: the sleep waits for the display guard
   // Started by the launcher (a cold start, or a start over MDC), the panel
   // first redraws Samsung's install screen and only then the page: the
   // picture shown 10 s after the start began to refresh 70 s later, and a
@@ -87,6 +92,10 @@
   var timer = null;
   var last = Date.now();
   var drawnAt = 0;  // the last change of the screen
+  var displaying = false;  // the e-paper refresh after the last picture is running
+  var displayStartedAt = 0;
+  var displayTimer = null;
+  var displayToken = 0;
   var plannedAt = 0;  // when the answer with the sleep plan came
   var loadedAt = Date.now();
   var wifiAt = 0;
@@ -442,6 +451,14 @@
       }
     }
     if (answer.action === "reboot") return reboot();
+    // The e-paper is busy with the last picture: don't start another refresh
+    // (or sleep on top of it) until its guard is over.
+    if (displaying) {
+      clearTimeout(timer);
+      var wait = Math.max(0, displayStartedAt + DISPLAY_MS - Date.now());
+      timer = setTimeout(function () { act(answer); }, wait);
+      return;
+    }
     // On the charger: spare alarms, so that unplugged (it sleeps at once,
     // without the Wi-Fi) the frame wakes by itself (panel_app.py).
     if (answer.action === "stay" && ep && answer.wake_ms) spare([answer.wake_ms].concat(answer.wakes_ms || []));
@@ -499,6 +516,33 @@
     x.send();
   }
 
+  // The e-paper refresh has no completion callback: the app tracks it and
+  // reports "displayed" after DISPLAY_MS. A new picture replaces the guard;
+  // a reboot stops it.
+  function startDisplay(fileId, title) {
+    if (displayTimer) clearTimeout(displayTimer);
+    displaying = true;
+    displayStartedAt = Date.now();
+    var token = ++displayToken;
+    displayTimer = setTimeout(function () {
+      displayTimer = null;
+      if (token !== displayToken) return;
+      displaying = false;
+      report("displayed", {
+        file_id: fileId, title: title,
+        display_ms: Date.now() - displayStartedAt,
+      });
+    }, DISPLAY_MS);
+  }
+
+  function stopDisplay() {
+    displaying = false;
+    displayStartedAt = 0;
+    displayToken++;
+    if (displayTimer) clearTimeout(displayTimer);
+    displayTimer = null;
+  }
+
   function draw(answer, done) {
     var drawFor = orientation();
     if (!answer.image || (answer.file_id === shown && drawFor === shownFor)) return done(false);
@@ -537,10 +581,12 @@
           shownFor = drawFor;
           saved("screen", { file_id: shown, build: BUILD, orientation: drawFor });
           report("shown", {
-            file_id: answer.file_id, width: img.naturalWidth, height: img.naturalHeight,
+            file_id: answer.file_id, title: answer.title, width: img.naturalWidth, height: img.naturalHeight,
             orientation: drawFor, page: w + "x" + h,
             bytes: blob.size, download_ms: Date.now() - started
           });
+          // The picture is on the page; the e-paper refresh is the next step.
+          startDisplay(answer.file_id, answer.title);
           done(true);
         };
         var failed = function () {
@@ -671,6 +717,7 @@
   // runs on: a question timing out then put it to sleep instead, with no
   // alarm, on the charger (2026-11-04 18:59, white until the button).
   function reboot() {
+    stopDisplay();
     var sc = (typeof webapis !== "undefined" && webapis.systemcontrol) ? webapis.systemcontrol : null;
     saved("screen", null);  // the boot and the install draw over it
     clearTimeout(timer);
@@ -687,7 +734,9 @@
 
   // Show, let the refresh finish, set the alarm, sleep: in this order.
   function sleep(wakeMs, standby, why, more) {
-    var settle = Math.max(drawnAt + SETTLE_MS, loadedAt + START_SETTLE_MS) - Date.now();
+    // Wait for the e-paper refresh this picture started, not just the last
+    // screen change: the sleep must not cut the refresh (E16).
+    var settle = Math.max(drawnAt + SETTLE_MS, displayStartedAt + DISPLAY_MS, loadedAt + START_SETTLE_MS) - Date.now();
     if (settle > 0) {
       clearTimeout(timer);
       timer = setTimeout(function () { sleep(wakeMs, standby, why, more); }, settle);

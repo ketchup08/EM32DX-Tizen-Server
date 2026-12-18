@@ -17,12 +17,14 @@ import {
   when,
 } from '../api'
 import PanelForm from '../components/PanelForm.vue'
+import PanelActivityCard from '../components/PanelActivityCard.vue'
 import PreviewImage from '../components/PreviewImage.vue'
 import RenderOptionsForm from '../components/RenderOptionsForm.vue'
 import SchedulerForm from '../components/SchedulerForm.vue'
 import { onLiveUpdate } from '../live'
 import { canonical } from '../../../src/lib/canonical'
 import { layered, showRaw, valueAt } from '../render-options'
+import type { PanelActivity } from '../api'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -30,6 +32,7 @@ const router = useRouter()
 const data = ref<PanelWithStatus | null>(null)
 const certs = ref<Certificates | null>(null)
 const events = ref<LogEntry[]>([])
+const activity = ref<PanelActivity | null>(null)
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
@@ -86,7 +89,11 @@ function turn() {
 
 async function load() {
   try {
-    ;[data.value, certs.value, events.value] = await Promise.all([api.panel(props.id), api.certificates(), api.events(props.id)])
+    const [panel, certificates, logEntries] = await Promise.all([api.panel(props.id), api.certificates(), api.events(props.id)])
+    data.value = panel
+    certs.value = certificates
+    events.value = logEntries
+    activity.value = panel.status.activity
   } catch (err) {
     error.value = (err as Error).message
   }
@@ -143,7 +150,17 @@ function remove() {
 // a (re)connection reloads too, in case events went by while it was down.
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 const stopLive = onLiveUpdate((u) => {
-  if (u !== 'hello' && u.panelId !== props.id) return
+  if (u === 'hello') {
+    clearTimeout(reloadTimer)
+    reloadTimer = setTimeout(load, 300)
+    return
+  }
+  if (u.panelId !== props.id) return
+  if (u.type === 'activityChanged') {
+    // The progress bar and the steps update live; a full reload is not needed.
+    activity.value = u.activity
+    return
+  }
   clearTimeout(reloadTimer)
   reloadTimer = setTimeout(load, 300)
 })
@@ -274,6 +291,10 @@ onUnmounted(() => {
         Installing connects over MDC, points the panel’s launcher at this panel’s app and selects the Custom source: the panel downloads,
         installs and starts it. A panel asleep on battery does not answer; wake it with its button first.
       </p>
+    </section>
+
+    <section class="card">
+      <PanelActivityCard :activity="activity" :state="data.status.state" />
     </section>
 
     <section v-if="battery" class="card">

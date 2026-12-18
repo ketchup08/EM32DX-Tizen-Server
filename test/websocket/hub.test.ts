@@ -4,6 +4,7 @@ import type { Duplex } from 'node:stream'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { type Context, createContext } from '../../src/lib/context.js'
+import type { PanelActivityState } from '../../src/lib/panel-app/lifecycle/activity.js'
 import { WebSocketHub, WS_PATH } from '../../src/lib/websocket/hub.js'
 import { tempDir } from '../helpers/certs.js'
 
@@ -21,9 +22,21 @@ function connect(url: string, sockets: WebSocket[]): Promise<Client> {
   })
 }
 
+/** A live activity, as the server sends it. */
+const ACTIVITY: PanelActivityState = {
+  phase: 'downloading',
+  since: '2026-12-17T13:00:00.000Z',
+  label: 'Downloading the picture',
+  detail: 'The panel is getting “Sunset” from the server.',
+  steps: [{ key: 'app', at: '2026-12-17T12:59:00.000Z', label: 'App connected' }],
+  image: { fileId: 'f1', title: 'Sunset', loaded: 3, total: 9 },
+  wakeAt: null,
+}
+
 /** Every event type, in the order a test emits them. */
 const EVENTS = [
   { type: 'pictureDrawn', panelId: 'p1', fileId: 'f1' },
+  { type: 'activityChanged', panelId: 'p1', activity: ACTIVITY },
   { type: 'levelRead', panelId: 'p1', at: 1765792800000, level: 42, onBattery: true },
   { type: 'panelModeChanged', panelId: 'p1', at: 1765792800000, mode: 'deep', onBattery: true },
   { type: 'wokenForChange', panelId: 'p1', at: 1765792800000 },
@@ -76,7 +89,7 @@ describe('the WebSocket hub', () => {
     await vi.waitFor(() => expect(b.messages.filter((m) => m.type !== 'hello')).toHaveLength(EVENTS.length))
     expect(a.messages.slice(1).map((m) => m.type)).toEqual(EVENTS.map((e) => e.type))
     expect(b.messages[1]).toMatchObject({ type: 'pictureDrawn', panelId: 'p1', fileId: 'f1' })
-    expect(b.messages[2]).toMatchObject({ type: 'levelRead', level: 42, onBattery: true })
+    expect(b.messages[2]).toMatchObject({ type: 'activityChanged', panelId: 'p1', activity: { phase: 'downloading' } })
   })
 
   it('leaves upgrades for other paths alone', async () => {

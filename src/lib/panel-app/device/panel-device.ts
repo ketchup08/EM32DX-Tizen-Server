@@ -4,6 +4,7 @@ import type { Panel, PanelRegistry } from '../../panels/registry.js'
 import type { Rotation, SettableRotation } from '../../rotation.js'
 import { Serial } from '../../serial.js'
 import { NotReady } from '../errors.js'
+import type { PanelActivity } from '../lifecycle/activity.js'
 import type { AppPackages } from '../package/packages.js'
 import type { Timings } from '../timings.js'
 import type { WakeOnLan } from './wake-on-lan.js'
@@ -42,6 +43,7 @@ export class PanelDevice {
     private readonly wol: WakeOnLan,
     private readonly clock: Clock,
     private readonly timings: Timings,
+    private readonly activity: PanelActivity,
     private readonly log: (panelId: string, message: string) => void,
     private readonly mdcOptions: MdcClientOptions | undefined,
   ) {}
@@ -88,6 +90,7 @@ export class PanelDevice {
    * differs, and starts it.
    */
   async startApp(mdc: MdcClient, panelId: string): Promise<void> {
+    this.activity.starting(panelId)
     await mdc.setCustomAppUrl(this.packages.appUrl(panelId))
     await mdc.setContentSource(CONTENT_SOURCE_CUSTOM)
   }

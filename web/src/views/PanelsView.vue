@@ -31,6 +31,8 @@ async function add() {
 }
 
 function state(p: PanelWithStatus): string {
+  const activity = p.status.activity
+  if (activity && activity.phase !== 'idle') return activity.label
   const s = p.status.state
   if (!s.active) return s.installedAt ? 'installed, not heard from yet' : 'app not installed'
   if (s.asleep) return `asleep until ${when(s.wakeAt)}`
@@ -39,7 +41,13 @@ function state(p: PanelWithStatus): string {
 
 // Events from any panel touch this list (several can come at once: one reload, once they settle).
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
-const stopLive = onLiveUpdate(() => {
+const stopLive = onLiveUpdate((u) => {
+  // A live activity update patches this row; anything else reloads the list.
+  if (u !== 'hello' && u.type === 'activityChanged') {
+    const panel = panels.value.find((p) => p.panel.id === u.panelId)
+    if (panel) panel.status.activity = u.activity
+    return
+  }
   clearTimeout(reloadTimer)
   reloadTimer = setTimeout(load, 300)
 })
@@ -75,7 +83,7 @@ onUnmounted(() => {
           <RouterLink :to="`/panels/${p.panel.id}`">{{ p.panel.name }}</RouterLink>
         </td>
         <td>{{ p.panel.host }}</td>
-        <td>{{ state(p) }}<span v-if="p.status.state.build"> ({{ p.status.state.build }})</span></td>
+        <td :title="p.status.activity.detail">{{ state(p) }}<span v-if="p.status.state.build"> ({{ p.status.state.build }})</span></td>
         <td>{{ when(p.status.state.seenAt) }}</td>
         <td>
           <span v-if="p.status.state.battery !== null">{{ p.status.state.battery }} %</span>
