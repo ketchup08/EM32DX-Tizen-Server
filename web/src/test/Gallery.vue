@@ -7,6 +7,7 @@ import Dot from '../components/brutalist/Dot.vue'
 import Hint from '../components/brutalist/Hint.vue'
 import ImageBox from '../components/brutalist/ImageBox.vue'
 import Note from '../components/brutalist/Note.vue'
+import PanelCard from '../components/brutalist/PanelCard.vue'
 import Header from '../components/brutalist/Header.vue'
 import PanelRow from '../components/brutalist/PanelRow.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
@@ -278,6 +279,51 @@ const batteryRows = [
         </div>
       </div>
     </section>
+
+    <section class="block">
+      <h2>Home — your panels</h2>
+      <div class="home-grid">
+        <PanelCard
+          name="Living room"
+          ip="192.168.1.21"
+          status="awake"
+          state="Awake · app connected"
+          image="/assets/harbor-fog.svg"
+          image-alt="Current image: Harbor fog"
+          since="On screen since 16:05 · Harbor fog"
+          :battery="72"
+          battery-text="72% · 3.4 days"
+          next-at="18:40"
+          next-what="Snow on the pier"
+        />
+        <PanelCard
+          name="Kitchen"
+          ip="192.168.1.22"
+          status="asleep"
+          state="Asleep until 06:30"
+          image="/assets/morning-window.svg"
+          image-alt="Current image: Morning window"
+          since="Wakes 06:30 · last picture Morning window"
+          :battery="41"
+          battery-text="41% · 1.8 days"
+          next-at="07:15"
+          next-what="Morning window"
+        />
+        <PanelCard
+          name="Hallway"
+          ip="192.168.1.23"
+          status="late"
+          state="Check-in late · 4 min"
+          image="/assets/blue-hour.svg"
+          image-alt="Current image: Blue hour"
+          since="Last seen 17:01 · retrying"
+          :battery="58"
+          battery-text="58% · 2.6 days"
+          next-at="21:10"
+          next-what="Blue hour"
+        />
+      </div>
+    </section>
   </div>
 </template>
 
@@ -343,6 +389,13 @@ const batteryRows = [
 
 .stage .note {
   margin: 0;
+}
+
+.home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: $space-4;
+  align-items: start;
 }
 
 .stage--dark {
