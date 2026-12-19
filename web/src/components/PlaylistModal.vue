@@ -18,6 +18,8 @@ import RenderOptionsForm from './RenderOptionsForm.vue'
 const props = defineProps<{
   panelId: string
   playlist: Playlist
+  /** The panel's other playlists' names: a name is unique per panel, ignoring case. */
+  takenNames: string[]
   images: ImageInfo[]
   urlPictures: UrlPicture[]
   busy: boolean
@@ -38,7 +40,7 @@ interface Row {
 }
 
 const toRow = (entry: Playlist['entries'][number]): Row => ({ type: entry.type, picture: pictureOf(entry), url: entry.url ?? '' })
-const fromProps = () => ({ rows: props.playlist.entries.map(toRow) })
+const fromProps = () => ({ name: props.playlist.name, rows: props.playlist.entries.map(toRow) })
 const form = reactive(fromProps())
 
 // The page reloads every few seconds: only a playlist that really changed (saved) replaces what is being edited.
@@ -53,6 +55,8 @@ const hasPicture = (p: Picture) => !!p.file || stored(p.image)
 const missing = (row: Row) => (row.type === 'image' && !hasPicture(row.picture)) || (row.type === 'url' && !row.url.trim())
 /** The picture last downloaded for a url entry's URL, as it is shown. */
 const downloaded = (row: Row) => props.urlPictures.find((p) => p.url === row.url.trim()) ?? null
+/** The name is blank, or another playlist's. */
+const badName = () => !form.name.trim() || props.takenNames.some((n) => n.toLowerCase() === form.name.trim().toLowerCase())
 const thumbWidth = () => (props.portrait ? 72 : 160)
 const time = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
 
@@ -76,16 +80,21 @@ function save() {
   const entries = form.rows.map((r) =>
     r.type === 'url' ? { type: r.type, url: r.url.trim(), options: r.picture.options } : { type: r.type, ...send(r.picture) },
   )
-  emit('save', { entries }, files)
+  emit('save', { name: form.name.trim(), entries }, files)
 }
 </script>
 
 <template>
   <div class="backdrop" @click.self="emit('close')">
     <div class="modal">
-      <h2>Playlist</h2>
+      <h2>Playlist {{ playlist.name }}</h2>
+      <label class="row">
+        Name
+        <input v-model="form.name" type="text" maxlength="40" required />
+        <span v-if="form.name.trim() && badName()" class="hint error">A playlist by that name exists already.</span>
+      </label>
       <p class="hint">
-        The pictures the panel rotates through: when the playlist entry in the scheduler comes around it takes the next one, and shows it until a scheduler
+        The pictures the panel rotates through: when a playlist entry in the scheduler that picks this playlist comes around it takes the next one, and shows it until a scheduler
         picture entry comes. Each picture fills the screen or sits in a passe-partout, as its thumbnail shows. New pictures
         are stored with the playlist when it is saved; the rotation starts over.
       </p>
@@ -139,7 +148,7 @@ function save() {
         </button>
       </p>
       <p class="row">
-        <button type="button" :disabled="busy || form.rows.some(missing)" @click="save">Save playlist</button>
+        <button type="button" :disabled="busy || badName() || form.rows.some(missing)" @click="save">Save playlist</button>
         <button type="button" class="secondary" @click="emit('close')">Cancel</button>
       </p>
     </div>

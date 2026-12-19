@@ -21,7 +21,7 @@ const scheduler = (standby: Standby, ...entries: SchedulerEntry[]): Scheduler =>
 /** A name as the screen knows it: the file id here. */
 const name = (p: Current) => (p.from === 'default' ? 'default' : p.fileId)
 const shows = (input: Partial<TimelineInput> & Pick<TimelineInput, 'scheduler' | 'now'>) =>
-  evaluate({ fresh: false, shown: null, nameOf: name, hasPicture: () => true, downloads: new Map(), playlist: { picture: null, options: {} }, sleep: TIMINGS.sleep, ...input })
+  evaluate({ fresh: false, shown: null, nameOf: name, hasPicture: () => true, downloads: new Map(), playlistOf: () => ({ picture: null, options: {} }), sleep: TIMINGS.sleep, ...input })
 
 describe('the timeline', () => {
   it('shows the latest picture entry that came, else the default picture', () => {

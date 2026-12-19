@@ -33,6 +33,7 @@ const entry = (type: SchedulerEntry['type'], fields: Partial<Pick<SchedulerEntry
   cron: type === 'now' ? null : '0 7 * * *',
   image: null,
   url: null,
+  playlist: null,
   options: {},
   setAt: null,
   takenAt: null,

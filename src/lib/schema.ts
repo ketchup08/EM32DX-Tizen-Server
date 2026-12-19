@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { Activity, Reading, Run } from './panel-app/battery/model.js'
 import type { Rotation } from './rotation.js'
 import type { RenderOptions } from './panel-app/render/index.js'
@@ -108,6 +108,8 @@ export const schedulerEntries = sqliteTable(
     image: text('image'),
     /** Where a url entry downloads its picture from (each time it comes; see url_pictures). */
     url: text('url'),
+    /** The playlist a playlist entry shows (its id, panel_playlists below; the panel's first when null). */
+    playlist: integer('playlist').references(() => panelPlaylists.id, { onDelete: 'set null' }),
     /** How the picture is shown: the entry's render options (render/: those of level `entry`, as overrides of the panel's and the defaults). */
     options: text('render_options', { mode: 'json' }).$type<RenderOptions>().notNull().default(sql`'{}'`),
     /** When a now entry was set. */
@@ -152,25 +154,37 @@ export const urlPictures = sqliteTable(
   (t) => [primaryKey({ columns: [t.panelId, t.url] })],
 )
 
-/** Where each panel's playlist has rotated to (playlist_entries below; the panel takes the next picture while a playlist entry is current). */
-export const panelPlaylists = sqliteTable('panel_playlists', {
-  panelId: text('panel_id')
-    .primaryKey()
-    .references(() => panels.id, { onDelete: 'cascade' }),
-  /** The position of the next picture to take, wrapping around the playlist. */
-  cursor: integer('cursor').notNull().default(0),
-  /** When the playlist last took a picture (null: none since the last save); a url entry's picture is downloaded anew when it comes around again. */
-  takenAt: text('taken_at'),
-})
-
-/** What the playlist shows, in order: one row per entry, by `position`. Its pictures are the scheduler's scheduler_images. */
-export const playlistEntries = sqliteTable(
-  'playlist_entries',
+/**
+ * A panel's playlists, and where each one's rotation is: one row per
+ * playlist (playlist_entries below), a name for the web UI and the
+ * scheduler's playlist picker. A panel shows the playlist a playlist
+ * scheduler entry picks, taking its next picture while that entry is current.
+ */
+export const panelPlaylists = sqliteTable(
+  'panel_playlists',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     panelId: text('panel_id')
       .notNull()
       .references(() => panels.id, { onDelete: 'cascade' }),
+    /** What the playlist is called (unique per panel, ignoring case: panel_playlists_unique_name). */
+    name: text('name').notNull(),
+    /** The position of the next picture to take, wrapping around the playlist. */
+    cursor: integer('cursor').notNull().default(0),
+    /** When the playlist last took a picture (null: none since it was created or last saved); a url entry's picture is downloaded anew when it comes around again. */
+    takenAt: text('taken_at'),
+  },
+  (t) => [index('panel_playlists_by_panel').on(t.panelId), uniqueIndex('panel_playlists_unique_name').on(t.panelId, sql`${t.name} COLLATE NOCASE`)],
+)
+
+/** What a playlist shows, in order: one row per entry, by `position`. Its pictures are the scheduler's scheduler_images. */
+export const playlistEntries = sqliteTable(
+  'playlist_entries',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    playlistId: integer('playlist_id')
+      .notNull()
+      .references(() => panelPlaylists.id, { onDelete: 'cascade' }),
     position: integer('position').notNull(),
     /** Where the picture comes from: a stored one (image), or one downloaded from `url` (as scheduler picture entries'). */
     type: text('type', { enum: PLAYLIST_TYPES }).notNull(),
@@ -181,7 +195,7 @@ export const playlistEntries = sqliteTable(
     /** How the picture is shown: the entry's render options (as a scheduler entry's). */
     options: text('render_options', { mode: 'json' }).$type<RenderOptions>().notNull().default(sql`'{}'`),
   },
-  (t) => [index('playlist_entries_by_panel').on(t.panelId, t.position)],
+  (t) => [index('playlist_entries_by_playlist').on(t.playlistId, t.position)],
 )
 
 /** The signed package built for each panel (the .wgt itself is a file). */

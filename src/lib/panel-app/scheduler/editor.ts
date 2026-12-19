@@ -7,6 +7,7 @@ import type { NewPicture, PictureLibrary } from '../pictures/library.js'
 import { sameOptions } from '../render/index.js'
 import { MAX_ENTRIES, nowEntry, type Scheduler, type SchedulerEntry } from './model.js'
 import type { SchedulerRepo } from '../store/scheduler-repo.js'
+import type { PlaylistRepo } from '../store/playlist-repo.js'
 import type { Transaction } from '../store/transaction.js'
 
 /*
@@ -17,10 +18,12 @@ import type { Transaction } from '../store/transaction.js'
  * announces `schedulerChanged` (what follows is wired in panelApp()).
  */
 
-/** One entry as it is saved: a time for image, url, playlist and wake entries, a picture for image and now entries, a URL for url entries, none for playlist (it shows the playlist). The picture part is shared with playlist entries (pictures/source.ts). */
+/** One entry as it is saved: a time for image, url, playlist and wake entries, a picture for image and now entries, a URL for url entries, the playlist it shows for playlist entries (null: the panel's first). The picture part is shared with playlist entries (pictures/source.ts). */
 export interface EntryChange extends PictureChange {
   type: SchedulerEntry['type']
   cron?: string | null
+  /** The playlist a playlist entry shows (its id); null or absent: the panel's first. */
+  playlist?: number | null
 }
 
 /** A scheduler as it is saved. */
@@ -32,6 +35,7 @@ export interface SchedulerChange {
 export class SchedulerEditor {
   constructor(
     private readonly repo: SchedulerRepo,
+    private readonly playlists: PlaylistRepo,
     private readonly transaction: Transaction,
     private readonly pictures: PictureLibrary,
     /** When an edit happens: a now entry's `setAt`. */
@@ -55,7 +59,7 @@ export class SchedulerEditor {
     if (input.entries.filter((e) => e.type === 'now').length > 1) throw new InvalidInput('at most one now entry')
     const resolve = intake(this.pictures, panelId, pictures)
     const oldNow = nowEntry(this.repo.get(panelId))
-    const entries = input.entries.map((e, i) => this.entryOf(`entry ${i + 1}`, e, resolve, oldNow, at))
+    const entries = input.entries.map((e, i) => this.entryOf(panelId, `entry ${i + 1}`, e, resolve, oldNow, at))
     this.transaction(() => {
       resolve.store()
       this.repo.replace(panelId, { standby: input.standby, entries })
@@ -74,7 +78,7 @@ export class SchedulerEditor {
     if (input.type === 'now' && oldNow) return this.update(panelId, oldNow.id, input, pictures, at)
     if (scheduler.entries.length >= MAX_ENTRIES) throw new InvalidInput(`at most ${MAX_ENTRIES} entries`)
     const resolve = intake(this.pictures, panelId, pictures)
-    const entry = this.entryOf('the entry', input, resolve, null, at)
+    const entry = this.entryOf(panelId, 'the entry', input, resolve, null, at)
     const id = this.transaction(() => {
       resolve.store()
       return this.repo.append(panelId, entry)
@@ -92,7 +96,7 @@ export class SchedulerEditor {
     const old = scheduler.entries.find((e) => e.id === entryId)
     if (!old) throw new NoSuchEntry(`no scheduler entry ${entryId}`)
     const resolve = intake(this.pictures, panelId, pictures)
-    const entry = this.entryOf('the entry', input, resolve, old.type === 'now' ? old : null, at)
+    const entry = this.entryOf(panelId, 'the entry', input, resolve, old.type === 'now' ? old : null, at)
     const other = nowEntry(scheduler)
     this.transaction(() => {
       resolve.store()
@@ -112,8 +116,9 @@ export class SchedulerEditor {
     this.events.emit({ type: 'schedulerChanged', panelId, what })
   }
 
-  /** An entry from its change: a now entry keeps `oldNow`'s set time while its picture and options stay the same. */
+  /** An entry from its change: a now entry keeps `oldNow`'s set time while its picture and options stay the same; a playlist entry's playlist is one of the panel's (or none: the panel's first). */
   private entryOf(
+    panelId: string,
     what: string,
     e: EntryChange,
     resolve: { picture: (what: string, e: PictureChange) => string },
@@ -125,11 +130,17 @@ export class SchedulerEditor {
       const image = resolve.picture(what, e)
       const same = oldNow && oldNow.image === image && sameOptions(oldNow.options, options)
       const setAt = same && oldNow.setAt ? oldNow.setAt : toIso(at)
-      return { id: 0, type: 'now', cron: null, image, url: null, setAt, takenAt: null, options }
+      return { id: 0, type: 'now', cron: null, image, url: null, playlist: null, setAt, takenAt: null, options }
     }
     if (!e.cron) throw new InvalidInput(`${what}: ${e.type === 'wake' ? 'a wake' : `an ${e.type}`} entry needs a time (cron)`)
     const image = e.type === 'image' ? resolve.picture(what, e) : null
     const url = e.type === 'url' ? checkUrl(what, e.url) : null
-    return { id: 0, type: e.type, cron: e.cron, image, url, setAt: null, takenAt: null, options }
+    let playlist: number | null = null
+    if (e.type === 'playlist' && e.playlist != null) {
+      const picked = this.playlists.get(e.playlist)
+      if (!picked || picked.panelId !== panelId) throw new InvalidInput(`${what}: no playlist ${e.playlist} on this panel`)
+      playlist = e.playlist
+    }
+    return { id: 0, type: e.type, cron: e.cron, image, url, playlist, setAt: null, takenAt: null, options }
   }
 }

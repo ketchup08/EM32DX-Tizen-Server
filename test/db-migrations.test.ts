@@ -73,3 +73,49 @@ describe('migration 0014: render options', () => {
     expect(columns('scheduler_entries')).not.toContain('presentation_config')
   })
 })
+
+describe('migration 0020: multiple playlists', () => {
+  it("turns each panel's playlist into its playlist “Playlist”, with its entries and rotation", () => {
+    const sqlite = new Database(':memory:')
+    sqlite.pragma('foreign_keys = ON') // as openDb runs the migrations
+    const db = drizzle(sqlite)
+    migrate(db, { migrationsFolder: migrationsUpTo(19) })
+
+    const at = '2026-12-01T00:00:00.000Z'
+    const panel = sqlite.prepare('INSERT INTO panels (id, name, host, created_at) VALUES (?, ?, ?, ?)')
+    panel.run('a', 'A', '10.0.0.5', at)
+    panel.run('b', 'B', '10.0.0.6', at)
+    panel.run('c', 'C', '10.0.0.7', at)
+    // a: a playlist that has rotated; b: entries but no rotation row yet; c: none at all.
+    sqlite.prepare("INSERT INTO panel_playlists (panel_id, cursor, taken_at) VALUES ('a', 1, ?)").run(at)
+    const entry = sqlite.prepare("INSERT INTO playlist_entries (panel_id, position, type, image, url) VALUES (?, ?, ?, ?, ?)")
+    entry.run('a', 0, 'image', 'f1', null)
+    entry.run('a', 1, 'url', null, 'https://example.com/a.jpg')
+    entry.run('b', 0, 'image', 'f2', null)
+    const before = sqlite.prepare('SELECT id FROM playlist_entries ORDER BY id').all() as { id: number }[]
+
+    migrate(db, { migrationsFolder: migrationsFolder() })
+
+    const playlists = sqlite.prepare('SELECT id, panel_id AS panelId, name, cursor, taken_at AS takenAt FROM panel_playlists ORDER BY panel_id').all() as { id: number }[]
+    expect(playlists).toEqual([
+      { id: expect.any(Number), panelId: 'a', name: 'Playlist', cursor: 1, takenAt: at },
+      { id: expect.any(Number), panelId: 'b', name: 'Playlist', cursor: 0, takenAt: null },
+    ])
+    const [a, b] = playlists as [{ id: number }, { id: number }]
+    const entries = sqlite.prepare('SELECT id, playlist_id AS playlistId, position, type FROM playlist_entries ORDER BY id').all()
+    expect(entries).toEqual([
+      { ...before[0], playlistId: a.id, position: 0, type: 'image' },
+      { ...before[1], playlistId: a.id, position: 1, type: 'url' },
+      { ...before[2], playlistId: b.id, position: 0, type: 'image' },
+    ])
+    const columns = (table: string) => (sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name)
+    expect(columns('playlist_entries')).not.toContain('panel_id')
+    expect(columns('scheduler_entries')).toContain('playlist')
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    // Names are unique per panel, ignoring case.
+    expect(() => sqlite.prepare("INSERT INTO panel_playlists (panel_id, name) VALUES ('a', 'PLAYLIST')").run()).toThrow(/UNIQUE/)
+    // A panel removed takes its playlists and their entries with it.
+    sqlite.prepare("DELETE FROM panels WHERE id = 'a'").run()
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM playlist_entries').get()).toEqual({ n: 1 })
+  })
+})

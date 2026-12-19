@@ -19,7 +19,7 @@ const NOW = at('2026-10-28T12:10')
 
 const scheduler = (standby: Standby): Scheduler => ({
   standby,
-  entries: [{ id: 1, type: 'image', cron: '0 19 * * *', image: 'evening', url: null, setAt: null, takenAt: null, options: {} }],
+  entries: [{ id: 1, type: 'image', cron: '0 19 * * *', image: 'evening', url: null, playlist: null, setAt: null, takenAt: null, options: {} }],
 })
 
 /** On battery, nothing going on, the next wake in `nextWakeIn`. */

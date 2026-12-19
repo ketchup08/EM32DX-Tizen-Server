@@ -19,6 +19,7 @@ const entry = (e: Partial<SchedulerEntry> & Pick<SchedulerEntry, 'type'>): Sched
   cron: null,
   image: null,
   url: null,
+  playlist: null,
   options: {},
   setAt: null,
   takenAt: null,

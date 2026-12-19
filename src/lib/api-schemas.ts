@@ -4,7 +4,7 @@ import { ROTATIONS, SETTABLE_ROTATIONS } from './rotation.js'
 import { isCron } from './panel-app/scheduler/cron.js'
 import { entryOptionsSchema, panelOptionsSchema, requestOptionsSchema } from './panel-app/render/index.js'
 import { ENTRY_TYPES, MAX_ENTRIES, STANDBY } from './panel-app/scheduler/model.js'
-import { MAX_PLAYLIST_ENTRIES, PLAYLIST_TYPES } from './panel-app/playlist/model.js'
+import { MAX_PLAYLIST_ENTRIES, MAX_PLAYLIST_NAME, PLAYLIST_TYPES } from './panel-app/playlist/model.js'
 import { certificates, panelPackages, panels, panelState, schedulerEntries, schedulerImages, urlPictures } from './schema.js'
 
 /*
@@ -66,6 +66,9 @@ export const SchedulerEntrySchema = z
     cron: entryRow.shape.cron.openapi({ description: 'When an image, url, playlist or wake entry comes; null for a now entry', example: '0 7 * * *' }),
     image: entryRow.shape.image.openapi({ description: "An image or now entry's picture (a file id, see schedulerImages); null for the others (a playlist entry shows the playlist's picture)" }),
     url: entryRow.shape.url.openapi({ description: "Where a url entry's picture is downloaded from (see urlPictures); null for the others" }),
+    playlist: entryRow.shape.playlist.openapi({
+      description: "The playlist a playlist entry shows (its id, see playlists); null for the others, and for a playlist entry that shows the panel's first",
+    }),
     setAt: entryRow.shape.setAt.openapi({ description: 'When a now entry was set' }),
     takenAt: z.string().nullable().openapi({ description: 'When the panel took a now entry (only in the copy the panel follows)' }),
     options: EntryOptionsSchema,
@@ -326,7 +329,8 @@ export const PictureInputSchema = z
  * One entry as it is saved. Its picture (image and now entries) is a stored
  * one by its file id, or a new one sent along, by its index among the
  * `pictures` files; a url entry has a URL to download it from; a playlist
- * entry has no picture of its own — it shows the panel's playlist.
+ * entry has no picture of its own — it shows one of the panel's playlists
+ * (its `playlist`, the panel's first when none is picked).
  */
 export const EntryInputSchema = z
   .object({
@@ -338,6 +342,12 @@ export const EntryInputSchema = z
       .nullable()
       .optional()
       .openapi({ description: 'When an image, url, playlist or wake entry comes; left out for a now entry', example: '0 7 * * *' }),
+    playlist: z
+      .number()
+      .int()
+      .nullable()
+      .optional()
+      .openapi({ description: 'The playlist a playlist entry shows (its id); left out or null: the panel\u2019s first' }),
     options: EntryOptionsSchema.optional().openapi({ description: "How the picture is shown (EntryOptions); left out: the panel's options and the defaults" }),
   })
   .merge(PictureInputSchema)
@@ -350,6 +360,7 @@ export const EntryInputSchema = z
     message: "a playlist entry has no picture of its own: it shows the panel's playlist",
     path: ['image'],
   })
+  .refine((e) => e.type === 'playlist' || e.playlist == null, { message: 'only a playlist entry picks a playlist', path: ['playlist'] })
   .refine((e) => e.type === 'now' || !!e.cron, { message: 'an image, url, playlist or wake entry needs a time (cron)', path: ['cron'] })
   .refine((e) => e.type !== 'now' || !e.cron, { message: 'a now entry has no time', path: ['cron'] })
   .openapi('EntryInput')
@@ -384,12 +395,14 @@ export const PlaylistPreviewSchema = z
   })
   .openapi('PlaylistPreview')
 
-/** A panel's playlist: its entries in order, the next few pictures (the preview strip), and where the rotation is. */
+/** A panel's playlist: what it is called, its entries in order, the next few pictures (the preview strip), and where its rotation is. */
 export const PlaylistSchema = z
   .object({
+    id: z.number().int().openapi({ description: 'The playlist: what the scheduler entries that show it pick, and the way to edit or remove it' }),
+    name: z.string().openapi({ description: 'What the playlist is called (unique per panel)' }),
     entries: z.array(PlaylistEntrySchema).openapi({ description: 'The playlist, in order (for editing)' }),
     next: z.array(PlaylistPreviewSchema).openapi({ description: 'The next few pictures, starting at the cursor and wrapping' }),
-    /** The position of the next picture to take; while a playlist entry is current, the panel takes it at its next fresh wake. */
+    /** The position of the next picture to take; while a playlist entry that shows it is current, the panel takes it when that entry comes around. */
     cursor: z.number().int(),
     /** When the playlist last took a picture; null when it never did since its last save. */
     lastTakenAt: z.string().nullable(),
@@ -410,12 +423,20 @@ export const PlaylistEntryInputSchema = z
   .refine((e) => e.type !== 'url' || !!e.url, { message: 'a url entry needs a URL to download its picture from', path: ['url'] })
   .openapi('PlaylistEntryInput')
 
-/** Changing a panel's whole playlist: the entries replace all there were, and the rotation starts over. */
+/** Changing a panel's whole playlist: its name (unique per panel) and its entries replace all there were, and its rotation starts over. */
 export const PlaylistInputSchema = z
   .object({
+    name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique per panel)', example: 'Kitchen' }),
     entries: z.array(PlaylistEntryInputSchema).max(MAX_PLAYLIST_ENTRIES),
   })
   .openapi('PlaylistInput')
+
+/** A new, empty playlist; add its entries right after (POST /api/panels/{id}/playlists/{playlistId}/entries). */
+export const PlaylistCreateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique per panel)', example: 'Kitchen' }),
+  })
+  .openapi('PlaylistCreate')
 
 export type PanelView = z.infer<typeof PanelSchema>
 export type AppState = z.infer<typeof AppStateSchema>
@@ -439,6 +460,7 @@ export type PlaylistEntryView = z.infer<typeof PlaylistEntrySchema>
 export type PlaylistPreview = z.infer<typeof PlaylistPreviewSchema>
 export type PlaylistInput = z.input<typeof PlaylistInputSchema>
 export type PlaylistEntryInput = z.input<typeof PlaylistEntryInputSchema>
+export type PlaylistCreate = z.input<typeof PlaylistCreateSchema>
 export type Showing = z.infer<typeof ShowingSchema>
 export type BatteryEstimateView = z.infer<typeof BatteryEstimateSchema>
 export type PanelActivity = z.infer<typeof PanelActivitySchema>

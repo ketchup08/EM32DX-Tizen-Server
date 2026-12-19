@@ -3,14 +3,14 @@ import type { RenderOptions } from '../render/index.js'
 import type { Downloads } from '../scheduler/timeline.js'
 import type { PlaylistRepo } from '../store/playlist-repo.js'
 import type { PictureLibrary } from '../pictures/library.js'
-import { playlistNext, type PlaylistEntry } from './model.js'
+import { playlistNext, type Playlist, type PlaylistEntry } from './model.js'
 
 /*
- * The playlist as the panel shows it: a playlist entry in the scheduler makes
- * the panel show the playlist — it advances when the playlist entry itself
- * comes around (its cron), on the next question whether that is a wake or a
- * poll, and other entries show in between, so the playlist pauses and picks
- * up where it left off. The url pictures it needs are dueDownloads' sibling:
+ * One of a panel's playlists as the panel shows it: a playlist entry in the
+ * scheduler picks a playlist — it advances when that entry itself comes
+ * around (its cron), on the next question whether that is a wake or a poll,
+ * and other entries show in between, so the playlist pauses and picks up
+ * where it left off. The url pictures it needs are dueDownloads' sibling:
  * `due` lists the one the next take will need, so the panel app fetches it
  * before answering.
  */
@@ -22,9 +22,9 @@ export class PlaylistRotation {
     private readonly clock: Clock,
   ) {}
 
-  /** Where the rotation is, and when it last took a picture — what the web UI shows with the next pictures. */
-  state(panelId: string): { cursor: number; lastTakenAt: string | null } {
-    return { cursor: this.repo.cursor(panelId), lastTakenAt: this.repo.lastTakenAt(panelId) }
+  /** The panel's playlists, oldest first (what the screen resolves a playlist entry's pick to). */
+  list(panelId: string): Playlist[] {
+    return this.repo.list(panelId)
   }
 
   /** The picture an entry brings right now: a stored one (image), or the url's last download; null when there is none. */
@@ -41,27 +41,28 @@ export class PlaylistRotation {
    * with its entry's options (over the scheduler entry's). Null for an empty
    * playlist, or when its picture is not there.
    */
-  peek(panelId: string, downloads: Downloads): { picture: string; options: RenderOptions } | null {
-    const entries = this.repo.get(panelId)
+  peek(playlistId: number, downloads: Downloads): { picture: string; options: RenderOptions } | null {
+    const playlist = this.repo.get(playlistId)
+    if (!playlist) return null
+    const entries = this.repo.entries(playlistId)
     if (entries.length === 0) return null
-    const cursor = this.repo.cursor(panelId)
-    const takenAt = this.repo.lastTakenAt(panelId)
-    const at = takenAt === null ? cursor : cursor - 1
+    const at = playlist.lastTakenAt === null ? playlist.cursor : playlist.cursor - 1
     const position = ((at % entries.length) + entries.length) % entries.length
     const entry = entries[position]!
-    const picture = this.pictureOf(panelId, entry, downloads)
+    const picture = this.pictureOf(playlist.panelId, entry, downloads)
     return picture === null ? null : { picture, options: entry.options }
   }
 
-  /** The next few pictures, starting at the cursor and wrapping (what the web UI's playlist shows). */
-  upcoming(panelId: string, downloads: Downloads, count: number): { entry: PlaylistEntry; picture: string | null }[] {
-    const entries = this.repo.get(panelId)
+  /** The next few pictures of the playlist, starting at the cursor and wrapping (what the web UI's playlist row shows). */
+  upcoming(playlistId: number, downloads: Downloads, count: number): { entry: PlaylistEntry; picture: string | null }[] {
+    const playlist = this.repo.get(playlistId)
+    if (!playlist) return []
+    const entries = this.repo.entries(playlistId)
     if (entries.length === 0) return []
-    const cursor = this.repo.cursor(panelId)
     const out: { entry: PlaylistEntry; picture: string | null }[] = []
     for (let i = 0; i < Math.min(count, entries.length); i++) {
-      const entry = entries[(cursor + i) % entries.length]!
-      out.push({ entry, picture: this.pictureOf(panelId, entry, downloads) })
+      const entry = entries[(playlist.cursor + i) % entries.length]!
+      out.push({ entry, picture: this.pictureOf(playlist.panelId, entry, downloads) })
     }
     return out
   }
@@ -72,15 +73,16 @@ export class PlaylistRotation {
    * downloaded before the playlist last came around to it (each time it comes
    * around, its picture is downloaded anew, as a scheduler url entry's is).
    */
-  due(panelId: string, downloads: Downloads, now: number): { url: string; forAt: number }[] {
-    const entries = this.repo.get(panelId)
-    const next = playlistNext(entries, this.repo.cursor(panelId))
+  due(playlistId: number, downloads: Downloads, now: number): { url: string; forAt: number }[] {
+    const playlist = this.repo.get(playlistId)
+    if (!playlist) return []
+    const entries = this.repo.entries(playlistId)
+    const next = playlistNext(entries, playlist.cursor)
     if (!next || next.entry.type !== 'url' || !next.entry.url) return []
     const url = next.entry.url
     const have = downloads.get(url)
     if (!have) return [{ url, forAt: now }]
-    const lastTaken = this.repo.lastTakenAt(panelId)
-    if (lastTaken && have.forAt < Date.parse(lastTaken)) return [{ url, forAt: now }]
+    if (playlist.lastTakenAt && have.forAt < Date.parse(playlist.lastTakenAt)) return [{ url, forAt: now }]
     return []
   }
 
@@ -95,19 +97,16 @@ export class PlaylistRotation {
    * comes around again. Null when the playlist has no picture at all (the
    * entry then shows the picture of the one before, or the default).
    */
-  take(
-    panelId: string,
-    downloads: Downloads,
-    at = this.clock.now(),
-  ): { entry: PlaylistEntry; picture: string } | null {
-    const entries = this.repo.get(panelId)
+  take(playlistId: number, downloads: Downloads, at = this.clock.now()): { entry: PlaylistEntry; picture: string } | null {
+    const playlist = this.repo.get(playlistId)
+    if (!playlist) return null
+    const entries = this.repo.entries(playlistId)
     if (entries.length === 0) return null
-    const cursor = this.repo.cursor(panelId)
     for (let i = 0; i < entries.length; i++) {
-      const position = (cursor + i) % entries.length
-      const picture = this.pictureOf(panelId, entries[position]!, downloads)
+      const position = (playlist.cursor + i) % entries.length
+      const picture = this.pictureOf(playlist.panelId, entries[position]!, downloads)
       if (picture === null) continue
-      this.repo.advance(panelId, (position + 1) % entries.length, at)
+      this.repo.advance(playlistId, (position + 1) % entries.length, at)
       return { entry: entries[position]!, picture }
     }
     return null

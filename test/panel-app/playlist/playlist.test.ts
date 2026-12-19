@@ -4,19 +4,19 @@ import { NoSuchEntry } from '../../../src/lib/panel-app/errors.js'
 import { playlistNext, type PlaylistEntry } from '../../../src/lib/panel-app/playlist/model.js'
 import { toIso } from '../../../src/lib/time.js'
 import { type Panel } from '../../../src/lib/panels/registry.js'
-import { BATTERY, JPEG, pictureIn, PNG, setup } from '../../helpers/panel-app.js'
+import { BATTERY, JPEG, picture, pictureIn, PNG, setup } from '../../helpers/panel-app.js'
 import { FakeClock } from '../../helpers/fake-clock.js'
 import { at } from '../../helpers/time.js'
 
 let ctx: Context
 let panel: Panel
 let cleanup: () => void
-// One fixed clock, so the playlist's stamps are exact.
+// One fixed clock, so the playlists' stamps are exact.
 const noon = () => at('2026-10-28T12:00')
 beforeEach(() => ({ ctx, panel, cleanup } = setup({ clock: new FakeClock(noon()) })))
 afterEach(() => cleanup())
 
-describe('the playlist', () => {
+describe('the playlists', () => {
   it('takes the next entry, wrapping around (playlistNext)', () => {
     const entries: PlaylistEntry[] = [0, 1, 2].map((i) => ({ id: i + 1, type: 'image', image: `f${i}`, url: null, options: {} }))
     expect(playlistNext([], 0)).toBeNull()
@@ -26,105 +26,163 @@ describe('the playlist', () => {
     expect(playlistNext(entries, 4)).toMatchObject({ entry: { id: 2 }, cursor: 2 })
   })
 
+  it('creates, renames (with a save) and removes playlists', () => {
+    const one = ctx.playlists.create(panel.id, 'One')
+    const two = ctx.playlists.create(panel.id, 'Two')
+    expect(one).toMatchObject({ panelId: panel.id, name: 'One', cursor: 0, lastTakenAt: null })
+    expect(ctx.playlists.list(panel.id).map((p) => p.name)).toEqual(['One', 'Two'])
+
+    const renamed = ctx.playlists.replace(panel.id, two.id, { name: 'Kitchen', entries: [] })
+    expect(renamed).toMatchObject({ id: two.id, name: 'Kitchen' })
+    expect(ctx.playlists.list(panel.id).map((p) => p.name)).toEqual(['One', 'Kitchen'])
+
+    ctx.playlists.remove(panel.id, one.id)
+    expect(ctx.playlists.list(panel.id).map((p) => p.name)).toEqual(['Kitchen'])
+    expect(() => ctx.playlists.remove(panel.id, one.id)).toThrow(NoSuchEntry)
+  })
+
   it('replaces, adds, changes and removes entries', () => {
-    ctx.playlists.replace(panel.id, { entries: [{ type: 'image', upload: 0 }, { type: 'url', url: 'http://example.com/b.jpg' }] }, [{ data: PNG, title: 'a' }])
+    const one = ctx.playlists.create(panel.id, 'One')
+    ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: [{ type: 'image', upload: 0 }, { type: 'url', url: 'http://example.com/b.jpg' }] }, [{ data: PNG, title: 'a' }])
     const stored = ctx.pictures.list(panel.id)[0]!
-    const [first, second] = ctx.playlists.get(panel.id)
+    const [first, second] = ctx.playlists.entries(one)
     expect(first).toMatchObject({ type: 'image', image: stored.fileId, url: null })
     expect(second).toMatchObject({ type: 'url', url: 'http://example.com/b.jpg', image: null })
 
     // Added at the end, with its new picture; changed in its place; removed.
-    const added = ctx.playlists.add(panel.id, { type: 'image', upload: 0 }, [{ data: JPEG, title: 'c' }])
-    expect(ctx.playlists.get(panel.id).map((e) => e.id)).toEqual([first.id, second.id, added.id])
-    ctx.playlists.change(panel.id, added.id, { type: 'url', url: 'https://example.com/c.png' })
-    expect(ctx.playlists.get(panel.id)[2]).toMatchObject({ id: added.id, type: 'url', url: 'https://example.com/c.png', image: null })
-    ctx.playlists.remove(panel.id, added.id)
-    expect(ctx.playlists.get(panel.id).map((e) => e.id)).toEqual([first.id, second.id])
-    expect(() => ctx.playlists.remove(panel.id, added.id)).toThrow(NoSuchEntry)
-    expect(() => ctx.playlists.change(panel.id, 999, { type: 'url', url: 'http://example.com/x' })).toThrow('no playlist entry 999')
+    const added = ctx.playlists.addEntry(panel.id, one.id, { type: 'image', upload: 0 }, [{ data: JPEG, title: 'c' }])
+    expect(ctx.playlists.entries(one).map((e) => e.id)).toEqual([first.id, second.id, added.id])
+    ctx.playlists.changeEntry(panel.id, one.id, added.id, { type: 'url', url: 'https://example.com/c.png' })
+    expect(ctx.playlists.entries(one)[2]).toMatchObject({ id: added.id, type: 'url', url: 'https://example.com/c.png', image: null })
+    ctx.playlists.removeEntry(panel.id, one.id, added.id)
+    expect(ctx.playlists.entries(one).map((e) => e.id)).toEqual([first.id, second.id])
+    expect(() => ctx.playlists.removeEntry(panel.id, one.id, added.id)).toThrow(NoSuchEntry)
+    expect(() => ctx.playlists.changeEntry(panel.id, one.id, 999, { type: 'url', url: 'http://example.com/x' })).toThrow('no playlist entry 999')
   })
 
   it('refuses entries without a picture or a URL, and too many', () => {
-    expect(() => ctx.playlists.replace(panel.id, { entries: [{ type: 'image', image: null }] })).toThrow('entry 1: a picture entry needs a picture')
-    expect(() => ctx.playlists.add(panel.id, { type: 'url', url: 'ftp://example.com/x' })).toThrow('the entry: only http and https URLs')
-    expect(() => ctx.playlists.add(panel.id, { type: 'url', url: null })).toThrow('a url entry needs a URL')
+    const one = ctx.playlists.create(panel.id, 'One')
+    expect(() => ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: [{ type: 'image', image: null }] })).toThrow('entry 1: a picture entry needs a picture')
+    expect(() => ctx.playlists.addEntry(panel.id, one.id, { type: 'url', url: 'ftp://example.com/x' })).toThrow('the entry: only http and https URLs')
+    expect(() => ctx.playlists.addEntry(panel.id, one.id, { type: 'url', url: null })).toThrow('a url entry needs a URL')
     const many = Array.from({ length: 25 }, () => ({ type: 'url' as const, url: 'http://example.com/x' }))
-    expect(() => ctx.playlists.replace(panel.id, { entries: many })).toThrow('at most 24 entries')
-    expect(ctx.playlists.get(panel.id)).toEqual([])
+    expect(() => ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: many })).toThrow('at most 24 entries')
+    expect(ctx.playlists.entries(one)).toEqual([])
   })
 
-  it('takes the next picture at a fresh wake, moving the cursor on', () => {
-    // An empty playlist takes nothing.
-    expect(ctx.playlistRotation.take(panel.id, new Map())).toBeNull()
+  it('refuses blank, taken and too-long names, and too many playlists', () => {
+    ctx.playlists.create(panel.id, 'One')
+    expect(() => ctx.playlists.create(panel.id, '  ')).toThrow('a playlist needs a name')
+    expect(() => ctx.playlists.create(panel.id, 'one')).toThrow('a playlist named one already exists')
+    expect(() => ctx.playlists.create(panel.id, 'x'.repeat(41))).toThrow('a playlist name of at most 40 characters')
+    for (let i = 0; i < 7; i++) ctx.playlists.create(panel.id, `P${i}`) // One plus seven: eight, the most.
+    expect(() => ctx.playlists.create(panel.id, 'P8')).toThrow('at most 8 playlists')
+    expect(ctx.playlists.list(panel.id)).toHaveLength(8)
+  })
 
-    ctx.playlists.replace(panel.id, { entries: [{ type: 'image', upload: 0 }, { type: 'image', upload: 0 }] }, [
-      { data: PNG, title: 'a' },
-      { data: JPEG, title: 'b' },
+  it('each playlist rotates on its own, from its own cursor', async () => {
+    const one = ctx.playlists.create(panel.id, 'One')
+    // An empty playlist takes nothing.
+    expect(ctx.playlistRotation.take(one.id, new Map())).toBeNull()
+    const two = ctx.playlists.create(panel.id, 'Two')
+    ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: [{ type: 'image', upload: 0 }, { type: 'image', upload: 0 }] }, [
+      { data: await picture(64, 32, '#3a6'), title: 'a1' },
+      { data: await picture(64, 32, '#a36'), title: 'b1' },
     ])
-    const [first, second] = ctx.playlists.get(panel.id)
+    ctx.playlists.replace(panel.id, two.id, { name: 'Two', entries: [{ type: 'image', upload: 0 }] }, [{ data: await picture(64, 32, '#63a'), title: 'a2' }])
+    const [first, second] = ctx.playlists.entries(one)
+    const a2 = ctx.playlists.entries(two)[0]!
 
     // Nothing taken yet: the peek shows the first picture, with its options.
-    expect(ctx.playlistRotation.peek(panel.id, new Map())).toEqual({ picture: first.image, options: first.options })
+    expect(ctx.playlistRotation.peek(one.id, new Map())).toEqual({ picture: first.image, options: first.options })
 
     // The first take: the first picture, the cursor moves on, the take is stamped.
-    const taken = ctx.playlistRotation.take(panel.id, new Map(), noon())
+    const taken = ctx.playlistRotation.take(one.id, new Map(), noon())
     expect(taken).toMatchObject({ picture: first.image, entry: { id: first.id } })
-    expect(ctx.playlistRotation.state(panel.id)).toMatchObject({ cursor: 1, lastTakenAt: toIso(noon()) })
+    expect(ctx.playlists.get(panel.id, one.id)).toMatchObject({ cursor: 1, lastTakenAt: toIso(noon()) })
+    // The other playlist is untouched.
+    expect(ctx.playlists.get(panel.id, two.id)).toMatchObject({ cursor: 0, lastTakenAt: null })
+    expect(ctx.playlistRotation.peek(two.id, new Map())).toEqual({ picture: a2.image, options: a2.options })
+
     // The peek keeps showing the picture taken last.
-    expect(ctx.playlistRotation.peek(panel.id, new Map())).toEqual({ picture: first.image, options: first.options })
+    expect(ctx.playlistRotation.peek(one.id, new Map())).toEqual({ picture: first.image, options: first.options })
 
     // The next take wraps the second picture; the cursor wraps to 0.
-    expect(ctx.playlistRotation.take(panel.id, new Map(), noon() + 3_600_000)).toMatchObject({
+    expect(ctx.playlistRotation.take(one.id, new Map(), noon() + 3_600_000)).toMatchObject({
       picture: second.image,
       entry: { id: second.id },
     })
-    expect(ctx.playlistRotation.state(panel.id)).toMatchObject({ cursor: 0, lastTakenAt: toIso(noon() + 3_600_000) })
-    expect(ctx.playlistRotation.peek(panel.id, new Map())).toEqual({ picture: second.image, options: second.options })
+    expect(ctx.playlists.get(panel.id, one.id)).toMatchObject({ cursor: 0, lastTakenAt: toIso(noon() + 3_600_000) })
+    expect(ctx.playlistRotation.peek(one.id, new Map())).toEqual({ picture: second.image, options: second.options })
   })
 
   it('lists the url picture the next take needs, and downloads it anew each time around', () => {
-    ctx.playlists.replace(panel.id, { entries: [{ type: 'url', url: 'http://example.com/a.jpg' }] })
+    const one = ctx.playlists.create(panel.id, 'One')
+    ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: [{ type: 'url', url: 'http://example.com/a.jpg' }] })
     // Not downloaded yet: due.
-    expect(ctx.playlistRotation.due(panel.id, new Map(), noon())).toEqual([{ url: 'http://example.com/a.jpg', forAt: noon() }])
+    expect(ctx.playlistRotation.due(one.id, new Map(), noon())).toEqual([{ url: 'http://example.com/a.jpg', forAt: noon() }])
     // Downloaded after the playlist last took: not due.
     const fresh = new Map([['http://example.com/a.jpg', { fileId: 'f1', forAt: noon() + 1 }]])
-    expect(ctx.playlistRotation.due(panel.id, fresh, noon())).toEqual([])
+    expect(ctx.playlistRotation.due(one.id, fresh, noon())).toEqual([])
     // Downloaded before the last take: due anew when it comes around again.
     const stale = new Map([['http://example.com/a.jpg', { fileId: 'f1', forAt: noon() - 1 }]])
-    ctx.playlistRotation.take(panel.id, stale, noon())
-    expect(ctx.playlistRotation.due(panel.id, stale, noon() + 1)).toEqual([{ url: 'http://example.com/a.jpg', forAt: noon() + 1 }])
+    ctx.playlistRotation.take(one.id, stale, noon())
+    expect(ctx.playlistRotation.due(one.id, stale, noon() + 1)).toEqual([{ url: 'http://example.com/a.jpg', forAt: noon() + 1 }])
   })
 
-  it('the playlist advances when its entry comes around, not on a wake alone', () => {
-    ctx.playlists.replace(panel.id, { entries: [{ type: 'image', upload: 0 }, { type: 'image', upload: 0 }] }, [
-      { data: PNG, title: 'a' },
-      { data: JPEG, title: 'b' },
+  it('a scheduler entry shows the playlist it picks, and it advances when the entry comes around', async () => {
+    const one = ctx.playlists.create(panel.id, 'One')
+    const two = ctx.playlists.create(panel.id, 'Two')
+    ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: [{ type: 'image', upload: 0 }, { type: 'image', upload: 0 }] }, [
+      { data: await picture(64, 32, '#3a6'), title: 'a1' },
+      { data: await picture(64, 32, '#a36'), title: 'b1' },
     ])
-    const [first, second] = ctx.playlists.get(panel.id)
-    ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'playlist', cron: '* * * * *' }] })
+    ctx.playlists.replace(panel.id, two.id, { name: 'Two', entries: [{ type: 'image', upload: 0 }, { type: 'image', upload: 0 }] }, [
+      { data: await picture(64, 32, '#63a'), title: 'a2' },
+      { data: await picture(64, 32, '#36a'), title: 'b2' },
+    ])
+    const [firstTwo, secondTwo] = ctx.playlists.entries(two)
+    ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'playlist', cron: '* * * * *', playlist: two.id }] })
 
-    // A fresh wake takes the first picture (nothing taken yet).
+    // A fresh wake takes the picked playlist's first picture (nothing taken yet).
     const firstAnswer = ctx.conversation.answer(panel, BATTERY, noon())
-    expect(pictureIn(firstAnswer)).toBe(first.image)
-    expect(ctx.playlistRotation.state(panel.id)).toMatchObject({ cursor: 1 })
+    expect(pictureIn(firstAnswer)).toBe(firstTwo.image)
+    expect(ctx.playlists.get(panel.id, two.id)).toMatchObject({ cursor: 1 })
+    // The other playlist stays where it is.
+    expect(ctx.playlists.get(panel.id, one.id)).toMatchObject({ cursor: 0, lastTakenAt: null })
 
     // A poll in the same minute: the playlist entry has not come around again — no take, the picture stays.
     const sameMinute = ctx.conversation.answer(panel, { ...BATTERY, reason: 'poll' }, noon() + 30_000)
-    expect(pictureIn(sameMinute)).toBe(first.image)
-    expect(ctx.playlistRotation.state(panel.id)).toMatchObject({ cursor: 1 })
+    expect(pictureIn(sameMinute)).toBe(firstTwo.image)
+    expect(ctx.playlists.get(panel.id, two.id)).toMatchObject({ cursor: 1 })
 
-    // A poll after the entry's next minute: it has come around — the next picture, on a poll (not a wake).
+    // A poll after the entry's next minute: the picked playlist's next picture, on a poll (not a wake).
     const nextMinute = ctx.conversation.answer(panel, { ...BATTERY, reason: 'poll' }, noon() + 60_000)
-    expect(pictureIn(nextMinute)).toBe(second.image)
-    expect(ctx.playlistRotation.state(panel.id)).toMatchObject({ cursor: 0 })
+    expect(pictureIn(nextMinute)).toBe(secondTwo.image)
+    expect(ctx.playlists.get(panel.id, two.id)).toMatchObject({ cursor: 0 })
   })
 
-  it('keeps the pictures the playlist uses, and prunes them once they go', () => {
-    ctx.playlists.replace(panel.id, { entries: [{ type: 'image', upload: 0 }] }, [{ data: PNG, title: 'a' }])
-    // The scheduler shows its default; the playlist's picture stays.
-    expect(ctx.pictures.list(panel.id).map((i) => i.title)).toEqual(['a'])
-    // Removed from the playlist: pruned at once.
-    ctx.playlists.remove(panel.id, ctx.playlists.get(panel.id)[0]!.id)
-    expect(ctx.pictures.list(panel.id)).toEqual([])
+  it("a scheduler playlist entry picks one of the panel's playlists", () => {
+    const one = ctx.playlists.create(panel.id, 'One')
+    expect(() => ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'playlist', cron: '* * * * *', playlist: 999 }] })).toThrow(
+      'entry 1: no playlist 999 on this panel',
+    )
+    ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'playlist', cron: '* * * * *', playlist: one.id }] })
+    expect(ctx.schedulers.get(panel.id).entries[0]).toMatchObject({ type: 'playlist', playlist: one.id })
+    // Removed with the playlist: the entry picks none again (the panel's first).
+    ctx.playlists.remove(panel.id, one.id)
+    expect(ctx.schedulers.get(panel.id).entries[0]).toMatchObject({ type: 'playlist', playlist: null })
+  })
+
+  it('keeps the pictures the playlists use, and prunes them once they go', async () => {
+    const one = ctx.playlists.create(panel.id, 'One')
+    const two = ctx.playlists.create(panel.id, 'Two')
+    ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: [{ type: 'image', upload: 0 }] }, [{ data: await picture(64, 32, '#3a6'), title: 'a' }])
+    ctx.playlists.replace(panel.id, two.id, { name: 'Two', entries: [{ type: 'image', upload: 0 }] }, [{ data: await picture(64, 32, '#a36'), title: 'b' }])
+    // The scheduler shows its default; both playlists' pictures stay.
+    expect(ctx.pictures.list(panel.id).map((i) => i.title).sort()).toEqual(['a', 'b'])
+    // The playlist removed: its picture is pruned at once, the other playlist's stays.
+    ctx.playlists.remove(panel.id, one.id)
+    expect(ctx.pictures.list(panel.id).map((i) => i.title)).toEqual(['b'])
   })
 })

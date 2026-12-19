@@ -25,6 +25,7 @@ export class SchedulerRepo {
         cron: schedulerEntries.cron,
         image: schedulerEntries.image,
         url: schedulerEntries.url,
+        playlist: schedulerEntries.playlist,
         options: schedulerEntries.options,
         setAt: schedulerEntries.setAt,
       })
@@ -87,5 +88,5 @@ export class SchedulerRepo {
 
 /** An entry's columns (its id, position and panel aside; `takenAt` is the followed copy's, never stored here). */
 function columns(e: Omit<SchedulerEntry, 'id'>) {
-  return { type: e.type, cron: e.cron, image: e.image, url: e.url, setAt: e.setAt, options: e.options }
+  return { type: e.type, cron: e.cron, image: e.image, url: e.url, playlist: e.playlist, setAt: e.setAt, options: e.options }
 }

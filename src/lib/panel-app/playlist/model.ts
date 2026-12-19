@@ -1,9 +1,9 @@
 import { readEntryOptions, type RenderOptions } from '../render/index.js'
 
 /*
- * A panel's playlist: the pictures it rotates through, in order. A playlist
- * entry in the scheduler shows the playlist — when that entry comes around
- * (its cron), the panel takes the playlist's next picture on the next
+ * A panel's playlists: the pictures each rotates through, in order. A
+ * playlist entry in the scheduler picks one of them — when that entry comes
+ * around (its cron), the panel takes the playlist's next picture on the next
  * question, wake or poll, and waking alone does not advance it — so other
  * entries (another picture, a url, a now entry) show in between, and the
  * playlist picks up where it left off. Each entry is a
@@ -15,8 +15,25 @@ import { readEntryOptions, type RenderOptions } from '../render/index.js'
 /** How many entries a playlist may have (as the scheduler's MAX_ENTRIES). */
 export const MAX_PLAYLIST_ENTRIES = 24
 
+/** How many playlists a panel may have. */
+export const MAX_PLAYLISTS = 8
+
+/** The longest a playlist's name may be. */
+export const MAX_PLAYLIST_NAME = 40
+
 /** Where a playlist entry's picture comes from: a stored one (image), or one downloaded from a URL (url). */
 export const PLAYLIST_TYPES = ['image', 'url'] as const
+
+/** A panel's playlist: what it is called, and where its rotation is (playlist_entries below). */
+export interface Playlist {
+  id: number
+  panelId: string
+  name: string
+  /** The position of the next picture to take, wrapping around the entries. */
+  cursor: number
+  /** When the playlist last took a picture; null: none since it was created or last saved. */
+  lastTakenAt: string | null
+}
 
 /** One entry of the playlist: where its picture comes from, and how it is shown. */
 export interface PlaylistEntry {
@@ -44,4 +61,14 @@ export function playlistNext(entries: PlaylistEntry[], cursor: number): { entry:
   if (entries.length === 0) return null
   const position = ((cursor % entries.length) + entries.length) % entries.length
   return { entry: entries[position]!, cursor: (position + 1) % entries.length }
+}
+/**
+ * The playlist a scheduler playlist entry shows, among the panel's
+ * `playlists` (oldest first): the one it picks, or the first when it picks
+ * none — or one that is gone (the copy of the scheduler the panel follows may
+ * still name a removed playlist). Null when the panel has no playlist.
+ */
+export function pickedPlaylist(playlists: readonly { id: number }[], picked: number | null): number | null {
+  if (picked !== null && playlists.some((p) => p.id === picked)) return picked
+  return playlists[0]?.id ?? null
 }

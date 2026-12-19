@@ -18,11 +18,12 @@ import { readEntryOptions, type RenderOptions } from '../render/index.js'
  *   anew each time the entry comes (at the panel's first question for it),
  *   so it can be a different one every time. Until the first download it
  *   shows nothing; a download that fails keeps the picture of the one before.
- * - `playlist`: at the times its cron expression names it shows the panel's
- *   playlist (playlist/model.ts), taking its next picture when it comes
- *   around — not on waking alone — so other entries show in between, and
- *   the playlist goes on where it left off. It has no picture
- *   of its own; its render options say how the playlist's pictures are shown.
+ * - `playlist`: at the times its cron expression names it shows one of the
+ *   panel's playlists (`playlist`, its id; the panel's first when null —
+ *   playlist/model.ts), taking its next picture when it comes around — not
+ *   on waking alone — so other entries show in between, and the playlist
+ *   goes on where it left off. It has no picture of its own; its render
+ *   options say how the playlist's pictures are shown.
  * - `wake`: at its times the panel only wakes, to take a new scheduler or
  *   picture.
  * - `now`: no time; a picture to show from the panel's next wake (`takenAt`,
@@ -60,6 +61,8 @@ export interface SchedulerEntry {
   image: string | null
   /** Where a url entry downloads its picture from; null for the others. */
   url: string | null
+  /** The playlist a playlist entry shows (its id); null for the others, and for a playlist entry that shows the panel's first. */
+  playlist: number | null
   /** When a now entry was set; null for the others. */
   setAt: string | null
   /** When the panel took a now entry (in the copy the panel follows; null in the configured scheduler). */
@@ -75,11 +78,11 @@ export interface Scheduler {
 
 /** A new panel: deep sleep, waking every morning at 07:00 (a picture entry needs a picture). */
 export function defaultScheduler(): Scheduler {
-  return { standby: 'deep', entries: [{ id: 0, type: 'wake', cron: '0 7 * * *', image: null, url: null, setAt: null, takenAt: null, options: {} }] }
+  return { standby: 'deep', entries: [{ id: 0, type: 'wake', cron: '0 7 * * *', image: null, url: null, playlist: null, setAt: null, takenAt: null, options: {} }] }
 }
 
 /** An entry as stored: an older copy may lack fields, its options may be loose. */
-type StoredEntry = Omit<SchedulerEntry, 'url' | 'options'> & { url?: string | null; options?: unknown }
+type StoredEntry = Omit<SchedulerEntry, 'url' | 'playlist' | 'options'> & { url?: string | null; playlist?: number | null; options?: unknown }
 
 /** A scheduler as stored, filled in where an older copy lacks a field. */
 export function normalizeScheduler(s: { standby: Standby; entries: StoredEntry[] }): Scheduler {
@@ -91,6 +94,7 @@ export function normalizeScheduler(s: { standby: Standby; entries: StoredEntry[]
       cron: e.cron ?? null,
       image: e.image ?? null,
       url: e.url ?? null,
+      playlist: e.playlist ?? null,
       setAt: e.setAt ?? null,
       takenAt: e.takenAt ?? null,
       options: readEntryOptions(e.options),

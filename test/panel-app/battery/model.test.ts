@@ -42,6 +42,7 @@ const entry = (type: EntryType, cron: string) => ({
   cron,
   image: type === 'image' ? 'abcdef0123456789' : null,
   url: null,
+  playlist: null,
   options: {},
   setAt: null,
   takenAt: null,

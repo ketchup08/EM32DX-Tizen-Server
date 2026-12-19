@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { reactive, watch } from 'vue'
-import type { ImageInfo, RenderOptions, SchedulerInput, SchedulerView, UrlPicture } from '../api'
+import type { ImageInfo, Playlist, RenderOptions, SchedulerInput, SchedulerView, UrlPicture } from '../api'
 import { type Picture, pictureOf } from '../picture'
 import { layered, showRaw } from '../render-options'
 import PictureEditor from './PictureEditor.vue'
@@ -12,14 +12,17 @@ import RenderOptionsForm from './RenderOptionsForm.vue'
  * times stored as cron expressions; the form shows the usual ones ("at 07:00
  * on these days") as a time and weekdays and writes them back as cron, and
  * any other one as its cron text. A url entry downloads its picture anew
- * each time it comes. A playlist entry shows the playlist's pictures, a new
- * one when it comes around (while it is current). A now entry (at most one) has
+ * each time it comes. A playlist entry shows the pictures of the playlist it
+ * picks (the panel's first when none), a new one when it comes around
+ * (while it is current). A now entry (at most one) has
  * no time: its picture shows from the panel's next wake until the next
  * picture entry.
  */
 const props = defineProps<{
   panelId: string
   scheduler: SchedulerView
+  /** The panel's playlists, oldest first: what a playlist entry picks from. */
+  playlists: Playlist[]
   images: ImageInfo[]
   urlPictures: UrlPicture[]
   busy: boolean
@@ -38,6 +41,8 @@ interface Row {
   picture: Picture
   /** A url entry's URL. */
   url: string
+  /** The playlist a playlist entry picks (its id); null: the panel's first. */
+  playlist: number | null
   /** Shown as a time and weekdays (false: as cron text). */
   simple: boolean
   time: string
@@ -59,9 +64,9 @@ type Shown = { image?: string | null; url?: string | null; options?: RenderOptio
 
 
 /** "M H * * D" with single numbers for M and H: a time on some weekdays. A now entry gets 07:00 should it become a timed one. */
-function toRow(entry: Shown & { type: EntryType; cron?: string | null }): Row {
+function toRow(entry: Shown & { type: EntryType; cron?: string | null; playlist?: number | null }): Row {
   const cron = entry.cron ?? '0 7 * * *'
-  const base = { type: entry.type, cron, picture: pictureOf(entry), url: entry.url ?? '' }
+  const base = { type: entry.type, cron, picture: pictureOf(entry), url: entry.url ?? '', playlist: entry.playlist ?? null }
   const m = /^(\d{1,2}) (\d{1,2}) \* \* (\*|[0-7](?:,[0-7])*)$/.exec(cron)
   if (!m || Number(m[1]) > 59 || Number(m[2]) > 23) return { ...base, simple: false, time: '07:00', days: ALL_DAYS }
   const days = m[3] === '*' ? ALL_DAYS : [...new Set(m[3]!.split(',').map((d) => Number(d) % 7))]
@@ -117,7 +122,7 @@ function save() {
     if (r.type === 'now') return { type: r.type, ...send(r.picture) }
     const entry = { type: r.type, cron: cronOf(r) }
     if (r.type === 'url') return { ...entry, url: r.url.trim(), options: r.picture.options }
-    if (r.type === 'playlist') return { ...entry, image: null, options: r.picture.options }
+    if (r.type === 'playlist') return { ...entry, image: null, playlist: r.playlist, options: r.picture.options }
     return r.type === 'image' ? { ...entry, ...send(r.picture) } : { ...entry, image: null }
   })
   emit('save', { standby: form.standby, entries }, files)
@@ -184,6 +189,10 @@ function save() {
             <RenderOptionsForm v-model="row.picture.options" level="entry" :below="[panelOptions]" />
           </div>
           <div v-else-if="row.type === 'playlist'" class="url">
+            <select v-model="row.playlist" title="The playlist this entry shows">
+              <option :value="null">{{ playlists[0] ? `The first (${playlists[0].name})` : 'The first playlist (none yet)' }}</option>
+              <option v-for="p in playlists" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </select>
             <span class="hint">Shows the playlist's pictures (a new one when this entry comes around).</span>
             <RenderOptionsForm v-model="row.picture.options" level="entry" :below="[panelOptions]" />
           </div>

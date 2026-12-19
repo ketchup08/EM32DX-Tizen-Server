@@ -51,8 +51,8 @@ export interface TimelineInput {
   hasPicture: (fileId: string) => boolean
   /** url → its last download: a url entry not downloaded yet does not count. */
   downloads: Downloads
-  /** The playlist a playlist entry shows: the picture (taken when the entry comes around, else the one showing) and its entry's options, over the entry's. A playlist entry without a picture does not count. */
-  playlist: { picture: string | null; options: RenderOptions }
+  /** The playlist a playlist entry shows, by the entry: the picture (taken when the entry comes around, else the one showing) and its entry's options, over the entry's. A playlist entry without a picture does not count. */
+  playlistOf: (entry: SchedulerEntry) => { picture: string | null; options: RenderOptions }
   sleep: Timings['sleep']
 }
 
@@ -120,7 +120,8 @@ function pictureAt(input: TimelineInput, window: number, early: number): Current
   }
   const entries = scheduler.entries.flatMap((e) => {
     if (e.type === 'playlist') {
-      return input.playlist.picture ? [{ ...e, image: input.playlist.picture, options: layeredOptions(e.options, input.playlist.options) }] : []
+      const playlist = input.playlistOf(e)
+      return playlist.picture ? [{ ...e, image: playlist.picture, options: layeredOptions(e.options, playlist.options) }] : []
     }
     const fileId = e.type === 'image' ? e.image : e.type === 'url' && e.url ? (input.downloads.get(e.url)?.fileId ?? null) : null
     return fileId ? [{ ...e, image: fileId }] : []

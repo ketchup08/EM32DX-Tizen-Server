@@ -8,11 +8,12 @@ import type { UrlPictureRepo } from '../store/url-picture-repo.js'
 
 /**
  * Removes what no scheduler or playlist uses any more: pictures neither the
- * configured scheduler, nor the one the panel still follows, nor the playlist
- * shows, url downloads for urls no entry has, and rendered copies the panel
- * is not given any more (RenderSpecs.inUse: also a picture in another
- * presentation, or before its room's light changed). After every change that
- * may leave some unused (the events it follows are wired in panelApp()).
+ * configured scheduler, nor the one the panel still follows, nor the
+ * playlists show, url downloads for urls no entry has, and rendered copies
+ * the panel is not given any more (RenderSpecs.inUse: also a picture in
+ * another presentation, or before its room's light changed). After every
+ * change that may leave some unused (the events it follows are wired in
+ * panelApp()).
  */
 export class PicturePruner {
   constructor(
@@ -28,7 +29,7 @@ export class PicturePruner {
   prune(panelId: string): void {
     const schedulers = [this.schedulers.get(panelId), this.states.get(panelId).scheduler]
     // Downloads for urls no entry has any more go first; their pictures with them.
-    const entries = [...schedulers.flatMap((s) => s?.entries ?? []), ...this.playlists.get(panelId)]
+    const entries = [...schedulers.flatMap((s) => s?.entries ?? []), ...this.playlists.entriesOfPanel(panelId)]
     const urls = new Set(entries.flatMap((e) => (e.type === 'url' && e.url ? [e.url] : [])))
     this.downloads.keepOnly(panelId, urls)
     // What is left shows; renders the panel may be given stay.

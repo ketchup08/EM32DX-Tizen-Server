@@ -3,8 +3,9 @@ import type { Panel } from '../../panels/registry.js'
 import type { PictureLibrary } from './library.js'
 import { FILL_OPTIONS, type RenderOptions } from '../render/index.js'
 import { renderName, SCREEN, type ScreenSize, specOf } from './render-specs.js'
-import type { Scheduler } from '../scheduler/model.js'
+import type { Scheduler, SchedulerEntry } from '../scheduler/model.js'
 import { lastOccurrence } from '../scheduler/model.js'
+import { pickedPlaylist } from '../playlist/model.js'
 import { type Current, evaluate, type Timeline } from '../scheduler/timeline.js'
 import type { Timings } from '../timings.js'
 import type { PlaylistRotation } from '../playlist/rotation.js'
@@ -44,7 +45,17 @@ export class PanelScreen {
     const shownAs = (pick: Current): RenderOptions => (pick.from === 'default' ? FILL_OPTIONS : pick.entry.options)
     const nameOf = (pick: Current): string => renderName(specOf(panel, imageOf(pick).fileId, shownAs(pick), size))
     const downloads = this.downloads.downloaded(panel.id)
-    const withPlaylist = (playlist: { picture: string | null; options: RenderOptions }) =>
+    // Each playlist entry shows the playlist it picked (its `playlist` id), or
+    // the panel's first when it picked none or one that is gone; every
+    // playlist keeps its own cursor, so they go on independently of one another.
+    const playlists = this.playlistRotation.list(panel.id)
+    const pickOf = (entry: SchedulerEntry): number | null => pickedPlaylist(playlists, entry.playlist)
+    const none = { picture: null, options: {} }
+    const playlistOf = (entry: SchedulerEntry): { picture: string | null; options: RenderOptions } => {
+      const id = pickOf(entry)
+      return (id !== null && this.playlistRotation.peek(id, downloads)) || none
+    }
+    const evaluateNow = () =>
       evaluate({
         scheduler,
         now,
@@ -53,24 +64,25 @@ export class PanelScreen {
         nameOf,
         hasPicture: (fileId) => images.has(fileId),
         downloads,
-        playlist,
+        playlistOf,
         sleep: this.timings,
       })
     // A playlist entry shows the playlist's picture, and advances only when the
     // playlist entry itself has come around — a new occurrence since the last
     // take — whether the panel woke or merely polled. Waking alone does not:
     // the picture changes with the scheduler event, not with the panel waking.
-    let playlist = this.playlistRotation.peek(panel.id, downloads) ?? { picture: null, options: {} }
-    let timeline = withPlaylist(playlist)
+    let timeline = evaluateNow()
     const current = timeline.current
     if (current.from !== 'default' && current.entry.type === 'playlist') {
-      const came = lastOccurrence(scheduler, now, 0, ['playlist'])
-      const takenAt = this.playlistRotation.state(panel.id).lastTakenAt
-      if (came && (takenAt === null || came.at > Date.parse(takenAt))) {
-        const taken = this.playlistRotation.take(panel.id, downloads, came.at)
-        if (taken) {
-          playlist = { picture: taken.picture, options: taken.entry.options }
-          timeline = withPlaylist(playlist)
+      const id = pickOf(current.entry)
+      const playlist = playlists.find((p) => p.id === id)
+      if (playlist) {
+        // When this entry last came — not another playlist entry, which may pick another playlist.
+        const came = lastOccurrence({ ...scheduler, entries: [current.entry] }, now, 0, ['playlist'])
+        const takenAt = playlist.lastTakenAt
+        if (came && (takenAt === null || came.at > Date.parse(takenAt))) {
+          const taken = this.playlistRotation.take(playlist.id, downloads, came.at)
+          if (taken) timeline = evaluateNow()
         }
       }
     }

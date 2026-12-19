@@ -94,7 +94,7 @@ describe('/api/panels', () => {
 
   it('sets the scheduler, in order, and refuses an impossible one', async () => {
     const panel = await addPanel()
-    const plain = { image: null, url: null, options: {}, setAt: null, takenAt: null }
+    const plain = { image: null, url: null, playlist: null, options: {}, setAt: null, takenAt: null }
     const scheduler = {
       standby: 'wifi',
       entries: [
@@ -246,9 +246,13 @@ describe('/api/panels', () => {
     expect((await json('POST', '/api/panels/nope/scheduler/entries', { type: 'wake', cron: '0 7 * * *' })).status).toBe(404)
   })
 
-  it('saves the playlist with its pictures in one step, and adds, changes and removes single entries', async () => {
+  it('saves a playlist with its pictures in one step, and adds, changes and removes single entries', async () => {
     const panel = await addPanel()
-    const base = `/api/panels/${panel.id}/playlist`
+    const created = await app.request(`/api/panels/${panel.id}/playlists`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Kitchen' }) })
+    expect(created.status).toBe(201)
+    const playlist = (await created.json()) as { id: number; name: string; entries: unknown[] }
+    expect(playlist).toMatchObject({ name: 'Kitchen', entries: [] })
+    const base = `/api/panels/${panel.id}/playlists/${playlist.id}`
     const json = (method: string, path: string, body: unknown) =>
       app.request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const multipart = (method: string, path: string, field: string, entry: unknown, picture?: File) => {
@@ -259,6 +263,8 @@ describe('/api/panels', () => {
     }
     const png = new File([Buffer.from('89504e470d0a1a0a', 'hex')], 'a.png', { type: 'image/png' })
     type PlaylistBody = {
+      id: number
+      name: string
       entries: { id: number; type: string; image: string | null; url: string | null }[]
       next: { entry: { id: number }; picture: string | null }[]
       cursor: number
@@ -266,7 +272,7 @@ describe('/api/panels', () => {
     }
 
     // The whole playlist, with a new picture in the same request: the first entry shows it.
-    const saved = (await multipart('PUT', base, 'playlist', { entries: [{ type: 'image', upload: 0 }, { type: 'url', url: 'https://example.com/b.jpg' }] }, png)).json() as Promise<PlaylistBody>
+    const saved = (await multipart('PUT', base, 'playlist', { name: 'Kitchen', entries: [{ type: 'image', upload: 0 }, { type: 'url', url: 'https://example.com/b.jpg' }] }, png)).json() as Promise<PlaylistBody>
     const whole = await saved
     expect(whole.entries).toMatchObject([
       { type: 'image', image: expect.any(String) },
@@ -276,10 +282,11 @@ describe('/api/panels', () => {
     expect(whole.cursor).toBe(0)
     expect(whole.lastTakenAt).toBeNull() // nothing taken yet since the save
 
-    // Reading it back: the same shape, with as many next pictures as asked for.
-    const read = (await (await app.request(`${base}?count=1`)).json()) as PlaylistBody
-    expect(read.entries.map((e) => e.type)).toEqual(['image', 'url'])
-    expect(read.next).toHaveLength(1)
+    // Reading it back among the panel's playlists: the same shape, with as many next pictures as asked for.
+    const { playlists } = (await (await app.request(`/api/panels/${panel.id}/playlists?count=1`)).json()) as { playlists: PlaylistBody[] }
+    expect(playlists).toHaveLength(1)
+    expect(playlists[0]!.entries.map((e) => e.type)).toEqual(['image', 'url'])
+    expect(playlists[0]!.next).toHaveLength(1)
 
     // Single entries: added at the end with a picture sent along, changed in their place, removed.
     const added = await multipart('POST', `${base}/entries`, 'entry', { type: 'image', upload: 0 }, png)
@@ -294,11 +301,48 @@ describe('/api/panels', () => {
     expect((await json('PUT', `${base}/entries/999`, { type: 'url', url: 'https://example.com/c.jpg' })).status).toBe(404)
 
     // The impossible ones: no picture, a URL to nowhere, a kind the playlist does not take.
-    expect((await json('PUT', base, { entries: [{ type: 'image', image: null }] })).status).toBe(422)
+    expect((await json('PUT', base, { name: 'Kitchen', entries: [{ type: 'image', image: null }] })).status).toBe(422)
+    expect((await json('PUT', base, { entries: [] })).status).toBe(422) // no name
     expect((await json('POST', `${base}/entries`, { type: 'image' })).status).toBe(422) // no picture at all
     expect((await json('POST', `${base}/entries`, { type: 'url', url: 'ftp://example.com/x' })).status).toBe(422)
     expect((await json('POST', `${base}/entries`, { type: 'wake', cron: '0 7 * * *' })).status).toBe(422) // not a picture kind
-    expect((await app.request('/api/panels/nope/playlist')).status).toBe(404)
+    expect((await app.request('/api/panels/nope/playlists')).status).toBe(404)
+    expect((await json('PUT', `/api/panels/${panel.id}/playlists/999`, { name: 'X', entries: [] })).status).toBe(404)
+  })
+
+  it("keeps each panel's playlists to itself, with names unique per panel", async () => {
+    const [a, b] = [await addPanel(), await addPanel()]
+    const json = (method: string, path: string, body?: unknown) =>
+      app.request(path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+    const create = async (panelId: string, name: string) => (await (await json('POST', `/api/panels/${panelId}/playlists`, { name })).json()) as { id: number }
+    const mine = await create(a.id, 'Kitchen')
+    const theirs = await create(b.id, 'Kitchen') // the same name on another panel is fine
+    await json('POST', `/api/panels/${b.id}/playlists/${theirs.id}/entries`, { type: 'url', url: 'https://example.com/b.jpg' })
+
+    // Panel a cannot touch panel b's playlist, nor its entries: no such playlist.
+    const other = `/api/panels/${a.id}/playlists/${theirs.id}`
+    expect((await json('PUT', other, { name: 'Mine now', entries: [] })).status).toBe(404)
+    expect((await json('POST', `${other}/entries`, { type: 'url', url: 'https://example.com/x.jpg' })).status).toBe(404)
+    expect((await json('PUT', `${other}/entries/1`, { type: 'url', url: 'https://example.com/x.jpg' })).status).toBe(404)
+    expect((await json('DELETE', `${other}/entries/1`)).status).toBe(404)
+    expect((await json('DELETE', other)).status).toBe(404)
+    expect(ctx.playlists.list(b.id)).toMatchObject([{ id: theirs.id, name: 'Kitchen' }])
+    expect(ctx.playlists.entries(theirs)).toHaveLength(1)
+
+    // A name taken on the same panel, ignoring case: refused (400), on creating and on renaming.
+    expect((await json('POST', `/api/panels/${a.id}/playlists`, { name: 'kitchen' })).status).toBe(400)
+    const second = await create(a.id, 'Hall')
+    expect((await json('PUT', `/api/panels/${a.id}/playlists/${second.id}`, { name: 'KITCHEN', entries: [] })).status).toBe(400)
+
+    // A scheduler entry picks only one of its own panel's playlists.
+    const scheduler = (playlist: number) => json('PUT', `/api/panels/${a.id}/scheduler`, { standby: 'wifi', entries: [{ type: 'playlist', cron: '0 7 * * *', playlist }] })
+    expect((await scheduler(theirs.id)).status).toBe(400)
+    expect((await scheduler(second.id)).status).toBe(200)
+
+    // The picked playlist removed: the entry picks none again (the panel's first).
+    expect((await json('DELETE', `/api/panels/${a.id}/playlists/${second.id}`)).status).toBe(204)
+    expect(ctx.schedulers.get(a.id).entries[0]).toMatchObject({ type: 'playlist', playlist: null })
+    expect(ctx.playlists.list(a.id).map((p) => p.id)).toEqual([mine.id])
   })
 
 })
@@ -341,10 +385,11 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     // Two different pictures (identical bytes would store as one picture).
     const pngOf = (background: string) => sharp({ create: { width: 40, height: 30, channels: 3, background } }).png().toBuffer()
     const form = new FormData()
-    form.append('playlist', JSON.stringify({ entries: [{ type: 'image', upload: 0 }, { type: 'image', upload: 1 }] }))
+    const playlist = ctx.playlists.create(panel.id, 'Playlist')
+    form.append('playlist', JSON.stringify({ name: 'Playlist', entries: [{ type: 'image', upload: 0 }, { type: 'image', upload: 1 }] }))
     form.append('pictures', new File([await pngOf('#08f')], 'a.png', { type: 'image/png' }))
     form.append('pictures', new File([await pngOf('#f80')], 'b.png', { type: 'image/png' }))
-    expect((await app.request(`/api/panels/${panel.id}/playlist`, { method: 'PUT', body: form })).status).toBe(200)
+    expect((await app.request(`/api/panels/${panel.id}/playlists/${playlist.id}`, { method: 'PUT', body: form })).status).toBe(200)
     const scheduler = await app.request(`/api/panels/${panel.id}/scheduler`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -353,7 +398,7 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     expect(scheduler.status).toBe(200)
 
     const ask = async (reason: string) => (await (await app.request(`/p/${panel.id}/panel/next?reason=${reason}`)).json()) as { image: string }
-    const cursor = async () => ((await (await app.request(`/api/panels/${panel.id}/playlist`)).json()) as { cursor: number }).cursor
+    const cursor = async () => ((await (await app.request(`/api/panels/${panel.id}/playlists`)).json()) as { playlists: { cursor: number }[] }).playlists[0]!.cursor
 
     // The panel's fresh start: the first picture (nothing taken yet); the cursor moves on.
     const first = await ask('start')

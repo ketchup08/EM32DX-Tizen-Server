@@ -164,7 +164,7 @@ export function panelApp(
   const downloads = new UrlPictureRepo(db)
   const renderSpecs = new RenderSpecs(panels, schedulerRepo, playlistRepo, states, downloads, pictures)
   const renders = new RenderCache(dataDir, pictures, renderSpecs)
-  const schedulers = new SchedulerEditor(schedulerRepo, transaction, pictures, clock, events)
+  const schedulers = new SchedulerEditor(schedulerRepo, playlistRepo, transaction, pictures, clock, events)
   const playlists = new PlaylistEditor(playlistRepo, transaction, pictures, events)
   const playlistRotation = new PlaylistRotation(playlistRepo, pictures, clock)
   const urls = new UrlPictureFetcher(downloads, transaction, pictures, panelLog, clock, timings.fetch, log, events, { download: options.download })

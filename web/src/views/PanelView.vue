@@ -35,8 +35,8 @@ const data = ref<PanelWithStatus | null>(null)
 const certs = ref<Certificates | null>(null)
 const events = ref<LogEntry[]>([])
 const activity = ref<PanelActivity | null>(null)
-/** The panel's playlist: its entries, the next few pictures, and where the rotation is. */
-const playlist = ref<Playlist | null>(null)
+/** The panel's playlists, oldest first: each with its entries, the next few pictures, and where its rotation is (null until loaded). */
+const playlists = ref<Playlist[] | null>(null)
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
@@ -93,17 +93,17 @@ function turn() {
 
 async function load() {
   try {
-    const [panel, certificates, logEntries, playlistView] = await Promise.all([
+    const [panel, certificates, logEntries, playlistViews] = await Promise.all([
       api.panel(props.id),
       api.certificates(),
       api.events(props.id),
-      api.playlist(props.id),
+      api.playlists(props.id),
     ])
     data.value = panel
     certs.value = certificates
     events.value = logEntries
     activity.value = panel.status.activity
-    playlist.value = playlistView
+    playlists.value = playlistViews
   } catch (err) {
     error.value = (err as Error).message
   }
@@ -378,13 +378,15 @@ onUnmounted(() => {
 
     <PlaylistSection
       :panel-id="props.id"
-      :playlist="playlist"
+      :playlists="playlists"
       :images="data.status.schedulerImages"
       :url-pictures="data.status.urlPictures"
       :portrait="portrait"
       :panel-options="panelOptions"
       :busy="busy"
-      @save="(p, pictures) => run(() => api.setPlaylist(props.id, p, pictures), 'Playlist saved: a playlist entry in the scheduler shows it, taking its next picture when that entry comes around.')"
+      @create="(name) => run(() => api.createPlaylist(props.id, name), `Playlist ${name} added: add its pictures, then pick it in a playlist entry of the scheduler.`)"
+      @save="(playlistId, p, pictures) => run(() => api.setPlaylist(props.id, playlistId, p, pictures), `Playlist ${p.name} saved: the playlist entries in the scheduler that pick it show it, taking its next picture when they come around.`)"
+      @remove="(playlistId, name) => run(() => api.removePlaylist(props.id, playlistId), `Playlist ${name} removed: the scheduler entries that showed it show the first playlist now.`)"
     />
 
     <section class="card">
@@ -395,6 +397,7 @@ onUnmounted(() => {
       <SchedulerForm
         :panel-id="props.id"
         :scheduler="data.status.scheduler"
+        :playlists="playlists ?? []"
         :images="data.status.schedulerImages"
         :url-pictures="data.status.urlPictures"
         :portrait="portrait"

@@ -17,6 +17,7 @@ import { type KnownReport, logChars, type Report, type ReportOf } from '../proto
 import { nowEntry, type Scheduler, type SchedulerEntry } from '../scheduler/model.js'
 import type { SchedulerRepo } from '../store/scheduler-repo.js'
 import type { PlaylistRotation } from '../playlist/rotation.js'
+import { pickedPlaylist } from '../playlist/model.js'
 import type { PanelStateStore } from '../lifecycle/state-store.js'
 import { dueDownloads } from '../scheduler/timeline.js'
 import type { Timings } from '../timings.js'
@@ -60,9 +61,12 @@ export class AppConversation {
   fetchDue(panelId: string, { now = this.p.clock.now(), fresh = false }: { now?: number; fresh?: boolean } = {}): Promise<void> {
     const { urls, downloads, schedulers, timings, playlists } = this.p
     const downloaded = downloads.downloaded(panelId)
-    // The scheduler's url entries' pictures (timeline.ts), and the playlist's next one when it is a url entry whose picture is due (PlaylistRotation.due).
-    const due = new Map(dueDownloads(schedulers.get(panelId), downloaded, now, fresh, timings.sleep).map((d) => [d.url, d]))
-    for (const d of playlists.due(panelId, downloaded, now)) due.set(d.url, d)
+    // The scheduler's url entries' pictures (timeline.ts), and the next one of each playlist a playlist entry shows, when it is a url entry whose picture is due (PlaylistRotation.due).
+    const scheduler = schedulers.get(panelId)
+    const due = new Map(dueDownloads(scheduler, downloaded, now, fresh, timings.sleep).map((d) => [d.url, d]))
+    const all = playlists.list(panelId)
+    const shown = new Set(scheduler.entries.flatMap((e) => (e.type === 'playlist' ? [pickedPlaylist(all, e.playlist)] : [])))
+    for (const id of shown) if (id !== null) for (const d of playlists.due(id, downloaded, now)) due.set(d.url, d)
     return urls.fetch(panelId, [...due.values()])
   }
 
