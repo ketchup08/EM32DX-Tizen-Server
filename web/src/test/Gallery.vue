@@ -158,6 +158,38 @@ const batteryRows = [
     </section>
 
     <section class="block">
+      <h2>Detail page — current image</h2>
+      <Card>
+        <template #header>
+          <h2 class="card-title">Current image</h2>
+          <span class="spacer"></span>
+          <span class="hint">as the panel gets it</span>
+        </template>
+        <div class="detail-body">
+          <div class="detail-img">
+            <img src="/assets/harbor-fog.svg" alt="Current image: Harbor fog" />
+          </div>
+          <div class="detail-status">
+            <span class="dot"></span> Awake · app connected
+            <span class="right">Last seen 17:04</span>
+          </div>
+          <div class="detail-info">
+            <div><div class="k">Picture</div><div class="v">Harbor fog</div></div>
+            <div><div class="k">State</div><div class="v">Awake · connected</div></div>
+            <div><div class="k">Rotation / fit</div><div class="v">0° / cover</div></div>
+            <div><div class="k">Battery</div><div class="v">72% · 3.4 days</div></div>
+          </div>
+          <div class="detail-actions">
+            <Button variant="primary">Upload image</Button>
+            <Button>Wake</Button>
+            <Button>Edit panel</Button>
+          </div>
+          <p class="detail-note">Uploading sets this picture from the panel's next wake until the next scheduler entry.</p>
+        </div>
+      </Card>
+    </section>
+
+    <section class="block">
       <h2>Icons</h2>
       <div class="icon-grid">
         <div v-for="name in iconNames" :key="name" class="icon-cell">
@@ -439,6 +471,91 @@ const batteryRows = [
   flex-direction: column;
   gap: $space-4;
   min-width: 0;
+}
+
+// Mirrors the detail-page mockup's "Current image" card: a 16:9 cover-cropped
+// preview, status line, info grid and actions. The Gallery is static, so this
+// uses a plain <img> (the live PreviewImage needs a backend panel and file id).
+.detail-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.detail-img {
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: $border solid var(--ink);
+  background: var(--thumb-a);
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+}
+
+.detail-status {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
+  margin-top: $space-3;
+  font-size: $fs-emphasis;
+  font-weight: 800;
+
+  .dot {
+    width: 10px;
+    height: 10px;
+    background: #22a95f;
+    border: $border-thin solid var(--ink);
+  }
+
+  .right {
+    margin-left: auto;
+    font-size: $fs-micro;
+    color: var(--muted);
+    font-weight: 800;
+  }
+}
+
+.detail-info {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: $space-4;
+  margin-top: $space-4;
+
+  .k {
+    font-size: $fs-micro;
+    font-weight: 900;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .v {
+    margin-top: 3px;
+    font-size: $fs-emphasis;
+    font-weight: 900;
+  }
+}
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $space-3;
+  margin-top: $space-4;
+  padding-top: $space-4;
+  border-top: $border solid var(--ink);
+
+  :deep(.btn--primary) {
+    margin-right: auto;
+  }
+}
+
+.detail-note {
+  margin: $space-3 0 0;
+  font-size: $fs-body;
+  font-weight: 700;
+  color: var(--muted);
 }
 
 @media (max-width: 900px) {
