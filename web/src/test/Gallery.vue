@@ -22,6 +22,7 @@ import Header from '../components/brutalist/Header.vue'
 import PanelRow from '../components/brutalist/PanelRow.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
 import Sidebar from '../components/brutalist/Sidebar.vue'
+import BottomBar from '../components/brutalist/BottomBar.vue'
 import BatteryCard from '../components/brutalist/BatteryCard.vue'
 import PlaylistCard from '../components/brutalist/PlaylistCard.vue'
 import Icon from '../components/brutalist/Icon.vue'
@@ -201,6 +202,19 @@ const batteryRows = [
       <h2>Sidebar</h2>
       <div class="stage--dark">
         <Sidebar />
+      </div>
+    </section>
+
+    <section class="block">
+      <h2>Sidebar — mobile</h2>
+      <div class="phone">
+        <BottomBar
+          active="home"
+          :panels="[
+            { name: 'Living room', status: 'awake' },
+            { name: 'Kitchen', status: 'asleep' },
+          ]"
+        />
       </div>
     </section>
 
@@ -956,6 +970,45 @@ const batteryRows = [
   .page-preview__brand {
     margin: 0 $space-3 0 0;
   }
+}
+
+/* Phone frame for the mobile sidebar mock. */
+.phone {
+  width: 340px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #182129;
+  border: $border solid var(--ink);
+}
+
+.phone__screen {
+  flex: 1;
+  min-height: 380px;
+  padding: $space-4;
+  display: grid;
+  gap: $space-3;
+  align-content: start;
+}
+
+.phone__head {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
+  color: #dfe6ea;
+}
+
+.phone__head .crumb {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.phone__body {
+  display: grid;
+  gap: $space-2;
 }
 </style>
 
