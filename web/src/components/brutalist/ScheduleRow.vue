@@ -46,7 +46,7 @@ const props = withDefaults(defineProps<Props>(), { chip: 'scheduled' })
   grid-template-columns: 92px 60px 1fr auto;
   gap: $space-4;
   align-items: center;
-  padding: $space-3 0;
+  padding: $space-2 $space-5;
   border-bottom: $border solid var(--line);
 
   &:last-child {
