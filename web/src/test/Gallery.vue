@@ -11,6 +11,12 @@ import PanelCard from '../components/brutalist/PanelCard.vue'
 import Bar from '../components/brutalist/Bar.vue'
 import Badge from '../components/brutalist/Badge.vue'
 import Chip from '../components/brutalist/Chip.vue'
+import Modal from '../components/brutalist/Modal.vue'
+import Details from '../components/brutalist/Details.vue'
+import Fieldset from '../components/brutalist/form/Fieldset.vue'
+import InputField from '../components/brutalist/form/InputField.vue'
+import NumberField from '../components/brutalist/form/NumberField.vue'
+import SelectField from '../components/brutalist/form/SelectField.vue'
 import Header from '../components/brutalist/Header.vue'
 import PanelRow from '../components/brutalist/PanelRow.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
@@ -27,6 +33,9 @@ function toggleTheme() {
   theme.value = theme.value === 'brutal' ? 'north' : 'brutal'
   document.documentElement.dataset.theme = theme.value
 }
+
+// Demo state only: the gallery is otherwise presentational.
+const editOpen = ref(false)
 
 const iconNames = [
   'home',
@@ -90,6 +99,43 @@ const batteryRows = [
         <Hint>dot · chip · bar · hint · note · image</Hint>
         <Note>A note: uploading sets this picture until the next scheduler entry.</Note>
       </div>
+    </section>
+
+    <section class="block">
+      <h2>Form</h2>
+      <Card>
+        <template #header>
+          <h2 class="card-title">Panel settings</h2>
+          <span class="spacer"></span>
+          <Hint>form elements</Hint>
+        </template>
+        <form class="edit-form" @submit.prevent>
+          <InputField label="Name" value="Living room" footer="Shown wherever the panel is listed." />
+          <InputField label="Address" value="192.168.178.189" />
+          <InputField label="MDC PIN" type="password" placeholder="unchanged" footer="Leave empty to keep the stored one." />
+          <InputField label="MAC" value="28:07:08:EF:18:C5" disabled footer="Read at install." />
+          <SelectField
+            label="Screen"
+            :options="['Landscape', 'Portrait', 'Landscape, upside down']"
+            value="Portrait"
+            footer="Set over MDC: the panel has to be awake, or have its MAC known to be woken."
+          />
+          <Fieldset legend="Rendering">
+            <NumberField label="Light at the panel" unit="lux" :value="30" footer="dark tones lifted 1.024" />
+            <Details summary="Advanced">
+              <div class="edit-form__options">
+                <NumberField label="Fill crop" unit="%" :value="80" />
+                <NumberField label="Mat window" unit="%" :value="40" />
+                <NumberField label="Sharpening" raw :value="0.6" />
+              </div>
+            </Details>
+          </Fieldset>
+          <div class="edit-form__actions">
+            <Button variant="primary" type="submit">Save</Button>
+            <Button>Cancel</Button>
+          </div>
+        </form>
+      </Card>
     </section>
 
     <section class="block">
@@ -188,7 +234,8 @@ const batteryRows = [
         <template #header>
           <h2 class="card-title">Current image</h2>
           <span class="spacer"></span>
-          <Hint>as the panel gets it</Hint>
+          <Button size="sm" icon="bolt" title="Wake" />
+          <Button size="sm" icon="gear" title="Edit panel" @click="editOpen = true" />
         </template>
         <div class="detail-body">
           <ImageBox src="/assets/harbor-fog.svg" alt="Current image: Harbor fog" />
@@ -204,8 +251,6 @@ const batteryRows = [
           </div>
           <div class="detail-actions">
             <Button variant="primary">Upload image</Button>
-            <Button>Wake</Button>
-            <Button>Edit panel</Button>
           </div>
           <Note>Uploading sets this picture from the panel's next wake until the next scheduler entry.</Note>
         </div>
@@ -331,6 +376,38 @@ const batteryRows = [
         />
       </div>
     </section>
+
+    <!-- Edit panel modal: opens from the detail card's Edit panel button. -->
+    <Modal v-if="editOpen" title="Edit panel" @close="editOpen = false">
+      <form id="edit-panel-form" class="edit-form" @submit.prevent="editOpen = false">
+        <InputField label="Name" value="Living room" />
+        <InputField label="Address" value="192.168.178.189" />
+        <InputField label="MDC PIN" type="password" placeholder="unchanged" />
+        <InputField label="MAC" value="28:07:08:EF:18:C5" disabled />
+        <SelectField
+          label="Screen"
+          :options="['Landscape', 'Portrait', 'Landscape, upside down']"
+          value="Portrait"
+        />
+        <Fieldset legend="Rendering">
+          <NumberField label="Light at the panel" unit="lux" :value="30" footer="dark tones lifted 1.024" />
+          <Details summary="Advanced" open>
+            <div class="edit-form__options">
+              <NumberField label="Fill crop" unit="%" :value="80" />
+              <NumberField label="Mat window" unit="%" :value="40" />
+              <NumberField label="Sharpening" raw :value="0.6" />
+              <NumberField label="Contrast" raw :value="1.05" />
+              <NumberField label="Saturation" raw :value="1.05" />
+            </div>
+          </Details>
+        </Fieldset>
+        <Note>Leave the PIN empty to keep the stored one. Setting the screen goes over MDC: the panel has to be awake, or have its MAC known to be woken.</Note>
+      </form>
+      <template #footer>
+        <Button variant="primary" type="submit" form="edit-panel-form">Save</Button>
+        <Button @click="editOpen = false">Cancel</Button>
+      </template>
+    </Modal>
   </div>
 </template>
 
@@ -403,6 +480,27 @@ const batteryRows = [
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: $space-4;
   align-items: start;
+}
+
+.edit-form {
+  display: grid;
+  gap: $space-4;
+}
+
+.edit-form__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $space-3 $space-4;
+
+  > * {
+    flex: 1 1 120px;
+  }
+}
+
+.edit-form__actions {
+  display: flex;
+  align-items: center;
+  gap: $space-3;
 }
 
 .stage--dark {
