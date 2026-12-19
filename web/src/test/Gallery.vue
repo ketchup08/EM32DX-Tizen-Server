@@ -23,6 +23,7 @@ import PanelRow from '../components/brutalist/PanelRow.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
 import Sidebar from '../components/brutalist/Sidebar.vue'
 import BottomBar from '../components/brutalist/BottomBar.vue'
+import Topbar from '../components/brutalist/Topbar.vue'
 import BatteryCard from '../components/brutalist/BatteryCard.vue'
 import PlaylistCard from '../components/brutalist/PlaylistCard.vue'
 import Icon from '../components/brutalist/Icon.vue'
@@ -270,6 +271,7 @@ const batteryRows = [
 
     <section class="block">
       <h2>Detail page — current image</h2>
+      <Topbar />
       <Card>
         <template #header>
           <h2 class="card-title">Current image</h2>
@@ -994,16 +996,25 @@ const batteryRows = [
 .phone__head {
   display: flex;
   align-items: center;
-  gap: $space-2;
-  color: #dfe6ea;
+  gap: $space-3;
+  min-height: 44px;
+  padding: 0 $space-3;
+  box-sizing: border-box;
+  background: #182129;
+  color: #e4e9ec;
+  border-bottom: 3px solid rgba(255, 255, 255, 0.14);
 }
 
 .phone__head .crumb {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 900;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   opacity: 0.75;
+}
+
+.phone__head .live {
+  margin-left: auto;
 }
 
 .phone__body {
