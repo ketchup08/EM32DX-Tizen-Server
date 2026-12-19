@@ -388,7 +388,6 @@ onUnmounted(() => {
     />
 
     <section class="card">
-      <h2>Scheduler</h2>
       <p v-if="data.status.schedulerPending" class="notice">
         Saved while the panel sleeps: it follows the older scheduler until it wakes ({{ when(data.status.state.wakeAt) }}).
       </p>

@@ -1,22 +1,29 @@
 <script setup lang="ts">
-defineProps<{ title: string }>()
+defineProps<{ title: string; bareAside?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
-defineSlots<{ default?: unknown; footer?: unknown }>()
+defineSlots<{ default?: unknown; footer?: unknown; aside?: unknown }>()
 </script>
 
 <template>
   <div class="backdrop" @click.self="emit('close')">
-    <div class="modal" role="dialog" :aria-label="title">
-      <header class="modal__head">
-        <h2>{{ title }}</h2>
-        <button class="modal__x" type="button" aria-label="Close" @click="emit('close')">×</button>
-      </header>
-      <div class="modal__body">
-        <slot />
+    <div class="modal-wrap">
+      <div class="modal" role="dialog" :aria-label="title">
+        <header class="modal__head">
+          <h2>{{ title }}</h2>
+          <button class="modal__x" type="button" aria-label="Close" @click="emit('close')">×</button>
+        </header>
+        <div class="modal__body">
+          <slot />
+        </div>
+        <footer v-if="$slots.footer" class="modal__foot">
+          <slot name="footer" />
+        </footer>
       </div>
-      <footer v-if="$slots.footer" class="modal__foot">
-        <slot name="footer" />
-      </footer>
+      <!-- The aside: content that belongs to the dialog but lives beside it
+           in its own box (e.g. the entry's picture). -->
+      <aside v-if="$slots.aside" class="modal__aside" :class="{ 'modal__aside--bare': bareAside }">
+        <slot name="aside" />
+      </aside>
     </div>
   </div>
 </template>
@@ -36,11 +43,42 @@ defineSlots<{ default?: unknown; footer?: unknown }>()
   z-index: 10;
 }
 
+.modal-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: center;
+  gap: $space-4;
+  width: 100%;
+}
+
 .modal {
+  flex: 0 1 560px;
+  min-width: 0;
   background: var(--card);
   border: $border solid var(--ink);
   box-shadow: $shadow $shadow 0 var(--ink);
-  width: min(100%, 560px);
+}
+
+.modal__aside {
+  flex: 0 1 300px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: $space-3;
+  background: var(--card);
+  border: $border solid var(--ink);
+  box-shadow: $shadow $shadow 0 var(--ink);
+  padding: $space-4;
+}
+
+// Bare: no box — the aside's content (e.g. the picture) floats on the scrim.
+.modal__aside--bare {
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  background: none;
 }
 
 .modal__head {

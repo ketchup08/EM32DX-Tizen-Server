@@ -4,7 +4,7 @@ import Field from './Field.vue'
 interface Props {
   label: string
   footer?: string
-  type?: 'text' | 'password'
+  type?: 'text' | 'password' | 'time'
   value?: string
   placeholder?: string
   disabled?: boolean

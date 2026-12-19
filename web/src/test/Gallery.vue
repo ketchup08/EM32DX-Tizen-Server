@@ -17,6 +17,7 @@ import Fieldset from '../components/brutalist/form/Fieldset.vue'
 import InputField from '../components/brutalist/form/InputField.vue'
 import NumberField from '../components/brutalist/form/NumberField.vue'
 import SelectField from '../components/brutalist/form/SelectField.vue'
+import Field from '../components/brutalist/form/Field.vue'
 import Header from '../components/brutalist/Header.vue'
 import PanelRow from '../components/brutalist/PanelRow.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
@@ -36,6 +37,27 @@ function toggleTheme() {
 
 // Demo state only: the gallery is otherwise presentational.
 const editOpen = ref(false)
+const entryOpen = ref(false)
+
+/** The editor's entries; the add/remove buttons edit this list. */
+const editorRows = ref([
+  { time: '—', timeSub: 'from the next wake until the next picture entry', chip: 'Now', thumb: '/assets/harbor-fog.svg', thumbAlt: 'Harbor fog' },
+  { time: '06:30', timeSub: 'every day', chip: 'Picture', thumb: '/assets/morning-window.svg', thumbAlt: 'Morning window' },
+  { time: '08:00', timeSub: 'weekdays', chip: 'Playlist' },
+  { time: '12:00', timeSub: 'weekends', chip: 'Wake' },
+])
+
+function addEditorRow(kind: string) {
+  if (kind === 'now') {
+    editorRows.value.push({ time: '—', timeSub: 'from the next wake until the next picture entry', chip: 'Now' })
+  } else if (kind === 'playlist') {
+    editorRows.value.push({ time: '08:00', timeSub: 'weekdays', chip: 'Playlist' })
+  } else if (kind === 'wake') {
+    editorRows.value.push({ time: '12:00', timeSub: 'weekends', chip: 'Wake' })
+  } else {
+    editorRows.value.push({ time: '07:00', timeSub: 'every day', chip: kind === 'url' ? 'URL' : 'Picture' })
+  }
+}
 
 const iconNames = [
   'home',
@@ -185,8 +207,6 @@ const batteryRows = [
                 <ScheduleRow
                   time="06:30"
                   time-sub="wake"
-                  title="Morning routine"
-                  meta="living room · 15 min"
                   chip="next"
                   thumb="/assets/harbor-fog.svg"
                   thumb-alt="Morning fog"
@@ -194,13 +214,11 @@ const batteryRows = [
                 <ScheduleRow
                   time="08:00"
                   time-sub="breakfast"
-                  title="Breakfast"
-                  meta="kitchen · 10 min"
                   chip="scheduled"
                   thumb="/assets/paper-boats.svg"
                   thumb-alt="Paper boats"
                 />
-                <ScheduleRow time="12:00" time-sub="lunch" title="Lunch" meta="bedroom · 20 min" chip="daily" />
+                <ScheduleRow time="12:00" time-sub="lunch" chip="daily" />
               </Card>
     </section>
 
@@ -292,8 +310,6 @@ const batteryRows = [
                               <ScheduleRow
                                 time="06:30"
                                 time-sub="wake"
-                                title="Morning routine"
-                                meta="living room"
                                 chip="next"
                                 thumb="/assets/harbor-fog.svg"
                                 thumb-alt="Morning fog"
@@ -301,8 +317,6 @@ const batteryRows = [
                               <ScheduleRow
                                 time="08:00"
                                 time-sub="breakfast"
-                                title="Breakfast"
-                                meta="kitchen"
                                 chip="scheduled"
                                 thumb="/assets/paper-boats.svg"
                                 thumb-alt="Paper boats"
@@ -377,6 +391,108 @@ const batteryRows = [
       </div>
     </section>
 
+    <!-- The scheduler editor as its own view: one ruled list per concept
+         (entries, then the playlist), full-bleed rows, a joined day strip. -->
+    <section class="block">
+      <h2>Scheduler editor — its own view</h2>
+      <Header title="Scheduler" :subheader="`Living room · ${editorRows.length} ${editorRows.length === 1 ? 'entry' : 'entries'} · next at 06:30`">
+        <template #aside>
+          <Button>Cancel</Button>
+          <Button variant="primary">Save scheduler</Button>
+        </template>
+      </Header>
+
+      <div class="stack">
+        <Card flush>
+          <template #header>
+            <h2 class="card-title">Entries</h2>
+            <span class="spacer"></span>
+            <Hint>what shows when</Hint>
+          </template>
+
+          <div class="edit-strip">
+            <SelectField
+              label="Sleep"
+              :options="['Deep sleep', 'Wi-Fi sleep']"
+              value="Wi-Fi sleep"
+              footer="Wi-Fi sleep: a new picture or scheduler wakes it at once. Deep sleep: least battery, changes reach it at its next wake."
+            />
+          </div>
+
+          <ScheduleRow
+            v-for="(row, i) in editorRows"
+            :key="i"
+            v-bind="row"
+            editable
+            @edit="entryOpen = true"
+            @remove="editorRows.splice(i, 1)"
+          />
+
+          <div class="add-row">
+            <Button size="sm" icon="plus" @click="addEditorRow('image')">Picture</Button>
+            <Button size="sm" icon="plus" @click="addEditorRow('url')">Picture from URL</Button>
+            <Button size="sm" icon="plus" @click="addEditorRow('playlist')">Playlist</Button>
+            <Button size="sm" icon="plus" @click="addEditorRow('wake')">Wake</Button>
+            <Button size="sm" icon="plus" @click="addEditorRow('now')">Now</Button>
+          </div>
+        </Card>
+
+        <Card flush>
+          <template #header>
+            <h2 class="card-title">Playlist</h2>
+            <span class="spacer"></span>
+            <Hint>a new one when its entry comes around</Hint>
+          </template>
+
+          <div class="edit-row edit-row--playlist">
+            <ImageBox src="/assets/quiet-sea.svg" alt="Quiet sea" width="90px" height="60px" />
+            <span class="pl-fields">
+              <input class="pl-name" value="Quiet sea" />
+              <span class="edit-row__sub">Entry 1 of 3 · taken at a fresh wake</span>
+            </span>
+            <span class="pl-moves">
+              <Button size="sm" title="Move up">↑</Button>
+              <Button size="sm" title="Move down">↓</Button>
+              <Button size="sm" icon="x" title="Remove" />
+            </span>
+          </div>
+
+          <div class="edit-row edit-row--playlist">
+            <ImageBox src="/assets/paper-boats.svg" alt="Paper boats" width="90px" height="60px" />
+            <span class="pl-fields">
+              <input class="pl-name" value="Paper boats" />
+              <span class="edit-row__sub">Entry 2 of 3 · after Quiet sea</span>
+            </span>
+            <span class="pl-moves">
+              <Button size="sm" title="Move up">↑</Button>
+              <Button size="sm" title="Move down">↓</Button>
+              <Button size="sm" icon="x" title="Remove" />
+            </span>
+          </div>
+
+          <div class="edit-row edit-row--playlist">
+            <ImageBox src="/assets/long-expose.svg" alt="Long expose" width="90px" height="60px" />
+            <span class="pl-fields">
+              <input class="pl-name" value="Long expose" />
+              <span class="edit-row__sub">Entry 3 of 3 · then it starts over</span>
+            </span>
+            <span class="pl-moves">
+              <Button size="sm" title="Move up">↑</Button>
+              <Button size="sm" title="Move down">↓</Button>
+              <Button size="sm" icon="x" title="Remove" />
+            </span>
+          </div>
+
+          <div class="add-row">
+            <Button size="sm" icon="plus">Picture</Button>
+            <Button size="sm" icon="plus">Picture from URL</Button>
+          </div>
+        </Card>
+      </div>
+
+      <Note>The panel takes playlist pictures one by one as the playlist entry comes around, starting over at the end. New pictures are stored with the scheduler when it is saved.</Note>
+    </section>
+
     <!-- Edit panel modal: opens from the detail card's Edit panel button. -->
     <Modal v-if="editOpen" title="Edit panel" @close="editOpen = false">
       <form id="edit-panel-form" class="edit-form" @submit.prevent="editOpen = false">
@@ -406,6 +522,49 @@ const batteryRows = [
       <template #footer>
         <Button variant="primary" type="submit" form="edit-panel-form">Save</Button>
         <Button @click="editOpen = false">Cancel</Button>
+      </template>
+    </Modal>
+
+    <!-- One entry's edit is modal-scale: opens from a row's pencil button. -->
+    <Modal v-if="entryOpen" title="Edit entry" @close="entryOpen = false">
+      <form id="entry-form" class="edit-form" @submit.prevent="entryOpen = false">
+        <Field label="Picture">
+          <span class="edit-row__what">
+            <ImageBox src="/assets/morning-window.svg" alt="Morning window" width="120px" height="80px" />
+            <span class="edit-row__name">Morning window</span>
+          </span>
+        </Field>
+        <SelectField
+          label="Type"
+          :options="['Picture', 'Picture from URL', 'Playlist', 'Wake', 'Now']"
+          value="Picture"
+        />
+        <Field label="When">
+          <span class="when-edit">
+            <input class="time-input" type="time" value="06:30" />
+            <span class="day-strip">
+              <Chip bg="var(--accent)" ink="var(--accent-ink)">Mo</Chip>
+              <Chip bg="var(--accent)" ink="var(--accent-ink)">Tu</Chip>
+              <Chip bg="var(--accent)" ink="var(--accent-ink)">We</Chip>
+              <Chip bg="var(--accent)" ink="var(--accent-ink)">Th</Chip>
+              <Chip bg="var(--accent)" ink="var(--accent-ink)">Fr</Chip>
+              <Chip bg="var(--accent)" ink="var(--accent-ink)">Sa</Chip>
+              <Chip bg="var(--accent)" ink="var(--accent-ink)">Su</Chip>
+            </span>
+            <a class="cron-link" href="#">cron</a>
+          </span>
+        </Field>
+        <Details summary="Advanced" open>
+          <div class="edit-form__options">
+            <NumberField label="Fill crop" unit="%" :value="80" />
+            <NumberField label="Mat window" unit="%" :value="40" />
+            <NumberField label="Sharpening" raw :value="0.6" />
+          </div>
+        </Details>
+      </form>
+      <template #footer>
+        <Button variant="primary" type="submit" form="entry-form">Save entry</Button>
+        <Button @click="entryOpen = false">Cancel</Button>
       </template>
     </Modal>
   </div>
@@ -458,6 +617,96 @@ const batteryRows = [
   display: flex;
   flex-direction: column;
   gap: $space-4;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $space-2;
+  padding: $space-2 $space-4;
+}
+
+.edit-strip {
+  padding: $space-3 $space-4;
+  background: var(--head-bg);
+  border-bottom: $border solid var(--ink);
+}
+
+.edit-row {
+  display: grid;
+  grid-template-columns: auto 96px minmax(0, 1fr) auto;
+  gap: $space-3;
+  align-items: center;
+  padding: $space-2 $space-4;
+  border-bottom: $border solid var(--line);
+
+  &:last-child {
+    border-bottom: 0;
+  }
+}
+
+.when-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $space-2;
+}
+
+
+.edit-row__what {
+  display: flex;
+  align-items: center;
+  gap: $space-3;
+  min-width: 0;
+}
+
+.edit-row__name {
+  font-size: $fs-emphasis;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.edit-row__sub {
+  font-size: $fs-micro;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.time-input,
+.pl-name {
+  font: inherit;
+  font-size: $fs-body;
+  font-weight: 700;
+  padding: $space-1 $space-2;
+  border: $border-thin solid var(--ink);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.day-strip {
+  display: flex;
+
+  .chip + .chip {
+    margin-left: -3px;
+  }
+}
+
+.edit-row--playlist {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.pl-fields {
+  display: grid;
+  gap: $space-1;
+}
+
+.pl-moves {
+  display: flex;
+  gap: $space-1;
 }
 
 .stage {
