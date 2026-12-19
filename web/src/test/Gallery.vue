@@ -601,6 +601,8 @@ const batteryRows = [
   min-height: 100vh;
   background: var(--paper);
   color: var(--ink);
+  background-image: radial-gradient(rgb(111 111 111) 1px, transparent 1px);
+  background-size: 16px 16px;
   font-family: $font-sans;
   padding: $space-6 $space-4 $space-7;
 }
