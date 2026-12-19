@@ -1,0 +1,86 @@
+// Central design variables for the brutalist components.
+//
+// Colors live in two theme maps and are emitted as CSS custom properties, so a
+// theme swap is a single `data-theme` attribute on <html>. Structural constants,
+// the spacing scale and the font-size scale are plain SCSS variables that
+// components use in their own styles.
+
+$brutal: (
+  paper: #f2eee1,
+  card: #ffffff,
+  ink: #111111,
+  muted: #4a4a4a,
+  line: #e6e0d2,
+  accent: #e9ff2f,
+  accent-ink: #111111,
+  accent-soft: rgba(17, 17, 17, 0.62),
+  batt-bg: #ff6a1a,
+  batt-ink: #141414,
+  batt-line: rgba(20, 20, 20, 0.28),
+  bar-track: #ffffff,
+  bar-fill: #111111,
+  side-bg: #111111,
+  side-ink: #e8e8e8,
+  side-sub: #9a9a9a,
+  live-bg: #e9ff2f,
+  live-ink: #111111,
+  head-bg: #f4f0e6,
+  thumb-a: #d9c7a8,
+  thumb-b: #c3ccc9,
+  thumb-c: #b9c2c4,
+);
+
+$north: (
+  paper: #e4e9ec,
+  card: #fbfcfd,
+  ink: #182129,
+  muted: #5d6d78,
+  line: #d3dce1,
+  accent: #3f7f9e,
+  accent-ink: #ffffff,
+  accent-soft: rgba(255, 255, 255, 0.78),
+  batt-bg: #2b363f,
+  batt-ink: #f2f6f8,
+  batt-line: rgba(255, 255, 255, 0.22),
+  bar-track: rgba(255, 255, 255, 0.22),
+  bar-fill: #7fb8cc,
+  side-bg: #182129,
+  side-ink: #dfe6ea,
+  side-sub: #8fa0aa,
+  live-bg: #fbfcfd,
+  live-ink: #182129,
+  head-bg: #e9edf0,
+  thumb-a: #c9d3d8,
+  thumb-b: #b9c6cc,
+  thumb-c: #aebac2,
+);
+
+// Structural constants shared by the components.
+$border: 3px;
+$border-thin: 2px;
+$shadow: 6px;
+$button-shadow: 4px;
+$radius: 0;
+$font-sans: ui-sans-serif, system-ui, "Helvetica Neue", Arial, sans-serif;
+$font-mono: ui-monospace, monospace;
+
+// Spacing scale (4px base) — padding, gap, margin.
+$space-1: 4px;
+$space-2: 8px;
+$space-3: 12px;
+$space-4: 16px;
+$space-5: 24px;
+$space-6: 32px;
+$space-7: 40px;
+
+// Font-size scale — 6 steps, role-based (micro → hero).
+$fs-micro: 10px; // labels, tags, chips, captions
+$fs-body: 12px; // body, meta, buttons, tables
+$fs-emphasis: 14px; // names, emphasis, card text
+$fs-title: 20px; // titles / big times
+$fs-display: 32px; // page / header titles
+$fs-hero: 56px; // large numbers
+
+// Colors are emitted as CSS custom properties in index.scss via map.get()
+// with #{} interpolation: custom property values are plain CSS and do not
+// evaluate variables/functions without interpolation.

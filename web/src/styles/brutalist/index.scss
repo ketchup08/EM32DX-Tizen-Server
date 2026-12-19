@@ -1,0 +1,66 @@
+@use 'sass:map';
+@use './variables' as *;
+
+// Brutal is the default (no data-theme); North swaps the tokens.
+// Custom property values are plain CSS, so the map lookups need #{} interpolation.
+:root {
+  --paper: #{map.get($brutal, paper)};
+  --card: #{map.get($brutal, card)};
+  --ink: #{map.get($brutal, ink)};
+  --muted: #{map.get($brutal, muted)};
+  --line: #{map.get($brutal, line)};
+  --accent: #{map.get($brutal, accent)};
+  --accent-ink: #{map.get($brutal, accent-ink)};
+  --accent-soft: #{map.get($brutal, accent-soft)};
+  --batt-bg: #{map.get($brutal, batt-bg)};
+  --batt-ink: #{map.get($brutal, batt-ink)};
+  --batt-line: #{map.get($brutal, batt-line)};
+  --bar-track: #{map.get($brutal, bar-track)};
+  --bar-fill: #{map.get($brutal, bar-fill)};
+  --side-bg: #{map.get($brutal, side-bg)};
+  --side-ink: #{map.get($brutal, side-ink)};
+  --side-sub: #{map.get($brutal, side-sub)};
+  --live-bg: #{map.get($brutal, live-bg)};
+  --live-ink: #{map.get($brutal, live-ink)};
+  --head-bg: #{map.get($brutal, head-bg)};
+  --thumb-a: #{map.get($brutal, thumb-a)};
+  --thumb-b: #{map.get($brutal, thumb-b)};
+  --thumb-c: #{map.get($brutal, thumb-c)};
+}
+
+html[data-theme="north"] {
+  --paper: #{map.get($north, paper)};
+  --card: #{map.get($north, card)};
+  --ink: #{map.get($north, ink)};
+  --muted: #{map.get($north, muted)};
+  --line: #{map.get($north, line)};
+  --accent: #{map.get($north, accent)};
+  --accent-ink: #{map.get($north, accent-ink)};
+  --accent-soft: #{map.get($north, accent-soft)};
+  --batt-bg: #{map.get($north, batt-bg)};
+  --batt-ink: #{map.get($north, batt-ink)};
+  --batt-line: #{map.get($north, batt-line)};
+  --bar-track: #{map.get($north, bar-track)};
+  --bar-fill: #{map.get($north, bar-fill)};
+  --side-bg: #{map.get($north, side-bg)};
+  --side-ink: #{map.get($north, side-ink)};
+  --side-sub: #{map.get($north, side-sub)};
+  --live-bg: #{map.get($north, live-bg)};
+  --live-ink: #{map.get($north, live-ink)};
+  --head-bg: #{map.get($north, head-bg)};
+  --thumb-a: #{map.get($north, thumb-a)};
+  --thumb-b: #{map.get($north, thumb-b)};
+  --thumb-c: #{map.get($north, thumb-c)};
+}
+
+// Shared display-only utilities used by the components.
+.note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.spacer {
+  flex: 1;
+}
