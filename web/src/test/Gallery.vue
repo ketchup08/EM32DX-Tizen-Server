@@ -21,6 +21,7 @@ import Field from '../components/brutalist/form/Field.vue'
 import Header from '../components/brutalist/Header.vue'
 import PanelRow from '../components/brutalist/PanelRow.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
+import Sidebar from '../components/brutalist/Sidebar.vue'
 import BatteryCard from '../components/brutalist/BatteryCard.vue'
 import PlaylistCard from '../components/brutalist/PlaylistCard.vue'
 import Icon from '../components/brutalist/Icon.vue'
@@ -193,6 +194,13 @@ const batteryRows = [
         <PanelRow name="Living room" status="awake" battery="84%" next="06:30" />
         <PanelRow name="Bedroom" status="asleep" battery="62%" />
         <PanelRow name="Kitchen" status="late" battery="48%" active />
+      </div>
+    </section>
+
+    <section class="block">
+      <h2>Sidebar</h2>
+      <div class="stage--dark">
+        <Sidebar />
       </div>
     </section>
 

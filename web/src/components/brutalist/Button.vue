@@ -6,12 +6,15 @@ interface Props {
   size?: 'md' | 'sm'
   icon?: string
   disabled?: boolean
+  /** Dashed outline, for secondary actions like "+ Add panel". */
+  dashed?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   variant: 'default',
   size: 'md',
   disabled: false,
+  dashed: false,
 })
 </script>
 
@@ -19,7 +22,11 @@ const props = withDefaults(defineProps<Props>(), {
   <button
     type="button"
     class="btn"
-    :class="[`btn--${props.variant}`, `btn--${props.size}`]"
+    :class="[
+      `btn--${props.variant}`,
+      `btn--${props.size}`,
+      { 'btn--dashed': props.dashed },
+    ]"
     :disabled="props.disabled"
   >
     <Icon v-if="props.icon" :name="props.icon" />
@@ -62,6 +69,13 @@ const props = withDefaults(defineProps<Props>(), {
 .btn--add {
   background: var(--accent);
   color: var(--accent-ink);
+}
+
+.btn--dashed {
+  background: transparent;
+  color: var(--muted);
+  border-style: dashed;
+  box-shadow: none;
 }
 
 .btn--sm {
