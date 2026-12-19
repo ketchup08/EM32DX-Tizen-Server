@@ -3,6 +3,10 @@ import { computed, ref } from 'vue'
 import IconSprite from '../components/brutalist/IconSprite.vue'
 import Button from '../components/brutalist/Button.vue'
 import Card from '../components/brutalist/Card.vue'
+import Dot from '../components/brutalist/Dot.vue'
+import Hint from '../components/brutalist/Hint.vue'
+import ImageBox from '../components/brutalist/ImageBox.vue'
+import Note from '../components/brutalist/Note.vue'
 import Header from '../components/brutalist/Header.vue'
 import PanelRow from '../components/brutalist/PanelRow.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
@@ -68,12 +72,25 @@ const batteryRows = [
     </section>
 
     <section class="block">
+      <h2>Atoms</h2>
+      <div class="stage">
+        <Dot />
+        <Dot tone="warn" />
+        <Dot tone="bad" />
+        <Dot :size="8" />
+        <ImageBox src="/assets/paper-boats.svg" alt="Paper boats" width="90px" height="60px" />
+        <Hint>dot · hint · note · image</Hint>
+        <Note>A note: uploading sets this picture until the next scheduler entry.</Note>
+      </div>
+    </section>
+
+    <section class="block">
       <h2>Card</h2>
       <Card>
         <template #header>
           <h2 class="card-title">Card title</h2>
           <span class="spacer"></span>
-          <span class="hint">header slot</span>
+          <Hint>header slot</Hint>
         </template>
         <div class="card-body">
           <p class="card-text">Card body content goes here, with slots for header and default.</p>
@@ -109,7 +126,7 @@ const batteryRows = [
                 <template #header>
                   <h2 class="card-title">Today</h2>
                   <span class="spacer"></span>
-                  <span class="hint">3 events</span>
+                  <Hint>3 events</Hint>
                 </template>
                 <ScheduleRow
                   time="06:30"
@@ -163,14 +180,12 @@ const batteryRows = [
         <template #header>
           <h2 class="card-title">Current image</h2>
           <span class="spacer"></span>
-          <span class="hint">as the panel gets it</span>
+          <Hint>as the panel gets it</Hint>
         </template>
         <div class="detail-body">
-          <div class="detail-img">
-            <img src="/assets/harbor-fog.svg" alt="Current image: Harbor fog" />
-          </div>
+          <ImageBox src="/assets/harbor-fog.svg" alt="Current image: Harbor fog" />
           <div class="detail-status">
-            <span class="dot"></span> Awake · app connected
+            <Dot /> Awake · app connected
             <span class="right">Last seen 17:04</span>
           </div>
           <div class="detail-info">
@@ -184,7 +199,7 @@ const batteryRows = [
             <Button>Wake</Button>
             <Button>Edit panel</Button>
           </div>
-          <p class="detail-note">Uploading sets this picture from the panel's next wake until the next scheduler entry.</p>
+          <Note>Uploading sets this picture from the panel's next wake until the next scheduler entry.</Note>
         </div>
       </Card>
     </section>
@@ -219,7 +234,7 @@ const batteryRows = [
                               <template #header>
                                 <h2 class="card-title">Schedule</h2>
                                 <span class="spacer"></span>
-                                <span class="hint">Today</span>
+                                <Hint>Today</Hint>
                               </template>
                               <ScheduleRow
                                 time="06:30"
@@ -326,6 +341,10 @@ const batteryRows = [
   box-shadow: $button-shadow $button-shadow 0 var(--ink);
 }
 
+.stage .note {
+  margin: 0;
+}
+
 .stage--dark {
   display: flex;
   flex-direction: column;
@@ -347,13 +366,6 @@ const batteryRows = [
   gap: $space-2;
 }
 
-.hint {
-  font-size: $fs-micro;
-  font-weight: 900;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
 
 .card-body {
   display: flex;
@@ -481,19 +493,6 @@ const batteryRows = [
   flex-direction: column;
 }
 
-.detail-img {
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  border: $border solid var(--ink);
-  background: var(--thumb-a);
-
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-}
 
 .detail-status {
   display: flex;
@@ -502,13 +501,6 @@ const batteryRows = [
   margin-top: $space-3;
   font-size: $fs-emphasis;
   font-weight: 800;
-
-  .dot {
-    width: 10px;
-    height: 10px;
-    background: #22a95f;
-    border: $border-thin solid var(--ink);
-  }
 
   .right {
     margin-left: auto;
@@ -551,12 +543,6 @@ const batteryRows = [
   }
 }
 
-.detail-note {
-  margin: $space-3 0 0;
-  font-size: $fs-body;
-  font-weight: 700;
-  color: var(--muted);
-}
 
 @media (max-width: 900px) {
   .page-preview {

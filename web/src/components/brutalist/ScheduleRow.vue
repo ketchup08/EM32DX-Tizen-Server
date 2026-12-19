@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ImageBox from './ImageBox.vue'
+
 interface Props {
   time: string
   timeSub: string
@@ -17,10 +19,13 @@ const props = withDefaults(defineProps<Props>(), { chip: 'scheduled' })
     <div class="sched-row__time">
       {{ props.time }}<small>{{ props.timeSub }}</small>
     </div>
-    <span v-if="props.thumb" class="sched-row__thumb">
-      <img :src="props.thumb" :alt="props.thumbAlt ?? props.title" />
-    </span>
-    <span v-else class="sched-row__thumb" style="background: var(--thumb-b)"></span>
+    <ImageBox
+      :src="props.thumb"
+      :alt="props.thumbAlt ?? props.title"
+      width="60px"
+      height="68px"
+      :bg="props.thumb ? 'var(--thumb-a)' : 'var(--thumb-b)'"
+    />
     <span class="sched-row__name">
       {{ props.title }}<small>{{ props.meta }}</small>
     </span>
@@ -69,21 +74,6 @@ const props = withDefaults(defineProps<Props>(), { chip: 'scheduled' })
 .sched-row--next .sched-row__time small,
 .sched-row--next .sched-row__name small {
   color: var(--accent-soft);
-}
-
-.sched-row__thumb {
-  width: 60px;
-  height: 68px;
-  overflow: hidden;
-  border: $border solid var(--ink);
-  background: var(--thumb-a);
-
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
 }
 
 .sched-row__name {

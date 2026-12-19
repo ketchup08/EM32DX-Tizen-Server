@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import Icon from './Icon.vue'
+import Note from './Note.vue'
 
 interface Row {
   label: string
@@ -46,7 +47,7 @@ const barWidth = computed(() => Math.min(100, Math.max(0, props.value)))
         </tr>
       </tbody>
     </table>
-    <p class="note">{{ props.note }}</p>
+    <Note>{{ props.note }}</Note>
   </section>
 </template>
 
@@ -60,6 +61,7 @@ const barWidth = computed(() => Math.min(100, Math.max(0, props.value)))
   box-shadow: $shadow $shadow 0 var(--ink);
   padding: $space-4;
 
+  // The note stays readable on the battery block: batt ink over batt bg.
   .note {
     color: var(--batt-ink);
     opacity: 0.85;

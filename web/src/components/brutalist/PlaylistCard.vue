@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import Button from './Button.vue'
 import Card from './Card.vue'
+import Hint from './Hint.vue'
 import Icon from './Icon.vue'
+import ImageBox from './ImageBox.vue'
+import Note from './Note.vue'
 
 interface Props {
   title: string
@@ -21,15 +24,14 @@ const props = withDefaults(defineProps<Props>(), { dots: 3, activeIndex: 0 })
   <Card class="pl-card">
     <template #header>
       <h2><Icon name="playlist" />Playlist</h2>
-      <span class="hint">next at wake</span>
+      <Hint>next at wake</Hint>
       <span class="spacer"></span>
       <span class="pl-count">{{ props.count }}</span>
     </template>
     <div class="pl-body">
-      <div class="pl-img">
-        <img :src="props.image" :alt="props.imageAlt" />
+      <ImageBox :src="props.image" :alt="props.imageAlt">
         <span class="pl-tag">next in playlist</span>
-      </div>
+      </ImageBox>
       <div>
         <div class="pl-title">{{ props.title }}</div>
         <div class="pl-meta">{{ props.meta }}</div>
@@ -42,9 +44,9 @@ const props = withDefaults(defineProps<Props>(), { dots: 3, activeIndex: 0 })
         </div>
         <div class="pl-actions">
           <Button variant="primary" icon="chevron">Next</Button>
-          <span class="pl-hint">Preview</span>
+          <Hint>Preview</Hint>
         </div>
-        <p class="note">{{ props.note }}</p>
+        <Note>{{ props.note }}</Note>
       </div>
     </div>
   </Card>
@@ -68,14 +70,6 @@ const props = withDefaults(defineProps<Props>(), { dots: 3, activeIndex: 0 })
   gap: $space-2;
 }
 
-.card__head .hint {
-  font-size: $fs-micro;
-  font-weight: 900;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
 .pl-count {
   font-size: $fs-body;
   font-weight: 900;
@@ -90,21 +84,6 @@ const props = withDefaults(defineProps<Props>(), { dots: 3, activeIndex: 0 })
   display: grid;
   grid-template-columns: 1fr;
   gap: $space-4;
-}
-
-.pl-img {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  border: $border solid var(--ink);
-  background: var(--thumb-a);
-
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
 }
 
 .pl-tag {
@@ -160,13 +139,5 @@ const props = withDefaults(defineProps<Props>(), { dots: 3, activeIndex: 0 })
   .btn {
     min-width: 140px;
   }
-}
-
-.pl-hint {
-  font-size: $fs-micro;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
 }
 </style>
