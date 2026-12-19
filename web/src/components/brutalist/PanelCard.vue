@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import Badge from './Badge.vue'
+import Bar from './Bar.vue'
 import Button from './Button.vue'
 import Dot from './Dot.vue'
 import ImageBox from './ImageBox.vue'
@@ -27,8 +29,8 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
 <template>
   <article class="panel-card">
     <ImageBox :src="props.image" :alt="props.imageAlt">
-      <span class="panel-card__badge"><Dot :tone="TONES[props.status]" :size="8" /> {{ BADGES[props.status] }}</span>
-      <span class="panel-card__since">{{ props.since }}</span>
+      <Badge><Dot :tone="TONES[props.status]" :size="8" /> {{ BADGES[props.status] }}</Badge>
+      <Badge at="bottom" :loud="false">{{ props.since }}</Badge>
     </ImageBox>
     <div class="panel-card__body">
       <div class="panel-card__title">
@@ -40,7 +42,7 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
         <div>
           <div class="k">Battery</div>
           <div class="v">{{ props.batteryText }}</div>
-          <div class="panel-card__bar"><span :style="{ width: Math.min(100, Math.max(0, props.battery)) + '%' }"></span></div>
+          <Bar class="panel-card__bar" :value="props.battery" height="10px" />
         </div>
         <div>
           <div class="k">Next update</div>
@@ -65,33 +67,6 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
   background: var(--card);
   border: $border solid var(--ink);
   box-shadow: $shadow $shadow 0 var(--ink);
-}
-
-.panel-card__badge {
-  position: absolute;
-  top: $space-2;
-  left: $space-2;
-  display: inline-flex;
-  align-items: center;
-  gap: $space-1;
-  background: var(--ink);
-  color: var(--paper);
-  padding: $space-1 $space-2;
-  font-size: $fs-micro;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.panel-card__since {
-  position: absolute;
-  left: $space-2;
-  bottom: $space-2;
-  background: var(--ink);
-  color: var(--paper);
-  padding: $space-1 $space-2;
-  font-size: $fs-micro;
-  font-weight: 700;
 }
 
 .panel-card__body {
@@ -162,16 +137,7 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
 }
 
 .panel-card__bar {
-  height: 10px;
   margin-top: $space-2;
-  border: $border-thin solid var(--ink);
-  background: var(--bar-track);
-
-  > span {
-    display: block;
-    height: 100%;
-    background: var(--bar-fill);
-  }
 }
 
 .panel-card__actions {

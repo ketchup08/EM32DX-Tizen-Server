@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import Bar from './Bar.vue'
+import Chip from './Chip.vue'
 import Icon from './Icon.vue'
 import Note from './Note.vue'
 
@@ -18,7 +19,13 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-const barWidth = computed(() => Math.min(100, Math.max(0, props.value)))
+
+// The confidence tag colours, on the battery block's own ink.
+const TAG: Record<Row['confidence'], { bg: string; ink: string; border: string }> = {
+  measured: { bg: 'var(--batt-ink)', ink: 'var(--batt-bg)', border: 'var(--batt-ink)' },
+  partly: { bg: 'var(--accent)', ink: 'var(--accent-ink)', border: 'var(--accent-ink)' },
+  assumed: { bg: 'transparent', ink: 'inherit', border: 'var(--batt-ink)' },
+}
 </script>
 
 <template>
@@ -26,7 +33,7 @@ const barWidth = computed(() => Math.min(100, Math.max(0, props.value)))
     <div class="batt__lbl"><Icon name="battery" />Battery prediction</div>
     <div class="batt__big">{{ props.value }}<small>%</small></div>
     <div class="batt__days">{{ props.days }}</div>
-    <div class="batt__bar"><span :style="{ width: barWidth + '%' }"></span></div>
+    <Bar class="batt__bar" :value="props.value" border="var(--batt-ink)" />
     <table class="batt__table">
       <thead>
         <tr>
@@ -42,7 +49,13 @@ const barWidth = computed(() => Math.min(100, Math.max(0, props.value)))
           <td>{{ row.perDay }}</td>
           <td>{{ row.cost }}</td>
           <td>
-            <span class="tag" :class="`tag--${row.confidence}`">{{ row.confidence }}</span>
+            <Chip
+              thin
+              :bg="TAG[row.confidence].bg"
+              :ink="TAG[row.confidence].ink"
+              :border="TAG[row.confidence].border"
+              :dashed="row.confidence === 'assumed'"
+            >{{ row.confidence }}</Chip>
           </td>
         </tr>
       </tbody>
@@ -97,16 +110,7 @@ const barWidth = computed(() => Math.min(100, Math.max(0, props.value)))
 }
 
 .batt__bar {
-  height: 16px;
   margin-top: $space-3;
-  border: $border-thin solid var(--batt-ink);
-  background: var(--bar-track);
-
-  > span {
-    display: block;
-    height: 100%;
-    background: var(--bar-fill);
-  }
 }
 
 .batt__table {
@@ -131,31 +135,6 @@ const barWidth = computed(() => Math.min(100, Math.max(0, props.value)))
   td:last-child,
   th:last-child {
     text-align: right;
-  }
-}
-
-.tag {
-  display: inline-block;
-  border: $border-thin solid var(--batt-ink);
-  padding: $space-1 $space-2;
-  font-size: $fs-micro;
-  font-weight: 900;
-  text-transform: uppercase;
-
-  &--meas {
-    background: var(--batt-ink);
-    color: var(--batt-bg);
-  }
-
-  &--part {
-    background: var(--accent);
-    color: var(--accent-ink);
-    border-color: var(--accent-ink);
-  }
-
-  &--ass {
-    background: transparent;
-    border-style: dashed;
   }
 }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Chip from './Chip.vue'
 import ImageBox from './ImageBox.vue'
 
 interface Props {
@@ -29,7 +30,11 @@ const props = withDefaults(defineProps<Props>(), { chip: 'scheduled' })
     <span class="sched-row__name">
       {{ props.title }}<small>{{ props.meta }}</small>
     </span>
-    <span class="sched-row__chip">{{ props.chip }}</span>
+    <!-- In the "next" row the chip takes the accent fill, or the row's highlight stops short of its right edge. -->
+    <Chip
+      :bg="props.chip === 'next' ? 'var(--accent)' : undefined"
+      :ink="props.chip === 'next' ? 'var(--accent-ink)' : undefined"
+    >{{ props.chip }}</Chip>
   </div>
 </template>
 
@@ -41,7 +46,7 @@ const props = withDefaults(defineProps<Props>(), { chip: 'scheduled' })
   grid-template-columns: 92px 60px 1fr auto;
   gap: $space-4;
   align-items: center;
-  padding: $space-2 $space-5;
+  padding: $space-3 0;
   border-bottom: $border solid var(--line);
 
   &:last-child {
@@ -53,7 +58,6 @@ const props = withDefaults(defineProps<Props>(), { chip: 'scheduled' })
     color: var(--accent-ink);
   }
 }
-
 
 .sched-row__time {
   font-size: $fs-title;
@@ -88,17 +92,5 @@ const props = withDefaults(defineProps<Props>(), { chip: 'scheduled' })
     font-weight: 800;
     color: var(--muted);
   }
-}
-
-.sched-row__chip {
-  border: $border solid var(--ink);
-  background: var(--card);
-  color: var(--ink);
-  padding: $space-1 $space-2;
-  font-size: $fs-micro;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  white-space: nowrap;
 }
 </style>

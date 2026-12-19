@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Badge from './Badge.vue'
 import Button from './Button.vue'
 import Card from './Card.vue'
 import Hint from './Hint.vue'
@@ -30,7 +31,7 @@ const props = withDefaults(defineProps<Props>(), { dots: 3, activeIndex: 0 })
     </template>
     <div class="pl-body">
       <ImageBox :src="props.image" :alt="props.imageAlt">
-        <span class="pl-tag">next in playlist</span>
+        <Badge>next in playlist</Badge>
       </ImageBox>
       <div>
         <div class="pl-title">{{ props.title }}</div>
@@ -84,19 +85,6 @@ const props = withDefaults(defineProps<Props>(), { dots: 3, activeIndex: 0 })
   display: grid;
   grid-template-columns: 1fr;
   gap: $space-4;
-}
-
-.pl-tag {
-  position: absolute;
-  top: $space-2;
-  left: $space-2;
-  background: var(--ink);
-  color: var(--paper);
-  font-size: $fs-micro;
-  font-weight: 900;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  padding: $space-1 $space-2;
 }
 
 .pl-title {

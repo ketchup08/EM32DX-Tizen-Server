@@ -8,6 +8,9 @@ import Hint from '../components/brutalist/Hint.vue'
 import ImageBox from '../components/brutalist/ImageBox.vue'
 import Note from '../components/brutalist/Note.vue'
 import PanelCard from '../components/brutalist/PanelCard.vue'
+import Bar from '../components/brutalist/Bar.vue'
+import Badge from '../components/brutalist/Badge.vue'
+import Chip from '../components/brutalist/Chip.vue'
 import Header from '../components/brutalist/Header.vue'
 import PanelRow from '../components/brutalist/PanelRow.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
@@ -80,7 +83,11 @@ const batteryRows = [
         <Dot tone="bad" />
         <Dot :size="8" />
         <ImageBox src="/assets/paper-boats.svg" alt="Paper boats" width="90px" height="60px" />
-        <Hint>dot · hint · note · image</Hint>
+        <Chip>scheduled</Chip>
+        <Chip bg="var(--accent)" ink="var(--accent-ink)">next</Chip>
+        <Chip thin dashed>assumed</Chip>
+        <Bar :value="62" style="width: 120px" />
+        <Hint>dot · chip · bar · hint · note · image</Hint>
         <Note>A note: uploading sets this picture until the next scheduler entry.</Note>
       </div>
     </section>
@@ -227,7 +234,7 @@ const batteryRows = [
         <div class="page-preview__main">
           <div class="page-preview__head">
             <span class="crumb">Dashboard</span>
-            <span class="live"><span class="dot"></span>Live</span>
+            <Chip class="live" thin bg="var(--live-bg)" ink="var(--live-ink)"><Dot :size="8" />Live</Chip>
           </div>
           <div class="page-preview__grid">
             <div>
@@ -503,25 +510,7 @@ const batteryRows = [
 }
 
 .live {
-  display: inline-flex;
-  align-items: center;
-  gap: $space-2;
   margin-left: auto;
-  padding: $space-1 $space-2;
-  border: $border-thin solid var(--ink);
-  background: var(--live-bg);
-  color: var(--live-ink);
-  font-size: $fs-micro;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.live .dot {
-  width: 8px;
-  height: 8px;
-  background: #35d07f;
-  border: $border-thin solid var(--live-ink);
 }
 
 .page-preview__grid {
