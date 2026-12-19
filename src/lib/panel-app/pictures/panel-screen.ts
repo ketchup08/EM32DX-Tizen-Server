@@ -4,7 +4,6 @@ import type { PictureLibrary } from './library.js'
 import { FILL_OPTIONS, type RenderOptions } from '../render/index.js'
 import { renderName, SCREEN, type ScreenSize, specOf } from './render-specs.js'
 import type { Scheduler, SchedulerEntry } from '../scheduler/model.js'
-import { lastOccurrence } from '../scheduler/model.js'
 import { pickedPlaylist } from '../playlist/model.js'
 import { type Current, evaluate, type Timeline } from '../scheduler/timeline.js'
 import type { Timings } from '../timings.js'
@@ -35,7 +34,8 @@ export class PanelScreen {
 
   /**
    * The scheduler evaluated for the panel at `now` (timeline.ts), and what
-   * it shows: the picture with its render options and name.
+   * it shows: the picture with its render options and name. It only reads:
+   * a playlist shows the picture it took last (advancePlaylist moves it on).
    */
   evaluate(panel: Panel, state: AppState, scheduler: Scheduler, now: number, fresh = false): { timeline: Timeline; showing: Showing } {
     const size = this.size(panel, state)
@@ -55,39 +55,40 @@ export class PanelScreen {
       const id = pickOf(entry)
       return (id !== null && this.playlistRotation.peek(id, downloads)) || none
     }
-    const evaluateNow = () =>
-      evaluate({
-        scheduler,
-        now,
-        fresh,
-        shown: state.shown,
-        nameOf,
-        hasPicture: (fileId) => images.has(fileId),
-        downloads,
-        playlistOf,
-        sleep: this.timings,
-      })
-    // A playlist entry shows the playlist's picture, and advances only when the
-    // playlist entry itself has come around — a new occurrence since the last
-    // take — whether the panel woke or merely polled. Waking alone does not:
-    // the picture changes with the scheduler event, not with the panel waking.
-    let timeline = evaluateNow()
-    const current = timeline.current
-    if (current.from !== 'default' && current.entry.type === 'playlist') {
-      const id = pickOf(current.entry)
-      const playlist = playlists.find((p) => p.id === id)
-      if (playlist) {
-        // When this entry last came — not another playlist entry, which may pick another playlist.
-        const came = lastOccurrence({ ...scheduler, entries: [current.entry] }, now, 0, ['playlist'])
-        const takenAt = playlist.lastTakenAt
-        if (came && (takenAt === null || came.at > Date.parse(takenAt))) {
-          const taken = this.playlistRotation.take(playlist.id, downloads, came.at)
-          if (taken) timeline = evaluateNow()
-        }
-      }
-    }
+    const timeline = evaluate({
+      scheduler,
+      now,
+      fresh,
+      shown: state.shown,
+      nameOf,
+      hasPicture: (fileId) => images.has(fileId),
+      downloads,
+      playlistOf,
+      sleep: this.timings,
+    })
     const pick = timeline.current
     return { timeline, showing: { image: imageOf(pick), options: shownAs(pick), from: pick.from, file: nameOf(pick) } }
+  }
+
+  /**
+   * Moves the playlist on when the current entry is a playlist entry that has
+   * come around since the playlist last took a picture (a new occurrence of
+   * its cron) — whether the panel woke or merely polled; waking alone does
+   * not. The occurrence is the timeline's own (`current.at`): an alarm that
+   * rang a little early already counts the entry as come (the early window),
+   * so the picture moves on at that wake, not one later. Only the panel's own
+   * question calls this (AppConversation.answer), never a read of the status.
+   * True when a picture was taken: evaluate again.
+   */
+  advancePlaylist(panelId: string, timeline: Timeline): boolean {
+    const current = timeline.current
+    if (current.from !== 'entry' || current.entry.type !== 'playlist') return false
+    const playlists = this.playlistRotation.list(panelId)
+    const id = pickedPlaylist(playlists, current.entry.playlist)
+    const playlist = playlists.find((p) => p.id === id)
+    if (!playlist) return false
+    if (playlist.lastTakenAt !== null && current.at <= Date.parse(playlist.lastTakenAt)) return false
+    return this.playlistRotation.take(playlist.id, this.downloads.downloaded(panelId), current.at) !== null
   }
 }
 

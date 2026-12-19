@@ -1,24 +1,23 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { useTheme } from '../../composables/useTheme'
 
-withDefaults(defineProps<{ crumb?: string }>(), { crumb: 'Home / Living room' })
+/* The detail page's dark topbar: breadcrumb, live pill (while `live`), theme switcher. */
+defineProps<{ crumb: string; live?: boolean }>()
 
-const brutal = ref(true)
+const { label, toggle } = useTheme()
 </script>
 
 <template>
-  <!-- The detail page's dark topbar: breadcrumb, live pill, theme switcher. -->
   <div class="topbar">
     <span class="topbar__crumb">{{ crumb }}</span>
-    <span class="topbar__live"><i />Live</span>
-    <button class="topbar__theme" type="button" @click="brutal = !brutal">
-      Theme: {{ brutal ? 'Brutal' : 'Light' }}
-    </button>
+    <span v-if="live" class="topbar__live"><i />Live</span>
+    <button class="topbar__theme" type="button" @click="toggle">Theme: {{ label }}</button>
   </div>
 </template>
 
 <style scoped lang="scss">
-/* The mock's topbar: dark strip, breadcrumb left, live right, theme toggle. */
+@use '../../styles/brutalist/_variables' as *;
+
 .topbar {
   display: flex;
   align-items: center;
@@ -27,8 +26,8 @@ const brutal = ref(true)
   flex: 0 0 58px;
   padding: 0 22px;
   box-sizing: border-box;
-  background: #182129;
-  color: #e4e9ec;
+  background: var(--side-bg);
+  color: var(--side-ink);
 }
 
 .topbar__crumb {
@@ -42,12 +41,12 @@ const brutal = ref(true)
 .topbar__live {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: $space-2;
   margin-left: auto;
   padding: 6px 10px;
-  background: #fbfcfd;
-  color: #182129;
-  border: 3px solid #182129;
+  background: var(--live-bg);
+  color: var(--live-ink);
+  border: $border solid var(--side-bg);
   font-size: 10.5px;
   font-weight: 900;
   letter-spacing: 0.1em;
@@ -56,28 +55,33 @@ const brutal = ref(true)
   i {
     width: 9px;
     height: 9px;
-    background: #22a95f;
-    border: 2px solid #182129;
+    background: #22a95f; // the "live" signal: the same green in every theme
+    border: $border-thin solid var(--live-ink);
   }
 }
 
 .topbar__theme {
-  margin-left: 8px;
-  padding: 8px 11px;
-  background: #e4e9ec;
-  color: #182129;
-  border: 2px solid #e4e9ec;
+  margin-left: $space-2;
+  padding: $space-2 11px;
+  background: var(--side-ink);
+  color: var(--side-bg);
+  border: $border-thin solid var(--side-ink);
   font: inherit;
-  font-size: 10px;
+  font-size: $fs-micro;
   font-weight: 900;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   cursor: pointer;
 
   &:hover {
-    background: #3f7f9e;
-    color: #e4e9ec;
-    border-color: #3f7f9e;
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
   }
+}
+
+// Without the live pill the switcher still sits on the right.
+.topbar__crumb + .topbar__theme {
+  margin-left: auto;
 }
 </style>

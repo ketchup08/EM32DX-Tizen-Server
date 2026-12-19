@@ -1,20 +1,21 @@
 <script setup lang="ts">
 import Icon from './Icon.vue'
+import type { NavItem } from './nav'
 
 export interface BarPanel {
   name: string
   status?: 'awake' | 'asleep' | 'late'
 }
 
-defineProps<{ active?: string; panels?: BarPanel[] }>()
+defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
 </script>
 
 <template>
   <!-- The mobile rail: navigation and panels on one level, spread apart. -->
   <nav class="bar">
-    <a href="#" class="bar__item" :class="{ 'is-on': (active ?? 'home') === 'home' }"><Icon name="home" :size="18" />Home</a>
-    <a href="#" class="bar__item"><Icon name="shield" :size="18" />Cert</a>
-    <a href="#" class="bar__item"><Icon name="code" :size="18" />API</a>
+    <a v-for="item in items" :key="item.key" :href="item.href" class="bar__item" :class="{ 'is-on': item.key === active }">
+      <Icon :name="item.icon" :size="18" />{{ item.short ?? item.label }}
+    </a>
     <span class="bar__divider" aria-hidden="true" />
     <button v-for="(p, i) in panels ?? []" :key="i" class="bar__item bar__panel" type="button">
       <span class="bar__led" :class="p.status ?? 'awake'" />
@@ -33,8 +34,8 @@ defineProps<{ active?: string; panels?: BarPanel[] }>()
   min-height: 58px;
   padding: 6px 10px;
   box-sizing: border-box;
-  background: #182129;
-  color: #dfe6ea;
+  background: var(--side-bg);
+  color: var(--side-ink);
   border-top: 3px solid rgba(255, 255, 255, 0.14);
 }
 
@@ -45,7 +46,7 @@ defineProps<{ active?: string; panels?: BarPanel[] }>()
   justify-content: center;
   gap: 3px;
   padding: 6px 10px;
-  color: #dfe6ea;
+  color: var(--side-ink);
   text-decoration: none;
   font: inherit;
   font-size: 9.5px;
@@ -59,7 +60,7 @@ defineProps<{ active?: string; panels?: BarPanel[] }>()
   &.is-on {
     background: var(--accent);
     color: var(--accent-ink);
-    border-color: #182129;
+    border-color: var(--side-bg);
   }
 }
 
@@ -84,9 +85,9 @@ defineProps<{ active?: string; panels?: BarPanel[] }>()
   width: 14px;
   height: 14px;
   background: #35d07f;
-  border: 2px solid #182129;
+  border: 2px solid var(--side-bg);
 
-  &.sleep {
+  &.asleep {
     background: #d8a13c;
   }
 

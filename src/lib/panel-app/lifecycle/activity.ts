@@ -60,7 +60,7 @@ export interface PanelActivityState {
   why?: string
 }
 
-const idle = (now: number): PanelActivityState => ({
+const idle = (): PanelActivityState => ({
   phase: 'idle',
   since: null,
   label: 'No activity yet',
@@ -69,8 +69,10 @@ const idle = (now: number): PanelActivityState => ({
   wakeAt: null,
 })
 
-const DISPLAY_GUARD_S = 90;  // the app's DISPLAY_MS / 1000, for the copy
-const DISPLAY_TIMEOUT_MS = 120_000;  // a lost "displayed" must not stick
+/** The app's DISPLAY_MS / 1000 (panel-app/app.js), for the copy: keep the two in step. */
+const DISPLAY_GUARD_S = 90
+/** A lost "displayed" must not stick: after this long, rendering reads as displayed. */
+const DISPLAY_TIMEOUT_MS = 120_000
 
 const stepLabel = (key: StepKey, title?: string): string => {
   switch (key) {
@@ -92,19 +94,25 @@ export class PanelActivity {
 
   constructor(private readonly clock: Clock, private readonly events: PanelEvents) {}
 
-  /** What the panel is doing now; idle when nothing is known. */
+  /**
+   * What the panel is doing now; idle when nothing is known. Only reads: a
+   * rendering whose "displayed" never came reads as displayed once it timed
+   * out, without storing or announcing it (the next change does: settled).
+   */
   get(panelId: string): PanelActivityState {
     const prev = this.currentState(panelId)
-    // A lost "displayed" must not leave the card on "rendering" forever.
-    if (prev.phase === 'rendering' && prev.since !== null && this.clock.now() - Date.parse(prev.since) >= DISPLAY_TIMEOUT_MS) {
-      return this.displayed(panelId, prev.image?.fileId ?? '', prev.image?.title)
-    }
-    return prev
+    return timedOut(prev, this.clock.now()) ? displayedFrom(prev, prev.image?.title, this.clock.now()) : prev
   }
 
-  /** The stored state, without the "lost displayed" fallback (which calls displayed). */
+  /** The state a change starts from: as get(), with a timed-out rendering stored as displayed first. */
+  private settled(panelId: string): PanelActivityState {
+    const prev = this.currentState(panelId)
+    return timedOut(prev, this.clock.now()) ? this.displayed(panelId, prev.image?.fileId ?? '', prev.image?.title) : prev
+  }
+
+  /** The stored state, without the "lost displayed" fallback. */
   private currentState(panelId: string): PanelActivityState {
-    return this.current.get(panelId) ?? idle(this.clock.now())
+    return this.current.get(panelId) ?? idle()
   }
 
   /** A Wake-on-LAN wake (the web UI's button or a scheduler change) is going out. */
@@ -172,7 +180,7 @@ export class PanelActivity {
    * the server started it, an install or a reboot brought it up).
    */
   connected(panelId: string, fresh: boolean, reason?: string): PanelActivityState {
-    const prev = this.get(panelId)
+    const prev = this.settled(panelId)
     const at = toIso(this.clock.now())
     if (!fresh && (prev.phase === 'app' || prev.phase === 'displayed' || prev.phase === 'downloading')) return prev
 
@@ -207,7 +215,7 @@ export class PanelActivity {
 
   /** The app is downloading the picture `fileId` (its title, when it has one). */
   downloading(panelId: string, fileId: string, title?: string): PanelActivityState {
-    const prev = this.get(panelId)
+    const prev = this.settled(panelId)
     if (prev.phase === 'downloading' && prev.image?.fileId === fileId) return prev
     const at = toIso(this.clock.now())
     const steps: ActivityStep[] = prev.steps.at(-1)?.key === 'download'
@@ -226,7 +234,7 @@ export class PanelActivity {
 
   /** Progress of that download: the app reports it every couple of seconds. */
   progress(panelId: string, fileId: string, loaded: number, total: number | null): PanelActivityState {
-    const prev = this.get(panelId)
+    const prev = this.settled(panelId)
     if (prev.phase === 'downloading' && prev.image?.fileId === fileId) {
       return this.patch(panelId, { phase: 'downloading', image: { ...prev.image, loaded, total } })
     }
@@ -269,26 +277,12 @@ export class PanelActivity {
 
   /** The e-paper finished the refresh: the picture is really on the screen. */
   displayed(panelId: string, fileId: string, title?: string): PanelActivityState {
-    const prev = this.currentState(panelId)
-    const at = toIso(this.clock.now())
-    const used = title ?? prev.image?.title
-    const steps: ActivityStep[] = prev.steps.at(-1)?.key === 'display'
-      ? prev.steps
-      : [...prev.steps, { key: 'display', at, label: stepLabel('display', used) }]
-    return this.patch(panelId, {
-      phase: 'displayed',
-      since: at,
-      label: stepLabel('display', used),
-      detail: used ? `The panel drew “${used}”.` : 'The panel drew the picture.',
-      wakeAt: null,
-      image: undefined,
-      steps,
-    })
+    return this.set(panelId, displayedFrom(this.currentState(panelId), title, this.clock.now()))
   }
 
   /** The app went to sleep; `wakeAt` is the next alarm (ISO), when known. */
   sleeping(panelId: string, wakeAt: string | null): PanelActivityState {
-    const prev = this.get(panelId)
+    const prev = this.settled(panelId)
     if (prev.phase === 'sleeping' && prev.wakeAt === wakeAt) return prev
     return this.patch(panelId, {
       phase: 'sleeping',
@@ -314,4 +308,26 @@ export class PanelActivity {
 /** The last step's key, or null for no steps. */
 function lastKey(steps: ActivityStep[]): StepKey | null {
   return steps.length ? steps[steps.length - 1]!.key : null
+}
+
+/** A rendering whose "displayed" report is overdue (lost, or an older app). */
+function timedOut(state: PanelActivityState, now: number): boolean {
+  return state.phase === 'rendering' && state.since !== null && now - Date.parse(state.since) >= DISPLAY_TIMEOUT_MS
+}
+
+/** `prev` with the picture on the screen: the display step added (once), at `now`. */
+function displayedFrom(prev: PanelActivityState, title: string | undefined, now: number): PanelActivityState {
+  const at = toIso(now)
+  const used = title ?? prev.image?.title
+  const steps: ActivityStep[] = prev.steps.at(-1)?.key === 'display' ? prev.steps : [...prev.steps, { key: 'display', at, label: stepLabel('display', used) }]
+  return {
+    ...prev,
+    phase: 'displayed',
+    since: at,
+    label: stepLabel('display', used),
+    detail: used ? `The panel drew “${used}”.` : 'The panel drew the picture.',
+    wakeAt: null,
+    image: undefined,
+    steps,
+  }
 }

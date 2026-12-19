@@ -78,7 +78,7 @@ export interface PanelApp {
   conversation: AppConversation
   /** What the panel is doing right now (a wake, a download, a picture shown, an install), for the web UI. */
   activity: PanelActivity
-  /** What the panel's app as the API shows it. */
+  /** The panel's app as the API shows it. */
   status: PanelStatus
   /** Getting the app onto a panel. */
   installer: AppInstaller

@@ -1,15 +1,36 @@
 <script setup lang="ts">
+import { nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
+
 defineProps<{ title: string; bareAside?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 defineSlots<{ default?: unknown; footer?: unknown; aside?: unknown }>()
+
+const titleId = useId()
+const dialog = ref<HTMLElement | null>(null)
+let before: Element | null = null
+
+// Escape closes; focus moves into the dialog while it is open and back where it was after.
+const onKey = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') emit('close')
+}
+onMounted(async () => {
+  before = document.activeElement
+  document.addEventListener('keydown', onKey)
+  await nextTick()
+  dialog.value?.focus()
+})
+onUnmounted(() => {
+  document.removeEventListener('keydown', onKey)
+  if (before instanceof HTMLElement) before.focus()
+})
 </script>
 
 <template>
   <div class="backdrop" @click.self="emit('close')">
     <div class="modal-wrap">
-      <div class="modal" role="dialog" :aria-label="title">
+      <div ref="dialog" class="modal" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1">
         <header class="modal__head">
-          <h2>{{ title }}</h2>
+          <h2 :id="titleId">{{ title }}</h2>
           <button class="modal__x" type="button" aria-label="Close" @click="emit('close')">×</button>
         </header>
         <div class="modal__body">
@@ -58,6 +79,7 @@ defineSlots<{ default?: unknown; footer?: unknown; aside?: unknown }>()
   background: var(--card);
   border: $border solid var(--ink);
   box-shadow: $shadow $shadow 0 var(--ink);
+  outline: none;
 }
 
 .modal__aside {

@@ -60,7 +60,7 @@ export const SchedulerEntrySchema = z
     type: entryRow.shape.type.openapi({
       description:
         'image: the picture changes, to its own; url: the picture changes, to one downloaded from its URL anew each time it comes; ' +
-        'playlist: the picture changes, to the next picture of the playlist, taken at every fresh wake while the entry is current; ' +
+        'playlist: the picture changes, to the next picture of the playlist it picks, taken once each time the entry comes (not on a boot, poll or wake alone); ' +
         'wake: the panel only wakes; now: its picture shows from the next wake until the next picture entry',
     }),
     cron: entryRow.shape.cron.openapi({ description: 'When an image, url, playlist or wake entry comes; null for a now entry', example: '0 7 * * *' }),

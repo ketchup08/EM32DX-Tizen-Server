@@ -107,8 +107,27 @@ export class PlaylistRepo {
       .run()
   }
 
+  /**
+   * One entry removed. The cursor is an index into the entries in order, so
+   * an entry removed before it moves it back one: the next picture stays the
+   * next picture.
+   */
   removeEntry(playlistId: number, entryId: number): boolean {
-    return this.db.delete(playlistEntries).where(and(eq(playlistEntries.playlistId, playlistId), eq(playlistEntries.id, entryId))).run().changes > 0
+    return this.db.transaction((tx) => {
+      const ids = tx
+        .select({ id: playlistEntries.id })
+        .from(playlistEntries)
+        .where(eq(playlistEntries.playlistId, playlistId))
+        .orderBy(asc(playlistEntries.position))
+        .all()
+        .map((e) => e.id)
+      const index = ids.indexOf(entryId)
+      if (index < 0) return false
+      tx.delete(playlistEntries).where(and(eq(playlistEntries.playlistId, playlistId), eq(playlistEntries.id, entryId))).run()
+      const cursor = tx.select({ cursor: panelPlaylists.cursor }).from(panelPlaylists).where(eq(panelPlaylists.id, playlistId)).get()?.cursor ?? 0
+      if (index < cursor) tx.update(panelPlaylists).set({ cursor: cursor - 1 }).where(eq(panelPlaylists.id, playlistId)).run()
+      return true
+    })
   }
 
   /**

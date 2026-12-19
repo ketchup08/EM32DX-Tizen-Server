@@ -24,19 +24,22 @@ import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
 import Sidebar from '../components/brutalist/Sidebar.vue'
 import BottomBar from '../components/brutalist/BottomBar.vue'
 import Topbar from '../components/brutalist/Topbar.vue'
+import type { NavItem } from '../components/brutalist/nav'
+import { useTheme } from '../composables/useTheme'
 import BatteryCard from '../components/brutalist/BatteryCard.vue'
 import PlaylistCard from '../components/brutalist/PlaylistCard.vue'
 import Icon from '../components/brutalist/Icon.vue'
 
-type Theme = 'brutal' | 'north'
+// The app's navigation, as the mocks show it (the real links come with the views).
+const navItems: NavItem[] = [
+  { key: 'home', label: 'Home', icon: 'home', href: '#' },
+  { key: 'certificates', label: 'Certificates', short: 'Cert', icon: 'shield', href: '#' },
+  { key: 'api', label: 'API', icon: 'code', href: '#' },
+]
 
-const theme = ref<Theme>(document.documentElement.dataset.theme === 'north' ? 'north' : 'brutal')
+// The theme is shared with the Topbar's switcher (useTheme).
+const { theme, toggle: toggleTheme } = useTheme()
 const themeLabel = computed(() => (theme.value === 'brutal' ? 'Theme: North' : 'Theme: Brutal'))
-
-function toggleTheme() {
-  theme.value = theme.value === 'brutal' ? 'north' : 'brutal'
-  document.documentElement.dataset.theme = theme.value
-}
 
 // Demo state only: the gallery is otherwise presentational.
 const editOpen = ref(false)
@@ -202,7 +205,16 @@ const batteryRows = [
     <section class="block">
       <h2>Sidebar</h2>
       <div class="stage--dark">
-        <Sidebar />
+        <Sidebar :items="navItems" active="home">
+          <template #panels>
+            <PanelRow name="Living room" status="awake" battery="72%" next="18:40" />
+            <PanelRow name="Kitchen" status="asleep" battery="41%" />
+            <PanelRow name="Hallway" status="late" battery="58%" />
+          </template>
+          <template #footer>
+            <a class="sidebar__gh" href="#" aria-label="GitHub"><Icon name="github" :size="18" /></a>
+          </template>
+        </Sidebar>
       </div>
     </section>
 
@@ -210,6 +222,7 @@ const batteryRows = [
       <h2>Sidebar — mobile</h2>
       <div class="phone">
         <BottomBar
+          :items="navItems"
           active="home"
           :panels="[
             { name: 'Living room', status: 'awake' },
@@ -271,7 +284,7 @@ const batteryRows = [
 
     <section class="block">
       <h2>Detail page — current image</h2>
-      <Topbar />
+      <Topbar crumb="Home / Living room" live />
       <Card>
         <template #header>
           <h2 class="card-title">Current image</h2>

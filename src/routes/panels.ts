@@ -406,10 +406,10 @@ export function panelsRoutes(ctx: Context) {
     })
     .openapi(installApp, async (c) => c.json(await ctx.installer.install(c.var.panel), 200))
     .openapi(wakePanel, async (c) => {
-    await ctx.wol.wakeNow(c.var.panel)
-    ctx.activity.wake(c.var.panel.id, 'a wake from the web UI')
-    return c.json(fresh(c.var.panel.id), 200)
-  })
+      await ctx.wol.wakeNow(c.var.panel)
+      ctx.activity.wake(c.var.panel.id, 'a wake from the web UI')
+      return c.json(fresh(c.var.panel.id), 200)
+    })
     .openapi(setRotation, async (c) => {
       await ctx.device.setRotation(c.var.panel, c.req.valid('json').rotation)
       return c.json(fresh(c.var.panel.id), 200)

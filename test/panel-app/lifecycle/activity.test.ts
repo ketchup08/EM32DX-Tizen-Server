@@ -129,6 +129,24 @@ describe('PanelActivity directly', () => {
     expect(settled.steps.at(-1)?.key).toBe('display')
   })
 
+  it('only reads in get(): the timed-out fallback is neither stored nor emitted until the next change', () => {
+    let now = 0
+    const emitted: string[] = []
+    const clock = { now: () => now, setTimeout: () => () => {}, setInterval: () => () => {}, sleep: async () => {} }
+    const events = { on: () => {}, onAny: () => {}, emit: (e: { activity: { phase: string } }) => emitted.push(e.activity.phase) } as unknown as ConstructorParameters<typeof PanelActivity>[1]
+    const activity = new PanelActivity(clock, events)
+    activity.rendering('p', 'f1', 'Sunset')
+    now = 130_000
+    emitted.length = 0
+    expect(activity.get('p').phase).toBe('displayed')
+    expect(activity.get('p').phase).toBe('displayed')
+    expect(emitted).toEqual([])
+    // A change stores the fallback first, then itself.
+    activity.sleeping('p', null)
+    expect(emitted).toEqual(['displayed', 'sleeping'])
+    expect(activity.get('p').steps.at(-1)?.key).toBe('display')
+  })
+
   it('marks the display done when the app sleeps without a displayed report', async () => {
     const first = await showNow(picture(16, 16, '#3a6'), 'Sunset', '', '2026-10-28T12:00', 'poll')
     ctx.conversation.report(panel.id, toReport({ event: 'shown', file_id: first.file_id, title: 'Sunset' }), at('2026-10-28T12:00:01'))

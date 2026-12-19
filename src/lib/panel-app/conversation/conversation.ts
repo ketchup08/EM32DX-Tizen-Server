@@ -95,9 +95,11 @@ export class AppConversation {
 
     // From this question on the panel follows the configured scheduler: a copy goes into its state.
     // Just woken (or started): an entry due within the early window is this wake's (timeline.ts).
-    let followed = follow(asked.scheduler, this.p.schedulers.get(panel.id), now)
+    const followed = follow(asked.scheduler, this.p.schedulers.get(panel.id), now)
     const freshWake = isFreshWake(hello.reason)
-    const { timeline, showing } = this.p.screen.evaluate(panel, asked, followed, now, freshWake)
+    let { timeline, showing } = this.p.screen.evaluate(panel, asked, followed, now, freshWake)
+    // A playlist entry that came around moves its playlist on: only here, at the panel's own question.
+    if (this.p.screen.advancePlaylist(panel.id, timeline)) ({ timeline, showing } = this.p.screen.evaluate(panel, asked, followed, now, freshWake))
     // An image entry came after the now entry: it is gone, here and in the configured scheduler (commit).
     const ended = timeline.nowExpired ? nowEntry(followed) : null
     const scheduler = ended ? { ...followed, entries: followed.entries.filter((e) => e.id !== ended.id) } : followed

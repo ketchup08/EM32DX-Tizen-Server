@@ -393,7 +393,7 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     const scheduler = await app.request(`/api/panels/${panel.id}/scheduler`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ standby: 'wifi', entries: [{ type: 'playlist', cron: '* * * * *' }] }),
+      body: JSON.stringify({ standby: 'wifi', entries: [{ type: 'playlist', cron: '*/5 * * * *' }] }),
     })
     expect(scheduler.status).toBe(200)
 
@@ -405,13 +405,13 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     expect((await app.request(new URL(first.image).pathname)).status).toBe(200)
     expect(await cursor()).toBe(1)
 
-    // A poll in the same minute: the playlist entry has not come around again — no take, the picture and cursor stay.
+    // A poll before the entry comes again: no take, the picture and cursor stay.
     clock.set(Date.parse('2026-12-15T10:00:40Z'))
     await ask('poll')
     expect(await cursor()).toBe(1)
 
-    // The playlist entry comes around (the next minute): the next picture, taken on a poll — not a wake.
-    clock.set(Date.parse('2026-12-15T10:01:30Z'))
+    // The playlist entry comes around (every 5 minutes, wider than the early window): the next picture, taken on a poll — not a wake.
+    clock.set(Date.parse('2026-12-15T10:05:30Z'))
     const second = await ask('poll')
     expect(second.image).not.toEqual(first.image)
     expect(await cursor()).toBe(0)
