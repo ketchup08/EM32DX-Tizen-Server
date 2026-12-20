@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, type PanelWithStatus, previewUrl, type Settings } from '../api'
+import { api, isPortrait, type PanelWithStatus, previewUrl, type Settings } from '../api'
 import Button from '../components/brutalist/Button.vue'
 import Header from '../components/brutalist/Header.vue'
 import Modal from '../components/brutalist/Modal.vue'
 import Note from '../components/brutalist/Note.vue'
 import PanelCard from '../components/brutalist/PanelCard.vue'
 import InputField from '../components/brutalist/form/InputField.vue'
-import { batteryLong, clock, dayOf, ledOf, seenText, stateText } from '../panel-status'
+import { batteryLong, clock, dayOf, ledOf, stateText } from '../panel-status'
 import { usePanels } from '../panels'
 import { layered } from '../render-options'
 
@@ -97,15 +97,8 @@ async function upload(e: Event) {
 function image(p: PanelWithStatus): string | undefined {
   const showing = p.status.showing
   if (showing.from === 'default') return undefined
-  return previewUrl(p.panel.id, showing.image.fileId, layered(p.panel.options, showing.options), 640)
-}
-
-function since(p: PanelWithStatus): string {
-  const showing = p.status.showing
-  if (showing.from === 'default') return `No picture yet · ${seenText(p)}`
-  const title = showing.image.title || 'Picture'
-  const onScreen = p.status.state.shown === showing.file
-  return `${onScreen ? 'On screen' : 'Next on screen'} · ${title}`
+  // About twice the size the card shows it at, for sharp high-DPI screens.
+  return previewUrl(p.panel.id, showing.image.fileId, layered(p.panel.options, showing.options), isPortrait(p) ? 360 : 640)
 }
 
 function nextWhat(p: PanelWithStatus): string {
@@ -147,13 +140,13 @@ const subheader = computed(() => {
       :state="stateText(p)"
       :image="image(p)"
       :image-alt="`Current image: ${p.status.showing.image.title || 'picture'}`"
-      :since="since(p)"
       :battery="p.status.state.battery"
       :battery-text="batteryLong(p)"
       :next-at="clock(p.status.nextImageAt)"
       :next-what="nextWhat(p)"
       :href="`#/panels/${p.panel.id}`"
       :busy="uploading === p.panel.id"
+      :portrait="isPortrait(p)"
       @upload="pickUpload(p)"
     />
   </div>

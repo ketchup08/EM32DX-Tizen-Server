@@ -3,7 +3,6 @@ import Badge from './Badge.vue'
 import Bar from './Bar.vue'
 import Button from './Button.vue'
 import Dot from './Dot.vue'
-import ImageBox from './ImageBox.vue'
 
 interface Props {
   name: string
@@ -13,8 +12,8 @@ interface Props {
   /** The current picture; the box stays empty (placeholder colour) without one. */
   image?: string
   imageAlt?: string
-  // Overlay caption on the current image, e.g. "On screen since 16:05 · …".
-  since: string
+  // Optional caption at the image's foot, e.g. "On screen since 16:05".
+  since?: string
   /** Percent for the bar; no bar while unknown. */
   battery?: number | null
   batteryText: string
@@ -24,6 +23,8 @@ interface Props {
   href?: string
   /** The upload is under way: the button waits. */
   busy?: boolean
+  /** The screen stands upright: shown as a tall panel on the wall. */
+  portrait?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), { href: '#', nextAt: '—' })
@@ -35,10 +36,15 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
 
 <template>
   <article class="panel-card">
-    <ImageBox :src="props.image" :alt="props.imageAlt ?? ''">
+    <!-- The panel on a wall: the stage is 16:9 for every card, so the grid
+         stays even; the screen inside keeps its own shape, uncropped. -->
+    <div class="panel-card__stage">
+      <div class="panel-card__screen" :class="{ 'panel-card__screen--portrait': props.portrait }">
+        <img v-if="props.image" :src="props.image" :alt="props.imageAlt ?? ''" />
+      </div>
       <Badge><Dot :tone="TONES[props.status]" :size="8" /> {{ BADGES[props.status] }}</Badge>
-      <Badge at="bottom" :loud="false">{{ props.since }}</Badge>
-    </ImageBox>
+      <Badge v-if="props.since" at="bottom" :loud="false">{{ props.since }}</Badge>
+    </div>
     <div class="panel-card__body">
       <div class="panel-card__title">
         <h2>{{ props.name }}</h2>
@@ -96,9 +102,45 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
   }
 }
 
-.panel-card > .img-box {
-  border: 0;
+// The wall: the same 16:9 in every card, a faint dot grid on the header
+// colour; only a rule toward the body (the card's border frames the rest).
+.panel-card__stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  // Wider at the sides: a 16:9 screen then fits inside a 16:9 wall.
+  padding: $space-3 $space-5;
+  box-sizing: border-box;
+  overflow: hidden;
+  background-color: var(--head-bg);
+  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-size: 12px 12px;
   border-bottom: $border solid var(--ink);
+}
+
+// The panel itself: its own shape, the whole picture, hung with a hard shadow.
+.panel-card__screen {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--thumb-a);
+  border: $border-thin solid var(--ink);
+  box-shadow: $space-1 $space-1 0 var(--ink);
+  box-sizing: border-box;
+  overflow: hidden;
+
+  &--portrait {
+    width: auto;
+    height: 100%;
+    aspect-ratio: 9 / 16;
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover; // the preview is the screen's shape already
+  }
 }
 
 .panel-card__body {
