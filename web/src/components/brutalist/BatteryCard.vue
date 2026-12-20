@@ -15,10 +15,12 @@ interface Props {
   value: number
   days: string
   rows: Row[]
-  note: string
+  note?: string
 }
 
 const props = defineProps<Props>()
+/** Further notes under the table (Note components), after `note`. */
+defineSlots<{ default?: unknown }>()
 
 // The confidence tag colours, on the battery block's own ink.
 const TAG: Record<Row['confidence'], { bg: string; ink: string; border: string }> = {
@@ -60,7 +62,8 @@ const TAG: Record<Row['confidence'], { bg: string; ink: string; border: string }
         </tr>
       </tbody>
     </table>
-    <Note>{{ props.note }}</Note>
+    <Note v-if="props.note">{{ props.note }}</Note>
+    <slot />
   </section>
 </template>
 
@@ -74,8 +77,8 @@ const TAG: Record<Row['confidence'], { bg: string; ink: string; border: string }
   box-shadow: $shadow $shadow 0 var(--ink);
   padding: $space-4;
 
-  // The note stays readable on the battery block: batt ink over batt bg.
-  .note {
+  // The notes stay readable on the battery block: batt ink over batt bg.
+  :deep(.note) {
     color: var(--batt-ink);
     opacity: 0.85;
   }

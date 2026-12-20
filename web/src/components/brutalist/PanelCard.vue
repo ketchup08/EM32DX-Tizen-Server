@@ -2,6 +2,7 @@
 import Badge from './Badge.vue'
 import Bar from './Bar.vue'
 import Button from './Button.vue'
+import PanelScreen from './PanelScreen.vue'
 import StatusLed from './StatusLed.vue'
 import type { PanelStatusKind } from '../../panel-status'
 
@@ -37,15 +38,13 @@ defineEmits<{ upload: [] }>()
 
 <template>
   <article class="panel-card">
-    <!-- The panel on a wall: the stage is 16:9 for every card, so the grid
-         stays even; the screen inside keeps its own shape, uncropped. -->
-    <div class="panel-card__stage">
-      <div class="panel-card__screen" :class="{ 'panel-card__screen--portrait': props.portrait }">
-        <img v-if="props.image" :src="props.image" :alt="props.imageAlt ?? ''" />
-      </div>
-      <Badge><StatusLed :kind="props.kind" :size="8" /> {{ props.label }}</Badge>
-      <Badge v-if="props.since" at="bottom" :loud="false">{{ props.since }}</Badge>
-    </div>
+    <PanelScreen class="panel-card__stage" :portrait="props.portrait">
+      <img v-if="props.image" :src="props.image" :alt="props.imageAlt ?? ''" />
+      <template #overlay>
+        <Badge><StatusLed :kind="props.kind" :size="8" /> {{ props.label }}</Badge>
+        <Badge v-if="props.since" at="bottom" :loud="false">{{ props.since }}</Badge>
+      </template>
+    </PanelScreen>
     <div class="panel-card__body">
       <div class="panel-card__title">
         <h2>{{ props.name }}</h2>
@@ -103,45 +102,9 @@ defineEmits<{ upload: [] }>()
   }
 }
 
-// The wall: the same 16:9 in every card, a faint dot grid on the header
-// colour; only a rule toward the body (the card's border frames the rest).
+// The card's border frames the wall: only a rule toward the body.
 .panel-card__stage {
-  position: relative;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 16 / 9;
-  // Wider at the sides: a 16:9 screen then fits inside a 16:9 wall.
-  padding: $space-3 $space-5;
-  box-sizing: border-box;
-  overflow: hidden;
-  background-color: var(--head-bg);
-  background-image: radial-gradient(var(--line) 1px, transparent 1px);
-  background-size: 12px 12px;
   border-bottom: $border solid var(--ink);
-}
-
-// The panel itself: its own shape, the whole picture, hung with a hard shadow.
-.panel-card__screen {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  background: var(--thumb-a);
-  border: $border-thin solid var(--ink);
-  box-shadow: $space-1 $space-1 0 var(--ink);
-  box-sizing: border-box;
-  overflow: hidden;
-
-  &--portrait {
-    width: auto;
-    height: 100%;
-    aspect-ratio: 9 / 16;
-  }
-
-  img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover; // the preview is the screen's shape already
-  }
 }
 
 .panel-card__body {
