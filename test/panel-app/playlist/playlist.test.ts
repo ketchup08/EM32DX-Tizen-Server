@@ -116,6 +116,36 @@ describe('the playlists', () => {
     expect(ctx.playlistRotation.peek(one.id, new Map())).toEqual({ picture: second.image, options: second.options })
   })
 
+  it('evaluate only reads: it names the take that keeps the new picture, and storing it twice changes nothing', async () => {
+    const one = ctx.playlists.create(panel.id, 'One')
+    ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: [{ type: 'image', upload: 0 }, { type: 'image', upload: 1 }] }, [
+      { data: await picture(64, 32, '#3a6'), title: 'a' },
+      { data: await picture(64, 32, '#a36'), title: 'b' },
+    ])
+    const [first, second] = ctx.playlists.entries(one)
+    ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'playlist', cron: '0 * * * *', playlist: one.id }] })
+    const scheduler = ctx.schedulers.get(panel.id)
+    const state = ctx.states.get(panel.id)
+
+    // Nothing taken: noon's occurrence brings the first picture, and the take for it.
+    const atNoon = ctx.screen.evaluate(panel, state, scheduler, noon())
+    expect(atNoon.showing.image.fileId).toBe(first.image)
+    expect(atNoon.take).toEqual({ playlistId: one.id, at: noon(), cursor: 1 })
+    // Evaluating again changes nothing: it only reads.
+    expect(ctx.screen.evaluate(panel, state, scheduler, noon()).take).toEqual(atNoon.take)
+    expect(ctx.playlists.get(panel.id, one.id)).toMatchObject({ cursor: 0, lastTakenAt: null })
+
+    expect(ctx.playlistRotation.store(atNoon.take!)).toBe(true)
+    expect(ctx.playlistRotation.store(atNoon.take!)).toBe(false)
+    expect(ctx.playlists.get(panel.id, one.id)).toMatchObject({ cursor: 1, lastTakenAt: toIso(noon()) })
+
+    // Taken: the same picture, no take, until 13:00's occurrence brings the second.
+    expect(ctx.screen.evaluate(panel, state, scheduler, noon() + 30 * 60_000)).toMatchObject({ take: null, showing: { image: { fileId: first.image } } })
+    const at13 = ctx.screen.evaluate(panel, state, scheduler, noon() + 60 * 60_000)
+    expect(at13.showing.image.fileId).toBe(second.image)
+    expect(at13.take).toEqual({ playlistId: one.id, at: noon() + 60 * 60_000, cursor: 0 })
+  })
+
   it('removing an entry before the cursor keeps the next picture the next one', async () => {
     const one = ctx.playlists.create(panel.id, 'One')
     ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: [0, 1, 2].map((upload) => ({ type: 'image' as const, upload })) }, [

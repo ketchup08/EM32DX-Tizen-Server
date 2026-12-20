@@ -7,16 +7,15 @@ import type { Scheduler, SchedulerEntry } from '../scheduler/model.js'
 import { pickedPlaylist } from '../playlist/model.js'
 import { type Current, evaluate, type Timeline } from '../scheduler/timeline.js'
 import type { Timings } from '../timings.js'
-import type { PlaylistRotation } from '../playlist/rotation.js'
+import type { PlaylistRotation, PlaylistTake } from '../playlist/rotation.js'
 import type { UrlPictureRepo } from '../store/url-picture-repo.js'
 
 /*
  * What a panel's screen shows: its size (turned or not), and the scheduler
  * evaluated for it (timeline.ts) as a Showing, the picture with its
  * render options and name. A playlist entry in the scheduler shows the
- * playlist: its next picture is taken when that entry comes around
- * (playlist/rotation.ts) — not on waking alone; other questions keep it
- * showing.
+ * playlist: each of its occurrences brings the next picture once
+ * (playlist/rotation.ts) — not a wake, boot or poll alone.
  */
 
 export class PanelScreen {
@@ -35,9 +34,12 @@ export class PanelScreen {
   /**
    * The scheduler evaluated for the panel at `now` (timeline.ts), and what
    * it shows: the picture with its render options and name. It only reads:
-   * a playlist shows the picture it took last (advancePlaylist moves it on).
+   * a playlist entry shows the picture its latest occurrence brings — the
+   * next one when that occurrence was not taken yet — and `take` says what
+   * keeps that (PlaylistRotation.store). Only the panel's question stores it,
+   * with the panel's state (AppConversation.answer); the status never does.
    */
-  evaluate(panel: Panel, state: AppState, scheduler: Scheduler, now: number, fresh = false): { timeline: Timeline; showing: Showing } {
+  evaluate(panel: Panel, state: AppState, scheduler: Scheduler, now: number, fresh = false): { timeline: Timeline; showing: Showing; take: PlaylistTake | null } {
     const size = this.size(panel, state)
     const images = new Map(this.pictures.list(panel.id).map((i) => [i.fileId, i]))
     const fallback = this.pictures.defaultFor(size.width < size.height)
@@ -50,10 +52,10 @@ export class PanelScreen {
     // playlist keeps its own cursor, so they go on independently of one another.
     const playlists = this.playlistRotation.list(panel.id)
     const pickOf = (entry: SchedulerEntry): number | null => pickedPlaylist(playlists, entry.playlist)
-    const none = { picture: null, options: {} }
-    const playlistOf = (entry: SchedulerEntry): { picture: string | null; options: RenderOptions } => {
+    const none = { picture: null, options: {}, take: null }
+    const playlistOf = (entry: SchedulerEntry, at: number): { picture: string | null; options: RenderOptions; take: PlaylistTake | null } => {
       const id = pickOf(entry)
-      return (id !== null && this.playlistRotation.peek(id, downloads)) || none
+      return (id !== null && this.playlistRotation.pictureFor(id, at, downloads)) || none
     }
     const timeline = evaluate({
       scheduler,
@@ -67,29 +69,11 @@ export class PanelScreen {
       sleep: this.timings,
     })
     const pick = timeline.current
-    return { timeline, showing: { image: imageOf(pick), options: shownAs(pick), from: pick.from, file: nameOf(pick) } }
+    // The current playlist entry's occurrence, when it brings a new picture: the take that keeps it.
+    const take = pick.from === 'entry' && pick.entry.type === 'playlist' ? playlistOf(pick.entry, pick.at).take : null
+    return { timeline, showing: { image: imageOf(pick), options: shownAs(pick), from: pick.from, file: nameOf(pick) }, take }
   }
 
-  /**
-   * Moves the playlist on when the current entry is a playlist entry that has
-   * come around since the playlist last took a picture (a new occurrence of
-   * its cron) — whether the panel woke or merely polled; waking alone does
-   * not. The occurrence is the timeline's own (`current.at`): an alarm that
-   * rang a little early already counts the entry as come (the early window),
-   * so the picture moves on at that wake, not one later. Only the panel's own
-   * question calls this (AppConversation.answer), never a read of the status.
-   * True when a picture was taken: evaluate again.
-   */
-  advancePlaylist(panelId: string, timeline: Timeline): boolean {
-    const current = timeline.current
-    if (current.from !== 'entry' || current.entry.type !== 'playlist') return false
-    const playlists = this.playlistRotation.list(panelId)
-    const id = pickedPlaylist(playlists, current.entry.playlist)
-    const playlist = playlists.find((p) => p.id === id)
-    if (!playlist) return false
-    if (playlist.lastTakenAt !== null && current.at <= Date.parse(playlist.lastTakenAt)) return false
-    return this.playlistRotation.take(playlist.id, this.downloads.downloaded(panelId), current.at) !== null
-  }
 }
 
 /** The screen stands upright: turned by 90 or 270 degrees, or (rotation unknown) the app's page is taller than wide. */

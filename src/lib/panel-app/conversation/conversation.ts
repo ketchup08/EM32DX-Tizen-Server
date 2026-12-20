@@ -16,7 +16,7 @@ import { formatGap, type Hello, isFreshWake } from '../protocol/hello.js'
 import { type KnownReport, logChars, type Report, type ReportOf } from '../protocol/report.js'
 import { nowEntry, type Scheduler, type SchedulerEntry } from '../scheduler/model.js'
 import type { SchedulerRepo } from '../store/scheduler-repo.js'
-import type { PlaylistRotation } from '../playlist/rotation.js'
+import type { PlaylistRotation, PlaylistTake } from '../playlist/rotation.js'
 import { pickedPlaylist } from '../playlist/model.js'
 import type { PanelStateStore } from '../lifecycle/state-store.js'
 import { dueDownloads } from '../scheduler/timeline.js'
@@ -97,9 +97,7 @@ export class AppConversation {
     // Just woken (or started): an entry due within the early window is this wake's (timeline.ts).
     const followed = follow(asked.scheduler, this.p.schedulers.get(panel.id), now)
     const freshWake = isFreshWake(hello.reason)
-    let { timeline, showing } = this.p.screen.evaluate(panel, asked, followed, now, freshWake)
-    // A playlist entry that came around moves its playlist on: only here, at the panel's own question.
-    if (this.p.screen.advancePlaylist(panel.id, timeline)) ({ timeline, showing } = this.p.screen.evaluate(panel, asked, followed, now, freshWake))
+    const { timeline, showing, take } = this.p.screen.evaluate(panel, asked, followed, now, freshWake)
     // An image entry came after the now entry: it is gone, here and in the configured scheduler (commit).
     const ended = timeline.nowExpired ? nowEntry(followed) : null
     const scheduler = ended ? { ...followed, entries: followed.entries.filter((e) => e.id !== ended.id) } : followed
@@ -125,7 +123,7 @@ export class AppConversation {
       },
       timings,
     )
-    this.commit(panel.id, withDecision({ ...asked, scheduler }, decision, now), ended)
+    this.commit(panel.id, withDecision({ ...asked, scheduler }, decision, now), ended, take)
     if (decision.action === 'reboot') log(panel.id, `app ${hello.build} reboots the panel to install ${decision.version}`)
     if (decision.action === 'sleep') events.emit({ type: 'panelModeChanged', panelId: panel.id, at: now, mode: decision.standby ? 'standby' : 'deep', onBattery })
     // What the web UI shows: wake → app → download → shown, or install/reboot/sleep.
@@ -187,9 +185,15 @@ export class AppConversation {
    * entry that is over (Timeline.nowExpired) goes from the configured
    * scheduler too, and its picture with it.
    */
-  private commit(panelId: string, state: AppState, ended: SchedulerEntry | null): void {
+  /**
+   * What the answer changes, in one step: the panel's state, a now entry
+   * that ended, and the playlist take that keeps the picture it shows (a
+   * playlist entry's new occurrence, PanelScreen.evaluate).
+   */
+  private commit(panelId: string, state: AppState, ended: SchedulerEntry | null, take: PlaylistTake | null): void {
     this.p.transaction(() => {
       if (ended) this.p.schedulers.removeNowIf(panelId, ended)
+      if (take) this.p.playlists.store(take)
       this.p.states.save(panelId, state)
     })
     if (!ended) return
