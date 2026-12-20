@@ -37,8 +37,13 @@ const props = withDefaults(defineProps<Props>(), { active: false })
   color: var(--side-ink);
 
   &--active {
-    background: rgba(255, 255, 255, 0.08);
-    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.25);
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--side-bg);
+
+    .panel-row__status {
+      color: var(--accent-soft);
+    }
   }
 }
 
@@ -48,7 +53,7 @@ const props = withDefaults(defineProps<Props>(), { active: false })
   background: #35d07f;
   border: $border-thin solid var(--side-bg);
 
-  &--sleep {
+  &--asleep {
     background: #d8a13c;
   }
 

@@ -84,9 +84,18 @@ defineSlots<{ panels?: unknown; footer?: unknown }>()
 /* On the dark rail the button's default ink border and muted text would
    disappear, so it gets a light dashed outline and air below it. */
 .sidebar .sidebar__add {
+  justify-content: center;
   margin: 14px 10px 16px;
-  color: var(--side-ink);
-  border-color: rgba(223, 230, 234, 0.55);
+  padding: 11px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: rgba(255, 255, 255, 0.7);
+  border-color: rgba(255, 255, 255, 0.22);
+
+  &:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
 }
 
 .sidebar__foot {

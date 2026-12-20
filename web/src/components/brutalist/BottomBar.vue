@@ -5,6 +5,10 @@ import type { NavItem } from './nav'
 export interface BarPanel {
   name: string
   status?: 'awake' | 'asleep' | 'late'
+  /** Where tapping it goes; without one it renders as a plain button. */
+  href?: string
+  /** The panel open right now. */
+  active?: boolean
 }
 
 defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
@@ -17,10 +21,18 @@ defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
       <Icon :name="item.icon" :size="18" />{{ item.short ?? item.label }}
     </a>
     <span class="bar__divider" aria-hidden="true" />
-    <button v-for="(p, i) in panels ?? []" :key="i" class="bar__item bar__panel" type="button">
+    <component
+      :is="p.href ? 'a' : 'button'"
+      v-for="(p, i) in panels ?? []"
+      :key="i"
+      class="bar__item bar__panel"
+      :class="{ 'is-on': p.active }"
+      :href="p.href"
+      :type="p.href ? undefined : 'button'"
+    >
       <span class="bar__led" :class="p.status ?? 'awake'" />
       <span class="bar__pname">{{ p.name }}</span>
-    </button>
+    </component>
   </nav>
 </template>
 
@@ -75,7 +87,7 @@ defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
   width: 60px;
   flex: 0 0 60px;
 
-  &:hover {
+  &:hover:not(.is-on) {
     border-color: rgba(223, 230, 234, 0.4);
   }
 }
