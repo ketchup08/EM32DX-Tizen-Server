@@ -9,7 +9,7 @@ import type { PanelScreen } from './pictures/panel-screen.js'
 import type { PictureLibrary } from './pictures/library.js'
 import { pictureOfName, type RenderSpecs } from './pictures/render-specs.js'
 import { FILL_OPTIONS } from './render/index.js'
-import { sameScheduler } from './scheduler/model.js'
+import { MAX_AHEAD_MS, nextOccurrence, PICTURE_TYPES, sameScheduler } from './scheduler/model.js'
 import type { SchedulerRepo } from './store/scheduler-repo.js'
 import type { PanelStateStore } from './lifecycle/state-store.js'
 import type { UrlPictureRepo } from './store/url-picture-repo.js'
@@ -55,6 +55,7 @@ export class PanelStatus {
       scheduler,
       schedulerPending: pending,
       nextImageAt: timeline.nextPictureAt === null ? null : toIso(timeline.nextPictureAt),
+      nextEntryId: nextOccurrence(scheduler, now, now + MAX_AHEAD_MS, PICTURE_TYPES)?.entry.id ?? null,
       schedulerImages: this.p.pictures.list(panel.id),
       urlPictures: this.p.downloads.list(panel.id),
       showing,

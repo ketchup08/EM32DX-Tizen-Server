@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { reactive, watch } from 'vue'
 import type { ImageInfo, Playlist, RenderOptions, SchedulerInput, SchedulerView, UrlPicture } from '../api'
-import { type Picture, pictureOf } from '../picture'
+import type { Picture } from '../picture'
+import { cronOf, DAYS, type Draft, toDraft } from '../scheduler-entries'
 import { layered, showRaw } from '../render-options'
 import PictureEditor from './PictureEditor.vue'
 import PreviewImage from './PreviewImage.vue'
@@ -33,52 +34,8 @@ const props = defineProps<{
 /** The scheduler, and the new pictures its entries show (by `upload`, their index). */
 const emit = defineEmits<{ save: [SchedulerInput, File[]] }>()
 
-type EntryType = SchedulerInput['entries'][number]['type']
-interface Row {
-  type: EntryType
-  cron: string
-  /** An image or now entry's picture; how a url entry's is shown. */
-  picture: Picture
-  /** A url entry's URL. */
-  url: string
-  /** The playlist a playlist entry picks (its id); null: the panel's first. */
-  playlist: number | null
-  /** Shown as a time and weekdays (false: as cron text). */
-  simple: boolean
-  time: string
-  days: number[]
-}
-
-const DAYS = [
-  { n: 1, label: 'Mo' },
-  { n: 2, label: 'Tu' },
-  { n: 3, label: 'We' },
-  { n: 4, label: 'Th' },
-  { n: 5, label: 'Fr' },
-  { n: 6, label: 'Sa' },
-  { n: 0, label: 'Su' },
-]
-const ALL_DAYS = DAYS.map((d) => d.n)
-
-type Shown = { image?: string | null; url?: string | null; options?: RenderOptions }
-
-
-/** "M H * * D" with single numbers for M and H: a time on some weekdays. A now entry gets 07:00 should it become a timed one. */
-function toRow(entry: Shown & { type: EntryType; cron?: string | null; playlist?: number | null }): Row {
-  const cron = entry.cron ?? '0 7 * * *'
-  const base = { type: entry.type, cron, picture: pictureOf(entry), url: entry.url ?? '', playlist: entry.playlist ?? null }
-  const m = /^(\d{1,2}) (\d{1,2}) \* \* (\*|[0-7](?:,[0-7])*)$/.exec(cron)
-  if (!m || Number(m[1]) > 59 || Number(m[2]) > 23) return { ...base, simple: false, time: '07:00', days: ALL_DAYS }
-  const days = m[3] === '*' ? ALL_DAYS : [...new Set(m[3]!.split(',').map((d) => Number(d) % 7))]
-  return { ...base, simple: true, time: `${m[2]!.padStart(2, '0')}:${m[1]!.padStart(2, '0')}`, days }
-}
-
-function cronOf(row: Row): string {
-  if (!row.simple) return row.cron.trim()
-  const [h, m] = row.time.split(':').map(Number)
-  const days = row.days.length === 7 ? '*' : [...row.days].sort().join(',')
-  return `${m} ${h} * * ${days}`
-}
+type Row = Draft
+const toRow = toDraft
 
 const fromProps = () => ({ standby: props.scheduler.standby, rows: props.scheduler.entries.map(toRow) })
 const form = reactive(fromProps())

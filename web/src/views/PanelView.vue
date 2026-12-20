@@ -11,26 +11,32 @@ import Note from '../components/brutalist/Note.vue'
 import PanelScreen from '../components/brutalist/PanelScreen.vue'
 import StatusLed from '../components/brutalist/StatusLed.vue'
 import PendingBox from '../components/brutalist/PendingBox.vue'
+import EntryModal from '../components/brutalist/EntryModal.vue'
+import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
 import InputField from '../components/brutalist/form/InputField.vue'
 import RenderOptionsFieldset from '../components/brutalist/form/RenderOptionsFieldset.vue'
 import SelectField from '../components/brutalist/form/SelectField.vue'
 import PreviewImage from '../components/PreviewImage.vue'
 import { usePanelActions } from '../composables/usePanelActions'
+import { useScheduleEditor } from '../composables/useScheduleEditor'
 import { batteryFigures } from '../panel-battery'
 import { onScreen, roomLuxIn, samePicture, screenPictures, SHOWN_FROM, showingOptions } from '../panel-showing'
 import { panelStatus } from '../panel-status'
+import { TYPE_CHIPS, whenOf } from '../scheduler-entries'
 import { showRaw } from '../render-options'
 
 /*
- * A panel's page, in the brutalist design: the current image and the battery.
- * What is not redone yet (settings, app, playlists, scheduler, reports) is on
+ * A panel's page, in the brutalist design: the current image, the scheduler
+ * (edited right in its list), and the battery. What is not redone yet (app,
+ * playlists, reports) is on
  * the old page, OldPanelView.vue (#/panels/:id/old). The logic lives in
  * usePanelActions (what the page does), panel-showing, panel-battery and
  * panel-status (what it shows); here it is only wired to the template.
  */
 
 const props = defineProps<{ id: string }>()
-const { data, busy, error, notice, load, wake, showNow, editing, form, formLift, edit, save } = usePanelActions(() => props.id)
+const { data, busy, error, notice, load, run, wake, showNow, editing, form, formLift, edit, save } = usePanelActions(() => props.id)
+const schedule = useScheduleEditor(() => props.id, data, run)
 
 const portrait = computed(() => !!data.value && isPortrait(data.value))
 const status = computed(() => (data.value ? panelStatus(data.value) : null))
@@ -41,6 +47,14 @@ const pictures = computed(() => (data.value ? screenPictures(data.value) : null)
 const pendingBare = computed(() => !!pictures.value?.pending && samePicture(pictures.value.pending, pictures.value.current))
 const roomLux = computed(() => roomLuxIn(options.value))
 const battery = computed(() => data.value?.status.battery ?? null)
+const standby = computed({
+  get: () => data.value?.status.scheduler.standby ?? 'wifi',
+  set: (v: string) => schedule.setStandby(v as 'wifi' | 'deep'),
+})
+const STANDBY = [
+  { value: 'wifi', label: 'Wi-Fi sleep' },
+  { value: 'deep', label: 'Deep sleep' },
+]
 const figures = computed(() => (battery.value && data.value ? batteryFigures(battery.value, data.value.status.state.battery) : null))
 
 /** The screen's rotations: those it can be set to, and one set from elsewhere it cannot (shown, not offered). */
@@ -71,85 +85,158 @@ onMounted(load)
 </script>
 
 <template>
-  <div v-if="error && !editing" class="callout callout--bad" role="alert">{{ error }}</div>
+  <div v-if="error && !editing && !schedule.open.value" class="callout callout--bad" role="alert">{{ error }}</div>
   <div v-if="notice" class="callout" role="status">{{ notice }}</div>
 
   <template v-if="data">
     <Header class="page-head" :title="data.panel.name" :subheader="data.panel.host" />
 
     <div class="detail-grid">
-      <Card v-if="data.status.showing" class="current">
-        <template #header>
-          <h2 class="card-title">Current image</h2>
-          <Hint :title="roomLux === null ? 'The light at the panel is not set: no dim-room lift' : 'The light at the panel the picture is drawn for'">
-            {{ roomLux === null ? 'lux not set' : `${roomLux} lux` }}
-          </Hint>
-          <span class="spacer" />
-          <Button
-            size="sm"
-            icon="bolt"
-            title="Wake"
-            :aria-label="data.panel.mac ? 'Wake' : 'Wake: the MAC is read at install'"
-            :disabled="busy || !data.panel.mac"
-            @click="wake"
-          />
-          <Button size="sm" icon="gear" title="Edit panel" aria-label="Edit panel" :disabled="busy" @click="edit" />
-        </template>
-
-        <PanelScreen v-if="pictures" class="current__screen" :portrait="portrait">
-          <PreviewImage :panel-id="props.id" :image="pictures.current.fileId" :options="pictures.current.options" :width="portrait ? 576 : 1024" />
-          <template v-if="pictures.pending" #overlay>
-            <PendingBox
-              :portrait="portrait"
-              :title="`${pictures.pending.title || 'The new picture'}: shown from the panel's next wake`"
-            >
-              <PreviewImage
-                v-if="!pendingBare"
-                :panel-id="props.id"
-                :image="pictures.pending.fileId"
-                :options="pictures.pending.options"
-                :width="portrait ? 160 : 320"
-              />
-            </PendingBox>
+      <div class="detail-main">
+        <Card v-if="data.status.showing" class="current">
+          <template #header>
+            <h2 class="card-title">Current image</h2>
+            <Hint :title="roomLux === null ? 'The light at the panel is not set: no dim-room lift' : 'The light at the panel the picture is drawn for'">
+              {{ roomLux === null ? 'lux not set' : `${roomLux} lux` }}
+            </Hint>
+            <span class="spacer" />
+            <Button
+              size="sm"
+              icon="bolt"
+              title="Wake"
+              :aria-label="data.panel.mac ? 'Wake' : 'Wake: the MAC is read at install'"
+              :disabled="busy || !data.panel.mac"
+              @click="wake"
+            />
+            <Button size="sm" icon="gear" title="Edit panel" aria-label="Edit panel" :disabled="busy" @click="edit" />
           </template>
-        </PanelScreen>
 
-        <div v-if="status" class="current__status">
-          <StatusLed :kind="status.kind" /> {{ status.detail }}
-          <span class="current__seen">Last seen {{ when(data.status.state.seenAt) }}</span>
-        </div>
+          <PanelScreen v-if="pictures" class="current__screen" :portrait="portrait">
+            <PreviewImage :key="props.id" :panel-id="props.id" :image="pictures.current.fileId" :options="pictures.current.options" :width="portrait ? 576 : 1024" />
+            <template v-if="pictures.pending" #overlay>
+              <PendingBox :portrait="portrait" :title="`${pictures.pending.title || 'The new picture'}: shown from the panel's next wake`">
+                <PreviewImage
+                  v-if="!pendingBare"
+                  :key="props.id"
+                  :panel-id="props.id"
+                  :image="pictures.pending.fileId"
+                  :options="pictures.pending.options"
+                  :width="portrait ? 160 : 320"
+                />
+              </PendingBox>
+            </template>
+          </PanelScreen>
 
-        <div class="current__info">
-          <div>
-            <div class="k">Picture</div>
-            <div class="v">{{ data.status.showing.image.title || 'Picture' }}</div>
+          <div v-if="status" class="current__status">
+            <StatusLed :kind="status.kind" /> {{ status.detail }}
+            <span class="current__seen">Last seen {{ when(data.status.state.seenAt) }}</span>
           </div>
-          <div>
-            <div class="k">On the screen</div>
-            <div class="v">{{ onScreen(data) ? 'Yes' : 'Not yet' }}</div>
-          </div>
-          <div>
-            <div class="k">From</div>
-            <div class="v">{{ SHOWN_FROM[data.status.showing.from] }}</div>
-          </div>
-          <div>
-            <div class="k">Layout</div>
-            <div class="v">{{ describeOptions(data.status.showing.options) }}</div>
-          </div>
-        </div>
 
-        <div class="current__actions">
-          <Button variant="primary" icon="upload" :disabled="busy" @click="uploadInput?.click()">Upload image</Button>
-          <label class="toggle" title="Graded for the panel's inks, with the room's lift: as the panel gets it, for checking">
-            <input v-model="showRaw" type="checkbox" /> Show raw
-          </label>
-          <input ref="uploadInput" class="sr-only" type="file" accept="image/png,image/jpeg" tabindex="-1" aria-hidden="true" @change="upload" />
-        </div>
-        <Note v-if="roomLux === null" class="current__lux">
-          No room brightness is set, so in a dim room the dark parts of a picture can look like one flat black. Measure the light where
-          the panel hangs with a phone's light meter app and enter it under Edit panel. "Show raw" shows the result in the preview.
-        </Note>
-      </Card>
+          <div class="current__info">
+            <div>
+              <div class="k">Picture</div>
+              <div class="v">
+                {{ data.status.showing.image.title || 'Picture' }}
+              </div>
+            </div>
+            <div>
+              <div class="k">On the screen</div>
+              <div class="v">{{ onScreen(data) ? 'Yes' : 'Not yet' }}</div>
+            </div>
+            <div>
+              <div class="k">From</div>
+              <div class="v">{{ SHOWN_FROM[data.status.showing.from] }}</div>
+            </div>
+            <div>
+              <div class="k">Layout</div>
+              <div class="v">{{ describeOptions(data.status.showing.options) }}</div>
+            </div>
+          </div>
+
+          <div class="current__actions">
+            <Button variant="primary" icon="upload" :disabled="busy" @click="uploadInput?.click()">Upload image</Button>
+            <label class="toggle" title="Graded for the panel's inks, with the room's lift: as the panel gets it, for checking">
+              <input v-model="showRaw" type="checkbox" /> Show raw
+            </label>
+            <input ref="uploadInput" class="sr-only" type="file" accept="image/png,image/jpeg" tabindex="-1" aria-hidden="true" @change="upload" />
+          </div>
+          <Note v-if="roomLux === null" class="current__lux">
+            No room brightness is set, so in a dim room the dark parts of a picture can look like one flat black. Measure the light where the panel hangs with a
+            phone's light meter app and enter it under Edit panel. "Show raw" shows the result in the preview.
+          </Note>
+        </Card>
+
+        <Card flush class="scheduled">
+          <template #header>
+            <h2 class="card-title">Scheduled</h2>
+            <Hint>what shows when</Hint>
+          </template>
+
+          <div class="scheduled__strip">
+            <SelectField
+              v-model="standby"
+              label="Sleep"
+              :options="STANDBY"
+              :disabled="busy"
+              footer="Wi-Fi sleep: a new picture or scheduler wakes it at once. Deep sleep: least battery, changes reach it at its next wake."
+            />
+          </div>
+
+          <ScheduleRow
+            v-for="entry in schedule.rows.value"
+            :key="entry.id"
+            :time="whenOf(entry).time"
+            :time-sub="whenOf(entry).sub"
+            :chip="TYPE_CHIPS[entry.type]"
+            :next="entry.id === schedule.nextId.value"
+            :portrait="portrait"
+            :disabled="busy"
+            editable
+            @edit="schedule.edit(entry)"
+            @remove="schedule.remove(entry)"
+          >
+            <PreviewImage
+              v-if="schedule.thumbOf(entry)"
+              :key="props.id"
+              :panel-id="props.id"
+              :image="schedule.thumbOf(entry)!.fileId"
+              :options="schedule.thumbOf(entry)!.options"
+              :width="portrait ? 76 : 240"
+            />
+          </ScheduleRow>
+          <p v-if="!data.status.scheduler.entries.length" class="scheduled__empty">
+            Nothing scheduled: the panel sleeps up to a week, or until its button.
+          </p>
+
+          <div class="scheduled__add">
+            <Button size="sm" icon="plus" :disabled="busy" @click="schedule.add('image')">Picture</Button>
+            <Button size="sm" icon="plus" :disabled="busy" @click="schedule.add('url')">Picture from URL</Button>
+            <Button size="sm" icon="plus" :disabled="busy" @click="schedule.add('playlist')">Playlist</Button>
+            <Button size="sm" icon="plus" :disabled="busy" @click="schedule.add('wake')">Wake</Button>
+            <Button size="sm" icon="plus" :disabled="busy || data.status.scheduler.entries.some((e) => e.type === 'now')" @click="schedule.add('now')">
+              Now
+            </Button>
+          </div>
+        </Card>
+
+        <EntryModal
+          v-if="schedule.open.value"
+          v-model="schedule.open.value.draft"
+          :is-new="schedule.open.value.id === null"
+          :panel-id="props.id"
+          :images="data.status.schedulerImages"
+          :url-pictures="data.status.urlPictures"
+          :playlists="schedule.playlists.value"
+          :panel-options="data.panel.options"
+          :portrait="portrait"
+          :other-now="schedule.otherNow.value"
+          :problem="schedule.problem.value"
+          :error="error"
+          :busy="busy"
+          @save="schedule.save"
+          @close="schedule.open.value = null"
+        />
+      </div>
 
       <BatteryCard v-if="battery && figures" :value="figures.value" :days="figures.days" :rows="figures.rows" :note="figures.note">
         <Note v-if="battery.level !== null">
@@ -160,8 +247,8 @@ onMounted(load)
         </Note>
         <Note v-else>After a day on battery, what it used is checked against the estimate here.</Note>
         <Note>
-          Costs learnt from {{ battery.readings }} readings over {{ battery.hoursMeasured }} h on battery, starting from another EM32DX's. Ranges are
-          the likely 80 %.
+          Costs learnt from {{ battery.readings }} readings over {{ battery.hoursMeasured }} h on battery, starting from another EM32DX's. Ranges are the likely
+          80 %.
         </Note>
       </BatteryCard>
     </div>
@@ -185,20 +272,18 @@ onMounted(load)
           :options="rotations"
           placeholder="not read yet"
           :disabled="busy || !data.panel.pinSet"
-          :footer="
-            data.panel.pinSet
-              ? 'Set over MDC: the panel has to be awake, or have its MAC known to be woken.'
-              : 'Set over MDC: needs the PIN.'
-          "
+          :footer="data.panel.pinSet ? 'Set over MDC: the panel has to be awake, or have its MAC known to be woken.' : 'Set over MDC: needs the PIN.'"
         />
         <RenderOptionsFieldset v-model="form.options" level="panel" :footers="liftFooters" :disabled="busy" />
         <Note>
-          Light at the panel: how bright the room is where the panel hangs, in lux. Hold your phone next to the panel and read it off a
-          light meter app. E-paper has no backlight, so in a dim room all its dark tones look like the same black, without any detail.
-          This setting pulls the dark tones apart for more contrast, the more the darker the room. Light pictures stay as they are.
+          Light at the panel: how bright the room is where the panel hangs, in lux. Hold your phone next to the panel and read it off a light meter app. E-paper
+          has no backlight, so in a dim room all its dark tones look like the same black, without any detail. This setting pulls the dark tones apart for more
+          contrast, the more the darker the room. Light pictures stay as they are.
         </Note>
         <Note>Fields marked raw only change the picture sent to the panel. Turn on "Show raw" to see them in the previews.</Note>
-        <p v-if="error" class="callout callout--bad" role="alert">{{ error }}</p>
+        <p v-if="error" class="callout callout--bad" role="alert">
+          {{ error }}
+        </p>
       </form>
       <template #footer>
         <Button variant="primary" type="submit" form="edit-panel-form" :disabled="busy">Save</Button>
@@ -216,6 +301,34 @@ onMounted(load)
 }
 
 // As in the detail mock: the current image wide, the battery beside it.
+.detail-main {
+  display: grid;
+  gap: $space-5;
+  min-width: 0;
+}
+
+.scheduled__strip {
+  padding: $space-3 $space-4;
+  background: var(--head-bg);
+  border-bottom: $border solid var(--ink);
+}
+
+.scheduled__add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $space-2;
+  padding: $space-3 $space-4;
+  border-top: $border solid var(--line);
+}
+
+.scheduled__empty {
+  margin: 0;
+  padding: $space-4 $space-5;
+  font-size: $fs-body;
+  font-weight: 700;
+  color: var(--muted);
+}
+
 .detail-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;

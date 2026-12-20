@@ -221,6 +221,13 @@ describe('the scheduler, as the panel follows it', () => {
     expect(ctx.status.of(panel)).toMatchObject({ schedulerPending: false, state: { scheduler: { standby: 'deep' } } })
   })
 
+  it('names the entry whose picture comes next, wakes left out', () => {
+    ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [image('0 19 * * *'), wake('0 13 * * *'), image('0 7 * * *')] }, [TEST_PICTURE])
+    const [evening, , morning] = ctx.schedulers.get(panel.id).entries
+    expect(ctx.status.of(panel, at('2026-10-28T12:00')).nextEntryId).toBe(evening!.id)
+    expect(ctx.status.of(panel, at('2026-10-28T20:00')).nextEntryId).toBe(morning!.id)
+  })
+
   it("says which picture a waiting scheduler change brings, none once taken or when it brings the same", () => {
     ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'now', upload: 0 }] }, [{ data: PNG, title: 'Sunset' }])
     const first = ctx.conversation.answer(panel, { ...BATTERY, shown: '' }, at('2026-10-28T12:00'))

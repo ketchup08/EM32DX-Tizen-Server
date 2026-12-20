@@ -198,6 +198,8 @@ export const AppStatusSchema = z
     schedulerPending: z.boolean(),
     /** The next picture change by the scheduler the panel follows. */
     nextImageAt: z.string().nullable(),
+    /** The configured scheduler's entry whose picture comes next (image, url or playlist, within a week); null for none. */
+    nextEntryId: z.number().nullable(),
     /** The pictures uploaded for image entries, and downloaded for url entries. */
     schedulerImages: z.array(ImageInfoSchema),
     /** The picture last downloaded for each url entry's URL (its file id is among schedulerImages). */
