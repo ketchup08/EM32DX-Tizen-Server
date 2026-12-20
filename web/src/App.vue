@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { PanelWithStatus } from './api'
 import BottomBar from './components/brutalist/BottomBar.vue'
 import Icon from './components/brutalist/Icon.vue'
 import IconSprite from './components/brutalist/IconSprite.vue'
@@ -11,6 +10,7 @@ import Topbar from './components/brutalist/Topbar.vue'
 import type { NavItem } from './components/brutalist/nav'
 import { connected } from './live'
 import { providePanels } from './panels'
+import { batteryShort, clock, ledOf } from './panel-status'
 
 const { panels } = providePanels()
 const route = useRoute()
@@ -43,34 +43,10 @@ const crumb = computed(() => {
   }
 })
 
-/** A sleep whose end is this long gone counts as a late check-in. */
-const LATE_MS = 5 * 60_000
-
-function status({ status }: PanelWithStatus): 'awake' | 'asleep' | 'late' {
-  const s = status.state
-  if (!s.active) return 'late'
-  if (s.asleep) {
-    if (s.wakeAt && Date.parse(s.wakeAt) < Date.now() - LATE_MS) return 'late'
-    return 'asleep'
-  }
-  return 'awake'
-}
-
-function battery({ status }: PanelWithStatus): string {
-  return status.state.battery === null ? '—' : `${status.state.battery}%`
-}
-
-/** While asleep: when it wakes, as HH:MM. */
-function next({ status }: PanelWithStatus): string | undefined {
-  const s = status.state
-  if (!s.asleep || !s.wakeAt) return undefined
-  return new Date(s.wakeAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
-
 const barPanels = computed(() =>
   panels.value.map((p) => ({
     name: p.panel.name,
-    status: status(p),
+    status: ledOf(p),
     href: `#/panels/${p.panel.id}`,
     active: p.panel.id === panelId.value,
   })),
@@ -80,10 +56,10 @@ const barPanels = computed(() =>
 <template>
   <IconSprite />
   <div class="shell">
-    <Sidebar class="shell__sidebar" :items="navItems" :active="activeNav" @add="router.push('/')">
+    <Sidebar class="shell__sidebar" :items="navItems" :active="activeNav" @add="router.push({ name: 'home', query: { add: '1' } })">
       <template #panels>
         <RouterLink v-for="p in panels" :key="p.panel.id" :to="`/panels/${p.panel.id}`" class="shell__panel">
-          <PanelRow :name="p.panel.name" :status="status(p)" :battery="battery(p)" :next="next(p)" :active="p.panel.id === panelId" />
+          <PanelRow :name="p.panel.name" :status="ledOf(p)" :battery="batteryShort(p)" :next="p.status.state.asleep && p.status.state.wakeAt ? clock(p.status.state.wakeAt) : undefined" :active="p.panel.id === panelId" />
         </RouterLink>
       </template>
       <template #footer>
@@ -95,7 +71,7 @@ const barPanels = computed(() =>
 
     <div class="shell__main">
       <Topbar :crumb="crumb" :live="connected" />
-      <main class="content">
+      <main class="content" :class="{ 'content--legacy': !route.meta.brutalist }">
         <RouterView />
       </main>
     </div>
@@ -157,7 +133,7 @@ const barPanels = computed(() =>
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 10;
+    z-index: 5; // under modals (10)
   }
 
   .content {
@@ -174,42 +150,43 @@ body {
   font: 15px/1.4 ui-sans-serif, system-ui, 'Helvetica Neue', Arial, sans-serif;
 }
 
-/* The views' old look, until each is redesigned: kept inside the content so
-   it does not reach the brutalist shell (whose Card also uses .card). */
-.content .card {
+/* The views' old look, until each is redesigned: only in views not yet
+   migrated (route meta.brutalist), so it reaches neither the brutalist shell
+   nor the migrated views (whose Card also uses .card). */
+.content--legacy .card {
   border: 1px solid #ddd;
   border-radius: 6px;
   padding: 0 1rem 1rem;
   margin: 1rem 0;
 }
-.content button {
+.content--legacy button {
   margin: 0.25rem 0.5rem 0.25rem 0;
 }
-.content button.secondary {
+.content--legacy button.secondary {
   background: none;
 }
-.content button.danger {
+.content--legacy button.danger {
   color: #a00;
 }
-.content table {
+.content--legacy table {
   border-collapse: collapse;
   margin-bottom: 1rem;
 }
-.content th,
-.content td {
+.content--legacy th,
+.content--legacy td {
   text-align: left;
   padding: 0.25rem 1rem 0.25rem 0;
 }
-.content .error {
+.content--legacy .error {
   color: #a00;
 }
-.content .warning {
+.content--legacy .warning {
   color: #8a5a00;
 }
-.content .notice {
+.content--legacy .notice {
   color: #070;
 }
-.content .hint {
+.content--legacy .hint {
   color: #666;
   font-size: 0.9em;
 }

@@ -10,17 +10,24 @@ interface Props {
   ip?: string
   status: 'awake' | 'asleep' | 'late'
   state: string
-  image: string
-  imageAlt: string
+  /** The current picture; the box stays empty (placeholder colour) without one. */
+  image?: string
+  imageAlt?: string
   // Overlay caption on the current image, e.g. "On screen since 16:05 · …".
   since: string
-  battery: number
+  /** Percent for the bar; no bar while unknown. */
+  battery?: number | null
   batteryText: string
-  nextAt: string
-  nextWhat: string
+  nextAt?: string
+  nextWhat?: string
+  /** Where "Open panel" goes. */
+  href?: string
+  /** The upload is under way: the button waits. */
+  busy?: boolean
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { href: '#', nextAt: '—' })
+defineEmits<{ upload: [] }>()
 
 const TONES = { awake: 'ok', asleep: 'warn', late: 'bad' } as const
 const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as const
@@ -28,7 +35,7 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
 
 <template>
   <article class="panel-card">
-    <ImageBox :src="props.image" :alt="props.imageAlt">
+    <ImageBox :src="props.image" :alt="props.imageAlt ?? ''">
       <Badge><Dot :tone="TONES[props.status]" :size="8" /> {{ BADGES[props.status] }}</Badge>
       <Badge at="bottom" :loud="false">{{ props.since }}</Badge>
     </ImageBox>
@@ -42,17 +49,17 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
         <div>
           <div class="k">Battery</div>
           <div class="v">{{ props.batteryText }}</div>
-          <Bar class="panel-card__bar" :value="props.battery" height="10px" />
+          <Bar v-if="props.battery != null" class="panel-card__bar" :value="props.battery" height="10px" />
         </div>
         <div>
           <div class="k">Next update</div>
           <div class="v">{{ props.nextAt }}</div>
-          <div class="s">{{ props.nextWhat }}</div>
+          <div v-if="props.nextWhat" class="s">{{ props.nextWhat }}</div>
         </div>
       </div>
       <div class="panel-card__actions">
-        <Button variant="primary" size="sm">Upload image</Button>
-        <a class="panel-card__link" href="#">Open panel →</a>
+        <Button variant="primary" size="sm" icon="upload" :disabled="props.busy" @click="$emit('upload')">Upload image</Button>
+        <a class="panel-card__link" :href="props.href">Open panel →</a>
       </div>
     </div>
   </article>
@@ -61,12 +68,37 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
 <style lang="scss" scoped>
 @use '../../styles/brutalist/_variables' as *;
 
+// Actions stay clickable over the card's link overlay.
+.panel-card__actions > .btn {
+  position: relative;
+  z-index: 2;
+}
+
 .panel-card {
+  position: relative; // the link's overlay covers the card
   display: flex;
   flex-direction: column;
   background: var(--card);
   border: $border solid var(--ink);
   box-shadow: $shadow $shadow 0 var(--ink);
+  transition:
+    transform 0.08s,
+    box-shadow 0.08s;
+
+  &:hover {
+    transform: translate(-2px, -2px);
+    box-shadow: ($shadow + 2px) ($shadow + 2px) 0 var(--ink);
+  }
+
+  &:focus-within:has(.panel-card__link:focus-visible) {
+    outline: $border solid var(--accent);
+    outline-offset: 3px;
+  }
+}
+
+.panel-card > .img-box {
+  border: 0;
+  border-bottom: $border solid var(--ink);
 }
 
 .panel-card__body {
@@ -150,6 +182,15 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
 
 .panel-card__link {
   margin-left: auto;
+  outline: none; // the card shows the focus
+
+  // The whole card is the link: its overlay covers the card, under the buttons.
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+  }
   font-size: $fs-micro;
   font-weight: 900;
   letter-spacing: 0.08em;
