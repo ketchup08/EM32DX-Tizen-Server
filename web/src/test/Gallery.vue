@@ -49,9 +49,58 @@ const entryOpen = ref(false)
 const editorRows = ref([
   { time: '—', timeSub: 'from the next wake until the next picture entry', chip: 'Now', thumb: '/assets/harbor-fog.svg', thumbAlt: 'Harbor fog' },
   { time: '06:30', timeSub: 'every day', chip: 'Picture', thumb: '/assets/morning-window.svg', thumbAlt: 'Morning window' },
-  { time: '08:00', timeSub: 'weekdays', chip: 'Playlist' },
+  { time: '08:00', timeSub: 'weekdays · Seaside', chip: 'Playlist', thumb: '/assets/quiet-sea.svg', thumbAlt: 'Seaside' },
   { time: '12:00', timeSub: 'weekends', chip: 'Wake' },
 ])
+
+/** The panel's playlists (oldest first: the first is what a playlist entry that picks none shows); the table edits this list. */
+interface DemoPlaylist {
+  name: string
+  entries: { title: string; thumb: string; url?: string }[]
+  /** How many scheduler entries pick it. */
+  pickedBy: number
+  lastTaken: string | null
+}
+const playlists = ref<DemoPlaylist[]>([
+  {
+    name: 'Seaside',
+    entries: [
+      { title: 'Quiet sea', thumb: '/assets/quiet-sea.svg' },
+      { title: 'Paper boats', thumb: '/assets/paper-boats.svg' },
+      { title: 'Long expose', thumb: '/assets/long-expose.svg' },
+    ],
+    pickedBy: 1,
+    lastTaken: 'today 08:00',
+  },
+  {
+    name: 'Winter',
+    entries: [
+      { title: 'Snow pier', thumb: '/assets/snow-pier.svg' },
+      { title: 'Blue hour', thumb: '/assets/blue-hour.svg' },
+    ],
+    pickedBy: 2,
+    lastTaken: 'yesterday 18:00',
+  },
+  { name: 'Webcam', entries: [{ title: 'harbor.example.com/cam.jpg', thumb: '/assets/harbor-fog.svg', url: 'https://harbor.example.com/cam.jpg' }], pickedBy: 0, lastTaken: null },
+])
+const newPlaylistName = ref('')
+/** The playlist open in the edit modal (its index). */
+const editingPlaylist = ref<number | null>(null)
+const editedPlaylist = computed(() => (editingPlaylist.value === null ? null : playlists.value[editingPlaylist.value] ?? null))
+
+function addPlaylist() {
+  const name = newPlaylistName.value.trim()
+  if (!name) return
+  playlists.value.push({ name, entries: [], pickedBy: 0, lastTaken: null })
+  newPlaylistName.value = ''
+  editingPlaylist.value = playlists.value.length - 1
+}
+
+function movePlaylistEntry(i: number, by: -1 | 1) {
+  const entries = editedPlaylist.value?.entries
+  if (!entries || !entries[i + by]) return
+  ;[entries[i], entries[i + by]] = [entries[i + by]!, entries[i]!]
+}
 
 function addEditorRow(kind: string) {
   if (kind === 'now') {
@@ -429,7 +478,8 @@ const batteryRows = [
     </section>
 
     <!-- The scheduler editor as its own view: one ruled list per concept
-         (entries, then the playlist), full-bleed rows, a joined day strip. -->
+         (entries, then the playlists), full-bleed rows, a joined day strip.
+         Each playlist is a table row; its pictures are edited in a modal. -->
     <section class="block">
       <h2>Scheduler editor — its own view</h2>
       <Header title="Scheduler" :subheader="`Living room · ${editorRows.length} ${editorRows.length === 1 ? 'entry' : 'entries'} · next at 06:30`">
@@ -476,58 +526,68 @@ const batteryRows = [
 
         <Card flush>
           <template #header>
-            <h2 class="card-title">Playlist</h2>
+            <h2 class="card-title">Playlists</h2>
             <span class="spacer"></span>
-            <Hint>a new one when its entry comes around</Hint>
+            <Hint>a playlist entry picks one</Hint>
           </template>
 
-          <div class="edit-row edit-row--playlist">
-            <ImageBox src="/assets/quiet-sea.svg" alt="Quiet sea" width="90px" height="60px" />
-            <span class="pl-fields">
-              <input class="pl-name" value="Quiet sea" />
-              <span class="edit-row__sub">Entry 1 of 3 · taken at a fresh wake</span>
-            </span>
-            <span class="pl-moves">
-              <Button size="sm" title="Move up">↑</Button>
-              <Button size="sm" title="Move down">↓</Button>
-              <Button size="sm" icon="x" title="Remove" />
-            </span>
-          </div>
+          <table class="pl-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Pictures</th>
+                <th>Shown by</th>
+                <th>Last taken</th>
+                <th><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(playlist, i) in playlists" :key="playlist.name">
+                <td class="pl-table__name">
+                  {{ playlist.name }}
+                  <Chip v-if="i === 0" thin>first</Chip>
+                </td>
+                <td>
+                  <span class="pl-strip">
+                    <ImageBox
+                      v-for="entry in playlist.entries.slice(0, 3)"
+                      :key="entry.title"
+                      :src="entry.thumb"
+                      :alt="entry.title"
+                      width="54px"
+                      height="36px"
+                    />
+                    <span class="edit-row__sub">
+                      {{ playlist.entries.length ? `${playlist.entries.length} ${playlist.entries.length === 1 ? 'picture' : 'pictures'}` : 'empty' }}
+                    </span>
+                  </span>
+                </td>
+                <td class="edit-row__sub">
+                  {{ playlist.pickedBy ? `${playlist.pickedBy} ${playlist.pickedBy === 1 ? 'entry' : 'entries'}` : 'no entry' }}{{ i === 0 ? ' + entries that pick none' : '' }}
+                </td>
+                <td class="edit-row__sub">{{ playlist.lastTaken ?? '—' }}</td>
+                <td class="pl-table__acts">
+                  <Button size="sm" icon="pencil" title="Edit playlist" @click="editingPlaylist = i" />
+                  <Button size="sm" icon="x" title="Remove playlist" @click="playlists.splice(i, 1)" />
+                </td>
+              </tr>
+              <tr v-if="!playlists.length">
+                <td colspan="5" class="edit-row__sub">No playlist yet: add one, then pick it in a playlist entry.</td>
+              </tr>
+            </tbody>
+          </table>
 
-          <div class="edit-row edit-row--playlist">
-            <ImageBox src="/assets/paper-boats.svg" alt="Paper boats" width="90px" height="60px" />
-            <span class="pl-fields">
-              <input class="pl-name" value="Paper boats" />
-              <span class="edit-row__sub">Entry 2 of 3 · after Quiet sea</span>
-            </span>
-            <span class="pl-moves">
-              <Button size="sm" title="Move up">↑</Button>
-              <Button size="sm" title="Move down">↓</Button>
-              <Button size="sm" icon="x" title="Remove" />
-            </span>
-          </div>
-
-          <div class="edit-row edit-row--playlist">
-            <ImageBox src="/assets/long-expose.svg" alt="Long expose" width="90px" height="60px" />
-            <span class="pl-fields">
-              <input class="pl-name" value="Long expose" />
-              <span class="edit-row__sub">Entry 3 of 3 · then it starts over</span>
-            </span>
-            <span class="pl-moves">
-              <Button size="sm" title="Move up">↑</Button>
-              <Button size="sm" title="Move down">↓</Button>
-              <Button size="sm" icon="x" title="Remove" />
-            </span>
-          </div>
-
-          <div class="add-row">
-            <Button size="sm" icon="plus">Picture</Button>
-            <Button size="sm" icon="plus">Picture from URL</Button>
-          </div>
+          <form class="add-row" @submit.prevent="addPlaylist">
+            <input v-model="newPlaylistName" class="pl-name" placeholder="New playlist name" maxlength="40" />
+            <Button size="sm" icon="plus" type="submit" :disabled="!newPlaylistName.trim()">Playlist</Button>
+          </form>
         </Card>
       </div>
 
-      <Note>The panel takes playlist pictures one by one as the playlist entry comes around, starting over at the end. New pictures are stored with the scheduler when it is saved.</Note>
+      <Note>
+        Each playlist entry in the scheduler picks a playlist (the first when it picks none) and takes its next picture when it comes around, starting
+        over at the end. Each playlist keeps its own place. Removing a playlist sends its entries to the first.
+      </Note>
     </section>
 
     <!-- Edit panel modal: opens from the detail card's Edit panel button. -->
@@ -559,6 +619,47 @@ const batteryRows = [
       <template #footer>
         <Button variant="primary" type="submit" form="edit-panel-form">Save</Button>
         <Button @click="editOpen = false">Cancel</Button>
+      </template>
+    </Modal>
+
+    <!-- One playlist's pictures, in order: opens from its row's pencil button. -->
+    <Modal v-if="editedPlaylist" :title="`Edit playlist · ${editedPlaylist.name}`" @close="editingPlaylist = null">
+      <form id="playlist-form" class="edit-form" @submit.prevent="editingPlaylist = null">
+        <InputField label="Name" :value="editedPlaylist.name" footer="Unique on this panel." />
+        <Field label="Pictures">
+          <div class="pl-entries">
+            <div v-for="(entry, i) in editedPlaylist.entries" :key="entry.title" class="edit-row edit-row--playlist">
+              <ImageBox :src="entry.thumb" :alt="entry.title" width="90px" height="60px" />
+              <span class="pl-fields">
+                <input class="pl-name" :value="entry.url ?? entry.title" />
+                <span class="edit-row__sub">
+                  {{ entry.url ? 'From URL, downloaded anew each time' : 'Picture' }} · {{ i + 1 }} of {{ editedPlaylist.entries.length }}
+                </span>
+              </span>
+              <span class="pl-moves">
+                <Button size="sm" title="Move up" :disabled="i === 0" @click="movePlaylistEntry(i, -1)">↑</Button>
+                <Button size="sm" title="Move down" :disabled="i === editedPlaylist.entries.length - 1" @click="movePlaylistEntry(i, 1)">↓</Button>
+                <Button size="sm" icon="x" title="Remove" @click="editedPlaylist.entries.splice(i, 1)" />
+              </span>
+            </div>
+            <p v-if="!editedPlaylist.entries.length" class="edit-row__sub pl-empty">Nothing yet: add the first picture.</p>
+            <div class="add-row">
+              <Button size="sm" icon="plus" @click="editedPlaylist.entries.push({ title: 'Morning window', thumb: '/assets/morning-window.svg' })">Picture</Button>
+              <Button
+                size="sm"
+                icon="plus"
+                @click="editedPlaylist.entries.push({ title: 'cam.example.com/now.jpg', thumb: '/assets/harbor-fog.svg', url: 'https://cam.example.com/now.jpg' })"
+              >
+                Picture from URL
+              </Button>
+            </div>
+          </div>
+        </Field>
+        <Note>Saving starts the rotation over. New pictures are stored with the playlist.</Note>
+      </form>
+      <template #footer>
+        <Button variant="primary" type="submit" form="playlist-form">Save playlist</Button>
+        <Button @click="editingPlaylist = null">Cancel</Button>
       </template>
     </Modal>
 
@@ -746,6 +847,94 @@ const batteryRows = [
 .pl-moves {
   display: flex;
   gap: $space-1;
+}
+
+// The playlists, one per row: name | first pictures | who shows it | last take | actions.
+.pl-table {
+  width: 100%;
+  border-collapse: collapse;
+
+  th {
+    padding: $space-2 $space-4;
+    font-size: $fs-micro;
+    font-weight: 900;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    text-align: left;
+    color: var(--muted);
+    background: var(--head-bg);
+    border-bottom: $border solid var(--ink);
+  }
+
+  td {
+    padding: $space-2 $space-4;
+    vertical-align: middle;
+    border-bottom: $border solid var(--line);
+  }
+}
+
+.pl-table__name {
+  font-size: $fs-emphasis;
+  font-weight: 900;
+  text-transform: uppercase;
+  white-space: nowrap;
+
+  .chip {
+    margin-left: $space-2;
+  }
+}
+
+.pl-table__acts {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+
+  > * + * {
+    margin-left: $space-1;
+  }
+}
+
+.pl-strip {
+  display: flex;
+  align-items: center;
+  gap: $space-1;
+
+  .edit-row__sub {
+    margin-left: $space-2;
+  }
+}
+
+.pl-entries {
+  border: $border solid var(--ink);
+  background: var(--card);
+
+  .add-row {
+    border-top: $border solid var(--line);
+  }
+}
+
+.pl-empty {
+  margin: 0;
+  padding: $space-3 $space-4;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 700px) {
+  // On a phone the table keeps name, pictures and actions.
+  .pl-table th:nth-child(3),
+  .pl-table td:nth-child(3),
+  .pl-table th:nth-child(4),
+  .pl-table td:nth-child(4) {
+    display: none;
+  }
 }
 
 .stage {
