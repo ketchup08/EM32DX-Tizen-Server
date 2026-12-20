@@ -52,11 +52,12 @@
   // panel refusing it keeps the old value. Samsung documents only OFF, 3MIN,
   // 5MIN, 10MIN, 20MIN, 30MIN, 60MIN: "2MIN" threw TypeMismatchError
   // (2026-11-05 23:02), and this panel (firmware 1130.7) refused "3MIN" too
-  // with UnknownError (23:48). Tried again (Mateusz 2026-11-06: maybe a
-  // passing fault), twice per sleep; 5 minutes is the fallback.
-  var AUTO_SLEEP = "3MIN";
+  // with UnknownError (23:48). Tried again twice per sleep (Mateusz
+  // 2026-11-06: maybe a passing fault): not passing, both panels refused it
+  // at every sleep (40 of 40, 2026-12-18 to 12-20), so 5 minutes it is.
+  var AUTO_SLEEP = "5MIN";
   var AUTO_SLEEP_TRIES = 2;
-  var AUTO_SLEEP_FALLBACK = "5MIN";
+  var AUTO_SLEEP_FALLBACK = "10MIN";
   var ATTEMPTS = 4;
   var ATTEMPT_DELAY_MS = 5000;
   // On the charger without the server: ask again after 1, 2, ... minutes, at
