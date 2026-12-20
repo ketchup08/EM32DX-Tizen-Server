@@ -24,17 +24,18 @@ import PreviewImage from '../components/PreviewImage.vue'
 import RenderOptionsForm from '../components/RenderOptionsForm.vue'
 import SchedulerForm from '../components/SchedulerForm.vue'
 import { onLiveUpdate } from '../live'
+import { usePanels } from '../panels'
 import { canonical } from '../../../src/lib/canonical'
 import { layered, showRaw, valueAt } from '../render-options'
-import type { PanelActivity } from '../api'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
+const store = usePanels()
 
-const data = ref<PanelWithStatus | null>(null)
+/** The panel with its status: from the store at the root, kept up to date live (panels.ts). */
+const data = computed(() => store.panels.value.find((p) => p.panel.id === props.id) ?? null)
 const certs = ref<Certificates | null>(null)
 const events = ref<LogEntry[]>([])
-const activity = ref<PanelActivity | null>(null)
 /** The panel's playlists, oldest first: each with its entries, the next few pictures, and where its rotation is (null until loaded). */
 const playlists = ref<Playlist[] | null>(null)
 const error = ref('')
@@ -91,22 +92,20 @@ function turn() {
   }, `Screen set to ${ROTATION_LABELS[to].toLowerCase()}: the panel draws its picture again when it next asks.`)
 }
 
+/** The panel (into the store) and what only this page shows: certificates, the reports, the playlists. */
 async function load() {
   try {
-    const [panel, certificates, logEntries, playlistViews] = await Promise.all([
-      api.panel(props.id),
-      api.certificates(),
-      api.events(props.id),
-      api.playlists(props.id),
-    ])
-    data.value = panel
-    certs.value = certificates
-    events.value = logEntries
-    activity.value = panel.status.activity
-    playlists.value = playlistViews
+    await Promise.all([store.refresh(props.id), loadOwn()])
   } catch (err) {
     error.value = (err as Error).message
   }
+}
+
+async function loadOwn() {
+  const [certificates, logEntries, playlistViews] = await Promise.all([api.certificates(), api.events(props.id), api.playlists(props.id)])
+  certs.value = certificates
+  events.value = logEntries
+  playlists.value = playlistViews
 }
 
 async function run(what: () => Promise<unknown>, done?: string) {
@@ -152,27 +151,19 @@ function remove() {
   if (!confirm(`Remove ${data.value!.panel.name}? The app stays on the panel until another source is chosen.`)) return
   return run(async () => {
     await api.deletePanel(props.id)
+    store.remove(props.id)
     await router.push('/panels')
   })
 }
 
-// What happens on this panel reloads it (several events can come at once: one reload, once they settle);
-// a (re)connection reloads too, in case events went by while it was down.
+// The panel itself comes up to date in the store. What happens on it reloads this page's own data
+// (several events can come at once: one reload, once they settle); a (re)connection does too, in case
+// events went by while it was down. Activity changes touch only the panel's status: nothing to reload here.
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 const stopLive = onLiveUpdate((u) => {
-  if (u === 'hello') {
-    clearTimeout(reloadTimer)
-    reloadTimer = setTimeout(load, 300)
-    return
-  }
-  if (u.panelId !== props.id) return
-  if (u.type === 'activityChanged') {
-    // The progress bar and the steps update live; a full reload is not needed.
-    activity.value = u.activity
-    return
-  }
+  if (u !== 'hello' && (u.panelId !== props.id || u.type === 'activityChanged')) return
   clearTimeout(reloadTimer)
-  reloadTimer = setTimeout(load, 300)
+  reloadTimer = setTimeout(() => loadOwn().catch((err: Error) => (error.value = err.message)), 300)
 })
 
 onMounted(load)
@@ -304,7 +295,7 @@ onUnmounted(() => {
     </section>
 
     <section class="card">
-      <PanelActivityCard :activity="activity" :state="data.status.state" />
+      <PanelActivityCard :activity="data.status.activity":state="data.status.state" />
     </section>
 
     <section v-if="battery" class="card">

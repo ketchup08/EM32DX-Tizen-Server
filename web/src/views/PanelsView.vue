@@ -1,32 +1,35 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { api, type PanelWithStatus, type Settings, when } from '../api'
 import PanelForm from '../components/PanelForm.vue'
-import { onLiveUpdate } from '../live'
+import { usePanels } from '../panels'
 
-const panels = ref<PanelWithStatus[]>([])
+// The panels come from the store at the root, kept up to date live (panels.ts).
+const { panels, error: panelsError, refresh } = usePanels()
 const settings = ref<Settings | null>(null)
-const error = ref('')
+const ownError = ref('')
+const error = computed(() => ownError.value || panelsError.value)
 const adding = ref(false)
 const form = reactive({ name: '', host: '', pin: '' })
 
-async function load() {
+async function loadSettings() {
   try {
-    ;[panels.value, settings.value] = await Promise.all([api.panels(), api.settings()])
-    error.value = ''
+    settings.value = await api.settings()
+    ownError.value = ''
   } catch (err) {
-    error.value = (err as Error).message
+    ownError.value = (err as Error).message
   }
 }
 
 async function add() {
   try {
-    await api.addPanel({ ...form, pin: form.pin || null })
+    const added = await api.addPanel({ ...form, pin: form.pin || null })
     Object.assign(form, { name: '', host: '', pin: '' })
     adding.value = false
-    await load()
+    ownError.value = ''
+    await refresh(added.panel.id)
   } catch (err) {
-    error.value = (err as Error).message
+    ownError.value = (err as Error).message
   }
 }
 
@@ -39,24 +42,7 @@ function state(p: PanelWithStatus): string {
   return 'awake'
 }
 
-// Events from any panel touch this list (several can come at once: one reload, once they settle).
-let reloadTimer: ReturnType<typeof setTimeout> | undefined
-const stopLive = onLiveUpdate((u) => {
-  // A live activity update patches this row; anything else reloads the list.
-  if (u !== 'hello' && u.type === 'activityChanged') {
-    const panel = panels.value.find((p) => p.panel.id === u.panelId)
-    if (panel) panel.status.activity = u.activity
-    return
-  }
-  clearTimeout(reloadTimer)
-  reloadTimer = setTimeout(load, 300)
-})
-
-onMounted(load)
-onUnmounted(() => {
-  stopLive()
-  clearTimeout(reloadTimer)
-})
+onMounted(loadSettings)
 </script>
 
 <template>

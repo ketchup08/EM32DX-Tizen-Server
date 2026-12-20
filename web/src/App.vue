@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { connected } from './live'
+import { providePanels } from './panels'
+
+providePanels()
 </script>
 
 <template>
