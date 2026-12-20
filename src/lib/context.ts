@@ -192,7 +192,7 @@ export function panelApp(
   )
   const device = new PanelDevice(panels, packages, wol, clock, timings, activity, log, options.mdc)
   const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, playlists: playlistRotation, screen, urls, downloads, device, events, panelLog, clock, timings, log, activity })
-  const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, downloads, battery, clock, activity })
+  const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, renderSpecs, downloads, battery, clock, activity })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log, activity })
   const websocket = new WebSocketHub()
 

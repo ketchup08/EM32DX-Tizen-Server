@@ -37,8 +37,6 @@ defineSlots<{
   justify-content: space-between;
   gap: $space-4;
   flex-wrap: wrap;
-  padding-bottom: $space-4;
-  border-bottom: $border solid var(--ink);
 }
 
 .head__text {

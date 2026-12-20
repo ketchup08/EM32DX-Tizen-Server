@@ -218,7 +218,7 @@ const batteryRows = [
           <Hint>form elements</Hint>
         </template>
         <form class="edit-form" @submit.prevent>
-          <InputField label="Name" value="Living room" footer="Shown wherever the panel is listed." />
+          <InputField label="Name" value="Living room" />
           <InputField label="Address" value="192.168.178.189" />
           <InputField label="MDC PIN" type="password" placeholder="unchanged" footer="Leave empty to keep the stored one." />
           <InputField label="MAC" value="28:07:08:EF:18:C5" disabled footer="Read at install." />

@@ -57,8 +57,6 @@ onUnmounted(() => {
   inset: 0;
   background: rgba(17, 17, 17, 0.55);
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: $space-6 $space-4;
   overflow: auto;
   z-index: 10;
@@ -71,6 +69,9 @@ onUnmounted(() => {
   justify-content: center;
   gap: $space-4;
   width: 100%;
+  // Centred by its margins, not the backdrop's alignment: taller than the
+  // screen, it scrolls from its top instead of losing it.
+  margin: auto;
 }
 
 .modal {

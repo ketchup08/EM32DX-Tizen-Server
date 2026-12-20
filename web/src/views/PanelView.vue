@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { describeOptions, isPortrait, when } from '../api'
+import { describeOptions, isPortrait, LIFT_GONE, ROTATION_LABELS, SETTABLE_ROTATIONS, type SettableRotation, when } from '../api'
 import BatteryCard from '../components/brutalist/BatteryCard.vue'
 import Button from '../components/brutalist/Button.vue'
 import Card from '../components/brutalist/Card.vue'
@@ -10,11 +10,14 @@ import Modal from '../components/brutalist/Modal.vue'
 import Note from '../components/brutalist/Note.vue'
 import PanelScreen from '../components/brutalist/PanelScreen.vue'
 import StatusLed from '../components/brutalist/StatusLed.vue'
+import PendingBox from '../components/brutalist/PendingBox.vue'
 import InputField from '../components/brutalist/form/InputField.vue'
+import RenderOptionsFieldset from '../components/brutalist/form/RenderOptionsFieldset.vue'
+import SelectField from '../components/brutalist/form/SelectField.vue'
 import PreviewImage from '../components/PreviewImage.vue'
 import { usePanelActions } from '../composables/usePanelActions'
 import { batteryFigures } from '../panel-battery'
-import { onScreen, roomLuxIn, SHOWN_FROM, showingOptions } from '../panel-showing'
+import { onScreen, roomLuxIn, samePicture, screenPictures, SHOWN_FROM, showingOptions } from '../panel-showing'
 import { panelStatus } from '../panel-status'
 import { showRaw } from '../render-options'
 
@@ -27,14 +30,32 @@ import { showRaw } from '../render-options'
  */
 
 const props = defineProps<{ id: string }>()
-const { data, busy, error, notice, load, wake, showNow, editing, form, edit, save } = usePanelActions(() => props.id)
+const { data, busy, error, notice, load, wake, showNow, editing, form, formLift, edit, save } = usePanelActions(() => props.id)
 
 const portrait = computed(() => !!data.value && isPortrait(data.value))
 const status = computed(() => (data.value ? panelStatus(data.value) : null))
 const options = computed(() => (data.value ? showingOptions(data.value) : {}))
+/** The picture on the screen, and the one pending for it (a scheduler change's, or one the panel does not have yet). */
+const pictures = computed(() => (data.value ? screenPictures(data.value) : null))
+/** The pending picture is the one drawn large (what is on the screen is not known): the box only says so. */
+const pendingBare = computed(() => !!pictures.value?.pending && samePicture(pictures.value.pending, pictures.value.current))
 const roomLux = computed(() => roomLuxIn(options.value))
 const battery = computed(() => data.value?.status.battery ?? null)
 const figures = computed(() => (battery.value && data.value ? batteryFigures(battery.value, data.value.status.state.battery) : null))
+
+/** The screen's rotations: those it can be set to, and one set from elsewhere it cannot (shown, not offered). */
+const rotations = computed(() => {
+  const now = data.value?.panel.rotation
+  const settable = SETTABLE_ROTATIONS.map((r) => ({ value: String(r), label: ROTATION_LABELS[r] }))
+  return now === 90 || now === 180 ? [{ value: String(now), label: ROTATION_LABELS[now], disabled: true }, ...settable] : settable
+})
+const rotation = computed({
+  get: () => (form.rotation !== null ? String(form.rotation) : data.value?.panel.rotation != null ? String(data.value.panel.rotation) : ''),
+  set: (v: string) => (form.rotation = Number(v) as SettableRotation),
+})
+const liftFooters = computed(() => ({
+  'lift.roomLux': formLift.value > 0 ? `Dark tones lifted ${formLift.value}` : `No lift (empty, or ${LIFT_GONE} lux and more)`,
+}))
 
 /** The hidden file input behind "Upload image". */
 const uploadInput = ref<HTMLInputElement | null>(null)
@@ -75,8 +96,22 @@ onMounted(load)
           <Button size="sm" icon="gear" title="Edit panel" aria-label="Edit panel" :disabled="busy" @click="edit" />
         </template>
 
-        <PanelScreen class="current__screen" :portrait="portrait">
-          <PreviewImage :panel-id="props.id" :image="data.status.showing.image.fileId" :options="options" :width="portrait ? 576 : 1024" />
+        <PanelScreen v-if="pictures" class="current__screen" :portrait="portrait">
+          <PreviewImage :panel-id="props.id" :image="pictures.current.fileId" :options="pictures.current.options" :width="portrait ? 576 : 1024" />
+          <template v-if="pictures.pending" #overlay>
+            <PendingBox
+              :portrait="portrait"
+              :title="`${pictures.pending.title || 'The new picture'}: shown from the panel's next wake`"
+            >
+              <PreviewImage
+                v-if="!pendingBare"
+                :panel-id="props.id"
+                :image="pictures.pending.fileId"
+                :options="pictures.pending.options"
+                :width="portrait ? 160 : 320"
+              />
+            </PendingBox>
+          </template>
         </PanelScreen>
 
         <div v-if="status" class="current__status">
@@ -111,12 +146,8 @@ onMounted(load)
           <input ref="uploadInput" class="sr-only" type="file" accept="image/png,image/jpeg" tabindex="-1" aria-hidden="true" @change="upload" />
         </div>
         <Note v-if="roomLux === null" class="current__lux">
-          The light at the panel is not set, so a dim room's dark tones are not lifted. Measure it where the panel hangs (a phone's lux meter
-          app will do) and set it in the panel's rendering options; "Show raw" then shows the lift.
-        </Note>
-        <Note>
-          An upload becomes the scheduler's now entry: shown from the panel's next wake (at once in Wi-Fi sleep) until the next picture
-          entry, fill or in a passe-partout as the picture asks.
+          No room brightness is set, so in a dim room the dark parts of a picture can look like one flat black. Measure the light where
+          the panel hangs with a phone's light meter app and enter it under Edit panel. "Show raw" shows the result in the preview.
         </Note>
       </Card>
 
@@ -137,7 +168,7 @@ onMounted(load)
 
     <Modal v-if="editing" title="Edit panel" @close="editing = false">
       <form id="edit-panel-form" class="edit-form" @submit.prevent="save">
-        <InputField v-model="form.name" label="Name" required footer="Shown wherever the panel is listed." />
+        <InputField v-model="form.name" label="Name" required />
         <InputField v-model="form.host" label="Address" required />
         <InputField
           v-model="form.pin"
@@ -148,6 +179,25 @@ onMounted(load)
           :footer="data.panel.pinSet ? 'Leave empty to keep the stored one.' : 'For installing the app and setting the screen.'"
         />
         <InputField label="MAC" :value="data.panel.mac ?? 'read at install'" disabled />
+        <SelectField
+          v-model="rotation"
+          label="Screen"
+          :options="rotations"
+          placeholder="not read yet"
+          :disabled="busy || !data.panel.pinSet"
+          :footer="
+            data.panel.pinSet
+              ? 'Set over MDC: the panel has to be awake, or have its MAC known to be woken.'
+              : 'Set over MDC: needs the PIN.'
+          "
+        />
+        <RenderOptionsFieldset v-model="form.options" level="panel" :footers="liftFooters" :disabled="busy" />
+        <Note>
+          Light at the panel: how bright the room is where the panel hangs, in lux. Hold your phone next to the panel and read it off a
+          light meter app. E-paper has no backlight, so in a dim room all its dark tones look like the same black, without any detail.
+          This setting pulls the dark tones apart for more contrast, the more the darker the room. Light pictures stay as they are.
+        </Note>
+        <Note>Fields marked raw only change the picture sent to the panel. Turn on "Show raw" to see them in the previews.</Note>
         <p v-if="error" class="callout callout--bad" role="alert">{{ error }}</p>
       </form>
       <template #footer>

@@ -1,5 +1,7 @@
-import { computed, reactive, ref, toValue, type MaybeRefOrGetter } from 'vue'
-import { api } from '../api'
+import { computed, reactive, ref, toRaw, toValue, type MaybeRefOrGetter } from 'vue'
+import { api, liftForLux, ROTATION_LABELS, SETTABLE_ROTATIONS, type RenderOptions, type SettableRotation } from '../api'
+import { canonical } from '../../../src/lib/canonical'
+import { valueAt } from '../render-options'
 import { usePanels } from '../panels'
 
 /*
@@ -54,26 +56,60 @@ export function usePanelActions(id: MaybeRefOrGetter<string>) {
     return run(() => api.addEntry(panelId.value, { type: 'now' }, file), 'Picture set: the panel shows it from its next wake until the next picture entry.')
   }
 
-  // ---- Editing the panel: name, address, PIN (empty: keep the stored one).
+  // ---- Editing the panel: name, address, PIN (empty: keep the stored one),
+  // its render options, and the screen's rotation (set over MDC, on its own).
 
   const editing = ref(false)
-  const form = reactive({ name: '', host: '', pin: '' })
+  const form = reactive<{ name: string; host: string; pin: string; options: RenderOptions; rotation: SettableRotation | null }>({
+    name: '',
+    host: '',
+    pin: '',
+    options: {},
+    rotation: null,
+  })
+  /** The lift the light typed gives: 0, none. */
+  const formLift = computed(() => liftForLux((valueAt(form.options, 'lift.roomLux') as number | null | undefined) ?? null))
 
   function edit() {
     const p = data.value?.panel
     if (!p) return
-    Object.assign(form, { name: p.name, host: p.host, pin: '' })
+    Object.assign(form, {
+      name: p.name,
+      host: p.host,
+      pin: '',
+      options: structuredClone(toRaw(p.options ?? {})),
+      rotation: (SETTABLE_ROTATIONS as readonly number[]).includes(p.rotation ?? -1) ? (p.rotation as SettableRotation) : null,
+    })
     error.value = ''
     editing.value = true
   }
 
+  /**
+   * Saves the panel, then turns the screen if another rotation was picked:
+   * that goes over MDC and can fail on its own (the panel asleep), with the
+   * rest saved.
+   */
   async function save() {
-    const saved = await run(
-      () => api.updatePanel(panelId.value, { name: form.name, host: form.host, pin: form.pin === '' ? undefined : form.pin }),
-      'Saved.',
-    )
+    const p = data.value?.panel
+    if (!p) return
+    const turn = form.rotation !== null && form.rotation !== p.rotation ? form.rotation : null
+    const redraw = turn !== null || canonical(form.options) !== canonical(p.options ?? {})
+    const saved = await run(async () => {
+      await api.updatePanel(panelId.value, {
+        name: form.name,
+        host: form.host,
+        pin: form.pin === '' ? undefined : form.pin,
+        options: form.options,
+      })
+      if (turn !== null) await api.setRotation(panelId.value, turn)
+    }, [
+      'Saved',
+      redraw && formLift.value > 0 ? `: dark tones lifted ${formLift.value}` : '',
+      turn !== null ? `; screen set to ${ROTATION_LABELS[turn].toLowerCase()}` : '',
+      redraw ? '. The panel draws its picture again when it next asks.' : '.',
+    ].join(''))
     if (saved) editing.value = false
   }
 
-  return { data, busy, error, notice, load, run, wake, showNow, editing, form, edit, save }
+  return { data, busy, error, notice, load, run, wake, showNow, editing, form, formLift, edit, save }
 }

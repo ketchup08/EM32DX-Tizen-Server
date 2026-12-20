@@ -46,6 +46,15 @@ export function renderName(spec: RenderSpec, target: Target = 'panel'): string {
   return `${spec.fileId}-${spec.size.width}x${spec.size.height}-${hash}`
 }
 
+/**
+ * The picture a render's name is of: its `<fileId>` part. Only to say which
+ * picture a panel reports on its screen when its render is no longer given
+ * (find() is null); renders are still looked up, never served by this.
+ */
+export function pictureOfName(name: string): string | null {
+  return /^([0-9a-f]{16})-\d+x\d+-[0-9a-f]{8}$/.exec(name)?.[1] ?? null
+}
+
 /** How the panel shows `fileId` with an entry's `options` on a screen of `size`: its own options under the entry's. */
 export function specOf(panel: Pick<Panel, 'options'>, fileId: string, options: RenderOptions, size: ScreenSize): RenderSpec {
   return { fileId, size, layers: [panel.options, options] }

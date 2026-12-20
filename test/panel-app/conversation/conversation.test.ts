@@ -54,6 +54,18 @@ describe('answer', () => {
     expect(await ctx.renders.rendered(panel.id, nameFor(panel, pictureIn(answer)))).toBeNull() // not how it is shown
   })
 
+  it('says which picture is on the screen once the panel reports it, still after its options changed, and none for one not kept', () => {
+    ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'now', upload: 0, options: { lift: { roomLux: 40 } } }] }, [{ data: PNG, title: 'Sunset' }])
+    const answer = ctx.conversation.answer(panel, { ...BATTERY, shown: '' }, at('2026-10-28T12:00'))
+    expect(ctx.status.of(panel).screen).toBeNull() // nothing reported yet
+    ctx.conversation.answer(panel, { ...BATTERY, shown: answer.file_id }, at('2026-10-28T12:01'))
+    expect(ctx.status.of(panel).screen).toEqual({ fileId: pictureIn(answer), options: { lift: { roomLux: 40 } } })
+    ctx.db.update(panels).set({ options: { lift: { roomLux: 10 } } }).run() // its render is no longer given
+    expect(ctx.status.of({ ...panel, options: { lift: { roomLux: 10 } } }).screen).toEqual({ fileId: pictureIn(answer), options: { lift: { roomLux: 40 } } })
+    ctx.conversation.answer(panel, { ...BATTERY, shown: 'abcdef0123456789-2560x1440-00000000' }, at('2026-10-28T12:02'))
+    expect(ctx.status.of(panel).screen).toBeNull()
+  })
+
   it('stays up on the charger and sleeps on battery', () => {
     const now = at('2026-10-28T12:00')
     expect(ctx.conversation.answer(panel, { reason: 'poll', charging: true }, now)).toMatchObject({ action: 'stay', wait_s: 10 })
@@ -207,6 +219,18 @@ describe('the scheduler, as the panel follows it', () => {
     expect(ctx.status.of(panel)).toMatchObject({ schedulerPending: true, scheduler: { standby: 'deep' }, state: { scheduler: { standby: 'wifi' } } })
     ctx.conversation.answer(panel, BATTERY, at('2026-10-29T07:00'))
     expect(ctx.status.of(panel)).toMatchObject({ schedulerPending: false, state: { scheduler: { standby: 'deep' } } })
+  })
+
+  it("says which picture a waiting scheduler change brings, none once taken or when it brings the same", () => {
+    ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'now', upload: 0 }] }, [{ data: PNG, title: 'Sunset' }])
+    const first = ctx.conversation.answer(panel, { ...BATTERY, shown: '' }, at('2026-10-28T12:00'))
+    expect(ctx.status.of(panel, at('2026-10-28T12:01')).pendingShowing).toBeNull()
+    ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'now', upload: 0 }] }, [{ data: JPEG, title: 'Dawn' }])
+    const waiting = ctx.status.of(panel, at('2026-10-28T12:02'))
+    expect(waiting).toMatchObject({ schedulerPending: true, showing: { file: first.file_id }, pendingShowing: { image: { title: 'Dawn' } } })
+    const next = ctx.conversation.answer(panel, { ...BATTERY, shown: first.file_id }, at('2026-10-28T12:03'))
+    expect(next.file_id).toBe(waiting.pendingShowing!.file)
+    expect(ctx.status.of(panel, at('2026-10-28T12:04')).pendingShowing).toBeNull()
   })
 
   it("shows an image entry's own picture from its time on, as its presentation says", () => {

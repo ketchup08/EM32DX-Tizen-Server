@@ -207,6 +207,15 @@ export const AppStatusSchema = z
     packageOutdated: z.boolean(),
     /** What the panel shows by the scheduler it follows. */
     showing: ShowingSchema,
+    /**
+     * The picture the panel reports on its screen, with its entry's options:
+     * `showing` once the panel has it. Drawn with options since changed, it is
+     * the same picture with its entry's options now. Null when the panel
+     * reported none, or a picture no longer kept.
+     */
+    screen: z.object({ fileId: z.string(), options: EntryOptionsSchema }).nullable(),
+    /** What the panel shows once it takes the configured scheduler (schedulerPending), when that is another picture; else null. */
+    pendingShowing: ShowingSchema.nullable(),
     /** What the panel is doing right now (a wake, a download, a picture shown, an install). */
     activity: PanelActivitySchema,
     /** How long the battery lasts; null until the app read its level. */

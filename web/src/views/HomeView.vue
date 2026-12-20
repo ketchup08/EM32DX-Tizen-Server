@@ -173,7 +173,7 @@ const subheader = computed(() => {
 
   <Modal v-if="adding" title="Add panel" @close="closeAdd">
     <form id="add-panel-form" class="add-form" @submit.prevent="add">
-      <InputField v-model="form.name" label="Name" placeholder="Living room" required footer="Shown wherever the panel is listed." />
+      <InputField v-model="form.name" label="Name" placeholder="Living room" required />
       <InputField v-model="form.host" label="Address" placeholder="192.168.1.50" required />
       <InputField
         v-model="form.pin"
