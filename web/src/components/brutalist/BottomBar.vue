@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import type { PanelStatusKind } from '../../panel-status'
 import Icon from './Icon.vue'
+import StatusLed from './StatusLed.vue'
 import type { NavItem } from './nav'
 
 export interface BarPanel {
   name: string
-  status?: 'awake' | 'asleep' | 'late'
+  kind?: PanelStatusKind
   /** Where tapping it goes; without one it renders as a plain button. */
   href?: string
   /** The panel open right now. */
@@ -30,7 +32,7 @@ defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
       :href="p.href"
       :type="p.href ? undefined : 'button'"
     >
-      <span class="bar__led" :class="p.status ?? 'awake'" />
+      <StatusLed :kind="p.kind ?? 'awake'" :size="14" />
       <span class="bar__pname">{{ p.name }}</span>
     </component>
   </nav>
@@ -49,6 +51,7 @@ defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
   background: var(--side-bg);
   color: var(--side-ink);
   border-top: 3px solid rgba(255, 255, 255, 0.14);
+  --led-edge: var(--side-bg);
 }
 
 .bar__item {
@@ -92,21 +95,6 @@ defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
   }
 }
 
-.bar__led {
-  flex: 0 0 auto;
-  width: 14px;
-  height: 14px;
-  background: #35d07f;
-  border: 2px solid var(--side-bg);
-
-  &.asleep {
-    background: #d8a13c;
-  }
-
-  &.late {
-    background: #ef6a5e;
-  }
-}
 
 .bar__pname {
   max-width: 100%;

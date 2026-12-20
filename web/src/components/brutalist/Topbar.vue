@@ -16,6 +16,7 @@ const { label, toggle } = useTheme()
 </template>
 
 <style scoped lang="scss">
+@use 'sass:map';
 @use '../../styles/brutalist/_variables' as *;
 
 .topbar {
@@ -55,7 +56,7 @@ const { label, toggle } = useTheme()
   i {
     width: 9px;
     height: 9px;
-    background: #22a95f; // the "live" signal: the same green in every theme
+    background: map.get($status, green); // the "live" signal: the status green
     border: $border-thin solid var(--live-ink);
   }
 }

@@ -8,7 +8,7 @@ import Modal from '../components/brutalist/Modal.vue'
 import Note from '../components/brutalist/Note.vue'
 import PanelCard from '../components/brutalist/PanelCard.vue'
 import InputField from '../components/brutalist/form/InputField.vue'
-import { batteryLong, clock, dayOf, ledOf, stateText } from '../panel-status'
+import { batteryLong, clock, dayOf, panelStatus, type PanelStatusKind } from '../panel-status'
 import { usePanels } from '../panels'
 import { layered } from '../render-options'
 
@@ -106,12 +106,23 @@ function nextWhat(p: PanelWithStatus): string {
   return at ? `picture entry · ${dayOf(at)}` : 'no picture entry ahead'
 }
 
+/** Each panel with its status, worked out once per render. */
+const cards = computed(() => panels.value.map((p) => ({ p, status: panelStatus(p) })))
+
 const subheader = computed(() => {
   if (!loaded.value) return 'Loading…'
   const n = panels.value.length
   if (!n) return 'No panels yet'
-  const awake = panels.value.filter((p) => ledOf(p) === 'awake').length
-  return `${n} ${n === 1 ? 'panel' : 'panels'} · ${awake} awake`
+  // Only what asks to look: resting panels are the normal case.
+  const count = (kind: PanelStatusKind) => cards.value.filter((c) => c.status.kind === kind).length
+  const notes = [
+    [count('late'), 'late'],
+    [count('pending'), 'pending'],
+    [count('setup'), 'not set up'],
+  ]
+    .filter(([k]) => k)
+    .map(([k, what]) => `${k} ${what}`)
+  return [`${n} ${n === 1 ? 'panel' : 'panels'}`, ...notes].join(' · ')
 })
 </script>
 
@@ -132,12 +143,13 @@ const subheader = computed(() => {
 
   <div v-if="panels.length" class="grid">
     <PanelCard
-      v-for="p in panels"
+      v-for="{ p, status } in cards"
       :key="p.panel.id"
       :name="p.panel.name"
       :ip="p.panel.host"
-      :status="ledOf(p)"
-      :state="stateText(p)"
+      :kind="status.kind"
+      :label="status.label"
+      :detail="status.detail"
       :image="image(p)"
       :image-alt="`Current image: ${p.status.showing.image.title || 'picture'}`"
       :battery="p.status.state.battery"

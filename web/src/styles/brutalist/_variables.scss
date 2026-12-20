@@ -55,6 +55,15 @@ $north: (
   thumb-c: #aebac2,
 );
 
+$status: (
+  green: #22a95f,
+  yellow: #f2c230,
+  blue: #3b7dd8,
+  red: #e5484d,
+  grey: #9aa3a8,
+  amber: #d8a13c, // generic warnings (Dot), not a panel state
+);
+
 // Structural constants shared by the components.
 $border: 3px;
 $border-thin: 2px;

@@ -29,6 +29,9 @@ import { useTheme } from '../composables/useTheme'
 import BatteryCard from '../components/brutalist/BatteryCard.vue'
 import PlaylistCard from '../components/brutalist/PlaylistCard.vue'
 import Icon from '../components/brutalist/Icon.vue'
+import StatusLed from '../components/brutalist/StatusLed.vue'
+import type { PanelWithStatus } from '../api'
+import { panelStatus, type PanelStatus, type PanelStatusKind } from '../panel-status'
 
 // The app's navigation, as the mocks show it (the real links come with the views).
 const navItems: NavItem[] = [
@@ -113,6 +116,34 @@ function addEditorRow(kind: string) {
     editorRows.value.push({ time: '07:00', timeSub: 'every day', chip: kind === 'url' ? 'URL' : 'Picture' })
   }
 }
+
+/*
+ * Every panel state, worked out by panelStatus() itself from a made-up
+ * status, so the gallery shows exactly the words the app shows. A panel wakes
+ * two hours from now, or woke an hour ago (late).
+ */
+const inTwoHours = new Date(Date.now() + 2 * 3_600_000).toISOString()
+const anHourAgo = new Date(Date.now() - 3_600_000).toISOString()
+function demo(state: Record<string, unknown>, more: Record<string, unknown> = {}): PanelStatus {
+  return panelStatus({
+    status: {
+      state: { active: true, asleep: false, standby: true, wakeAt: null, installedAt: '2026-12-01', ...state },
+      activity: { phase: 'idle', label: '' },
+      schedulerPending: false,
+      ...more,
+    },
+  } as unknown as PanelWithStatus)
+}
+const panelStates: PanelStatus[] = [
+  demo({}),
+  demo({}, { activity: { phase: 'downloading', label: 'Downloading the picture' } }),
+  demo({ asleep: true, wakeAt: inTwoHours }),
+  demo({ asleep: true, standby: false, wakeAt: inTwoHours }),
+  demo({ asleep: true, standby: false, wakeAt: inTwoHours }, { schedulerPending: true }),
+  demo({ asleep: true, wakeAt: anHourAgo }),
+  demo({ active: false, installedAt: null }),
+]
+const stateOf = (kind: PanelStatusKind) => panelStates.find((st) => st.kind === kind)!
 
 const iconNames = [
   'home',
@@ -243,11 +274,23 @@ const batteryRows = [
     </section>
 
     <section class="block">
+      <h2>Panel states</h2>
+      <div class="stage states">
+        <div v-for="st in panelStates" :key="st.kind" class="states__item">
+          <span class="states__led"><StatusLed :kind="st.kind" :size="14" /></span>
+          <span class="states__badge"><Badge><StatusLed :kind="st.kind" :size="8" /> {{ st.label }}</Badge></span>
+          <code>{{ st.kind }}</code>
+          <span class="states__line">{{ st.line }}</span>
+          <span>{{ st.detail }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
       <h2>Panel rows</h2>
       <div class="stage--dark">
-        <PanelRow name="Living room" status="awake" battery="84%" next="06:30" />
-        <PanelRow name="Bedroom" status="asleep" battery="62%" />
-        <PanelRow name="Kitchen" status="late" battery="48%" active />
+        <PanelRow v-for="st in panelStates" :key="st.kind" :name="st.label" :kind="st.kind" :line="st.line" battery="72%" />
+        <PanelRow name="Kitchen" :kind="stateOf('pending').kind" :line="stateOf('pending').line" battery="48%" active />
       </div>
     </section>
 
@@ -256,9 +299,9 @@ const batteryRows = [
       <div class="stage--dark">
         <Sidebar :items="navItems" active="home">
           <template #panels>
-            <PanelRow name="Living room" status="awake" battery="72%" next="18:40" />
-            <PanelRow name="Kitchen" status="asleep" battery="41%" />
-            <PanelRow name="Hallway" status="late" battery="58%" />
+            <PanelRow name="Living room" :kind="stateOf('awake').kind" :line="stateOf('awake').line" battery="72%" />
+            <PanelRow name="Kitchen" :kind="stateOf('deep').kind" :line="stateOf('deep').line" battery="41%" />
+            <PanelRow name="Hallway" :kind="stateOf('late').kind" :line="stateOf('late').line" battery="58%" />
           </template>
           <template #footer>
             <a class="sidebar__gh" href="#" aria-label="GitHub"><Icon name="github" :size="18" /></a>
@@ -274,8 +317,9 @@ const batteryRows = [
           :items="navItems"
           active="home"
           :panels="[
-            { name: 'Living room', status: 'awake' },
-            { name: 'Kitchen', status: 'asleep' },
+            { name: 'Living room', kind: 'awake' },
+            { name: 'Kitchen', kind: 'deep' },
+            { name: 'Hallway', kind: 'pending' },
           ]"
         />
       </div>
@@ -376,9 +420,9 @@ const batteryRows = [
       <div class="page-preview">
         <aside class="page-preview__rail">
           <div class="page-preview__brand"><Icon name="home" :size="16" /> EM32DX</div>
-          <PanelRow name="Living room" status="awake" battery="84%" next="06:30" />
-          <PanelRow name="Bedroom" status="asleep" battery="62%" />
-          <PanelRow name="Kitchen" status="late" battery="48%" active />
+          <PanelRow name="Living room" :kind="stateOf('awake').kind" :line="stateOf('awake').line" battery="84%" />
+          <PanelRow name="Bedroom" :kind="stateOf('asleep').kind" :line="stateOf('asleep').line" battery="62%" />
+          <PanelRow name="Kitchen" :kind="stateOf('late').kind" :line="stateOf('late').line" battery="48%" active />
         </aside>
         <div class="page-preview__main">
           <div class="page-preview__head">
@@ -438,8 +482,9 @@ const batteryRows = [
         <PanelCard
           name="Living room"
           ip="192.168.1.21"
-          status="awake"
-          state="Awake · app connected"
+          kind="awake"
+          :label="stateOf('awake').label"
+          :detail="stateOf('awake').detail"
           image="/assets/harbor-fog.svg"
           image-alt="Current image: Harbor fog"
           since="On screen since 16:05 · Harbor fog"
@@ -451,8 +496,9 @@ const batteryRows = [
         <PanelCard
           name="Kitchen"
           ip="192.168.1.22"
-          status="asleep"
-          state="Asleep until 06:30"
+          kind="pending"
+          :label="stateOf('pending').label"
+          :detail="stateOf('pending').detail"
           image="/assets/morning-window.svg"
           image-alt="Current image: Morning window"
           since="Wakes 06:30 · last picture Morning window"
@@ -464,8 +510,9 @@ const batteryRows = [
         <PanelCard
           name="Hallway"
           ip="192.168.1.23"
-          status="late"
-          state="Check-in late · 4 min"
+          kind="late"
+          :label="stateOf('late').label"
+          :detail="stateOf('late').detail"
           image="/assets/blue-hour.svg"
           image-alt="Current image: Blue hour"
           since="Last seen 17:01 · retrying"
@@ -946,6 +993,35 @@ const batteryRows = [
   background: var(--card);
   border: $border solid var(--ink);
   box-shadow: $button-shadow $button-shadow 0 var(--ink);
+}
+
+.states {
+  flex-direction: column;
+  align-items: stretch;
+  gap: $space-2;
+}
+
+.states__item {
+  display: grid;
+  grid-template-columns: 24px 150px 70px 150px 1fr;
+  align-items: center;
+  gap: $space-3;
+  font-size: $fs-body;
+  font-weight: 700;
+}
+
+.states__badge {
+  position: relative;
+  height: 24px;
+
+  .badge {
+    top: 0;
+    left: 0;
+  }
+}
+
+.states__line {
+  color: var(--muted);
 }
 
 .stage .note {

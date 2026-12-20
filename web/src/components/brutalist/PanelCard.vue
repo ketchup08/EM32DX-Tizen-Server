@@ -2,13 +2,16 @@
 import Badge from './Badge.vue'
 import Bar from './Bar.vue'
 import Button from './Button.vue'
-import Dot from './Dot.vue'
+import StatusLed from './StatusLed.vue'
+import type { PanelStatusKind } from '../../panel-status'
 
 interface Props {
   name: string
   ip?: string
-  status: 'awake' | 'asleep' | 'late'
-  state: string
+  /** From panelStatus(): the light, the badge's word, the line under the name. */
+  kind: PanelStatusKind
+  label: string
+  detail: string
   /** The current picture; the box stays empty (placeholder colour) without one. */
   image?: string
   imageAlt?: string
@@ -30,8 +33,6 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), { href: '#', nextAt: '—' })
 defineEmits<{ upload: [] }>()
 
-const TONES = { awake: 'ok', asleep: 'warn', late: 'bad' } as const
-const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as const
 </script>
 
 <template>
@@ -42,7 +43,7 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
       <div class="panel-card__screen" :class="{ 'panel-card__screen--portrait': props.portrait }">
         <img v-if="props.image" :src="props.image" :alt="props.imageAlt ?? ''" />
       </div>
-      <Badge><Dot :tone="TONES[props.status]" :size="8" /> {{ BADGES[props.status] }}</Badge>
+      <Badge><StatusLed :kind="props.kind" :size="8" /> {{ props.label }}</Badge>
       <Badge v-if="props.since" at="bottom" :loud="false">{{ props.since }}</Badge>
     </div>
     <div class="panel-card__body">
@@ -50,7 +51,7 @@ const BADGES = { awake: 'Awake', asleep: 'Asleep', late: 'Check-in late' } as co
         <h2>{{ props.name }}</h2>
         <span v-if="props.ip" class="panel-card__ip">{{ props.ip }}</span>
       </div>
-      <div class="panel-card__state"><Dot :tone="TONES[props.status]" /> {{ props.state }}</div>
+      <div class="panel-card__state"><StatusLed :kind="props.kind" /> {{ props.detail }}</div>
       <div class="panel-card__stats">
         <div>
           <div class="k">Battery</div>

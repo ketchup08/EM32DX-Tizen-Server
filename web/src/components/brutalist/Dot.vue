@@ -16,20 +16,21 @@ const props = withDefaults(defineProps<Props>(), { tone: 'ok', size: 10 })
 </template>
 
 <style lang="scss" scoped>
+@use 'sass:map';
 @use '../../styles/brutalist/_variables' as *;
 
 .dot {
   display: inline-block;
   flex: none;
-  background: #22a95f;
+  background: map.get($status, green);
   border: $border-thin solid var(--ink);
 
   &--warn {
-    background: #d8a13c;
+    background: map.get($status, amber);
   }
 
   &--bad {
-    background: #ef6a5e;
+    background: map.get($status, red);
   }
 }
 </style>

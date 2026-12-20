@@ -10,7 +10,7 @@ import Topbar from './components/brutalist/Topbar.vue'
 import type { NavItem } from './components/brutalist/nav'
 import { connected } from './live'
 import { providePanels } from './panels'
-import { batteryShort, clock, ledOf } from './panel-status'
+import { batteryShort, panelStatus } from './panel-status'
 
 const { panels } = providePanels()
 const route = useRoute()
@@ -43,10 +43,13 @@ const crumb = computed(() => {
   }
 })
 
+/** Each panel with its status, worked out once for the sidebar and the bottom bar. */
+const rows = computed(() => panels.value.map((p) => ({ p, status: panelStatus(p) })))
+
 const barPanels = computed(() =>
-  panels.value.map((p) => ({
+  rows.value.map(({ p, status }) => ({
     name: p.panel.name,
-    status: ledOf(p),
+    kind: status.kind,
     href: `#/panels/${p.panel.id}`,
     active: p.panel.id === panelId.value,
   })),
@@ -58,8 +61,8 @@ const barPanels = computed(() =>
   <div class="shell">
     <Sidebar class="shell__sidebar" :items="navItems" :active="activeNav" @add="router.push({ name: 'home', query: { add: '1' } })">
       <template #panels>
-        <RouterLink v-for="p in panels" :key="p.panel.id" :to="`/panels/${p.panel.id}`" class="shell__panel">
-          <PanelRow :name="p.panel.name" :status="ledOf(p)" :battery="batteryShort(p)" :next="p.status.state.asleep && p.status.state.wakeAt ? clock(p.status.state.wakeAt) : undefined" :active="p.panel.id === panelId" />
+        <RouterLink v-for="{ p, status } in rows" :key="p.panel.id" :to="`/panels/${p.panel.id}`" class="shell__panel">
+          <PanelRow :name="p.panel.name" :kind="status.kind" :line="status.line" :battery="batteryShort(p)" :active="p.panel.id === panelId" />
         </RouterLink>
       </template>
       <template #footer>

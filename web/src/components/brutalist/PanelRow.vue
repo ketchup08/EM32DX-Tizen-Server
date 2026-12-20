@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import type { PanelStatusKind } from '../../panel-status'
+import StatusLed from './StatusLed.vue'
+
 interface Props {
   name: string
-  status: 'awake' | 'asleep' | 'late'
+  kind: PanelStatusKind
+  /** The small line under the name, from panelStatus(): 'deep sleep · 06:30'. */
+  line: string
   battery: string
-  next?: string
   active?: boolean
 }
 
@@ -12,12 +16,10 @@ const props = withDefaults(defineProps<Props>(), { active: false })
 
 <template>
   <div class="panel-row" :class="{ 'panel-row--active': props.active }">
-    <span class="led" :class="`led--${props.status}`"></span>
+    <StatusLed :kind="props.kind" :size="10" />
     <div>
       <div class="panel-row__name">{{ props.name }}</div>
-      <div class="panel-row__status">
-        {{ props.status === 'late' ? 'check-in late' : props.status }}{{ props.next ? ` · ${props.next}` : '' }}
-      </div>
+      <div class="panel-row__status">{{ props.line }}</div>
     </div>
     <span class="panel-row__batt">{{ props.battery }}</span>
   </div>
@@ -33,8 +35,10 @@ const props = withDefaults(defineProps<Props>(), { active: false })
   align-items: center;
   padding: $space-3;
   border: $border-thin solid transparent;
-  // Rows sit on the dark sidebar, so the text is light, not the default ink.
+  // Rows sit on the dark sidebar, so the text is light, not the default ink,
+  // and the status light's edge is the rail's colour.
   color: var(--side-ink);
+  --led-edge: var(--side-bg);
 
   &--active {
     background: var(--accent);
@@ -44,21 +48,6 @@ const props = withDefaults(defineProps<Props>(), { active: false })
     .panel-row__status {
       color: var(--accent-soft);
     }
-  }
-}
-
-.led {
-  width: 9px;
-  height: 9px;
-  background: #35d07f;
-  border: $border-thin solid var(--side-bg);
-
-  &--asleep {
-    background: #d8a13c;
-  }
-
-  &--late {
-    background: #ef6a5e;
   }
 }
 
