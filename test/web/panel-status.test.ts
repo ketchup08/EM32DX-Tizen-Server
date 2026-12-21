@@ -39,13 +39,13 @@ describe('panelStatus', () => {
     expect(kind(panel({ asleep: true, wakeAt: IN_AN_HOUR }))).toBe('asleep')
     const deep = panelStatus(panel({ asleep: true, standby: false, wakeAt: IN_AN_HOUR }), NOW)
     expect(deep.kind).toBe('deep')
-    expect(deep.detail).toMatch(/^Asleep until \S+$/)
+    expect(deep.detail).toMatch(/^Asleep until \d{2}:\d{2}( [AP]M)?$/)
   })
 
   it('pending: asleep with a scheduler change it does not have', () => {
     const deep = panelStatus(panel({ asleep: true, standby: false, wakeAt: IN_AN_HOUR }, { schedulerPending: true }), NOW)
     expect(deep).toMatchObject({ kind: 'pending', label: 'Pending' })
-    expect(deep.detail).toMatch(/^New schedule at \S+ or on button press$/)
+    expect(deep.detail).toMatch(/^New schedule at \d{2}:\d{2}( [AP]M)? or on button press$/)
     expect(panelStatus(panel({ asleep: true, wakeAt: IN_AN_HOUR }, { schedulerPending: true }), NOW).detail).toBe('New schedule when it wakes')
   })
 

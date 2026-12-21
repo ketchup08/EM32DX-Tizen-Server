@@ -15,7 +15,7 @@ function panel(shown: string | null, screen: { fileId: string; options: object }
 
 describe('screenPictures', () => {
   it('nothing pending once the panel shows its picture', () => {
-    expect(screenPictures(panel('new', { fileId: 'new', options: {} }))).toEqual({ current: { fileId: 'new', options: PANEL, title: 'new' }, pending: null })
+    expect(screenPictures(panel('new', { fileId: 'new', options: {} }))).toEqual({ current: { fileId: 'new', options: PANEL, title: 'new' }, pending: null, bare: false })
   })
 
   it("the old picture on the screen, the new one pending, each with its entry's options over the panel's", () => {

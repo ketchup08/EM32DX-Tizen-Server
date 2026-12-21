@@ -70,8 +70,10 @@ export function applies(info: RenderOptionInfo, all: RenderOptionInfo[], layers:
 
 const RAW_KEY = 'preview.raw'
 /** Previews as the panel gets them (graded for its inks, the room's lift) instead of as the web shows pictures: for checking. */
-export const showRaw = ref(localStorage.getItem(RAW_KEY) === '1')
-watch(showRaw, (raw) => localStorage.setItem(RAW_KEY, raw ? '1' : '0'))
+// No localStorage outside a browser (the tests run in Node).
+const storage = typeof localStorage === 'undefined' ? null : localStorage
+export const showRaw = ref(storage?.getItem(RAW_KEY) === '1')
+watch(showRaw, (raw) => storage?.setItem(RAW_KEY, raw ? '1' : '0'))
 
 /** `source`, following it `ms` after its last change (the first value at once). */
 export function debounced<T>(source: () => T, ms = 300): Ref<T> {
