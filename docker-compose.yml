@@ -1,0 +1,21 @@
+services:
+  em32dx:
+    build: .
+    image: em32dx-tizen-server
+    container_name: em32dx-tizen-server
+    restart: unless-stopped
+    ports:
+      - "37291:37291"
+    environment:
+      # Port of the web UI, the API and the panels' app.
+      PORT: "37291"
+
+      # The address panels reach this server at. It is built into every panel's
+      # app, so it must be reachable from the panel's network: not localhost.
+      PUBLIC_URL: http://<server-ip>:37291
+
+      # Time zone the panels' schedulers are read in (UTC when unset).
+      # TZ: Europe/Berlin
+
+    volumes:
+      - ./data:/data
