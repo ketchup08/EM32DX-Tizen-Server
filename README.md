@@ -48,10 +48,61 @@ again.
 
 ## Installation
 
-A Docker Compose setup is on the way, just give me a few more days. Until then, here's how to run it with Node.
+You'll need a machine on the same network as the EM32DXs that stays on. A home server, NAS or Raspberry Pi is fine.
 
-You'll need Node.js 22 or newer, and a machine on the same network as the EM32DXs that stays on. A home server, NAS
-or Raspberry Pi is fine.
+> [!WARNING]
+> There is no login or any other access control yet. Anyone who can reach the server can change the pictures, the
+> EM32DXs' settings and your certificates over the web UI and the API. Keep it inside your home network and don't
+> expose it to the internet. If you need access from outside, put it behind something that handles that for you,
+> like a VPN or a reverse proxy with authentication.
+>
+> The EM32DXs can't log in, though: they fetch their pictures and schedules from `PUBLIC_URL` without any
+> credentials. If you put a login in front of the server, leave the EM32DXs a way in without one, for example by
+> keeping `PUBLIC_URL` pointed at the server's direct address in your home network.
+
+### With Docker Compose
+
+The image is published to the GitHub Container Registry for amd64 and arm64. Save this as `docker-compose.yml`:
+
+```yaml
+services:
+  em32dx:
+    image: ghcr.io/lolamtisch/em32dx-tizen-server:latest
+    container_name: em32dx-tizen-server
+    restart: unless-stopped
+    ports:
+      - "37291:37291"
+    environment:
+      # The address the EM32DXs use to reach the server: this machine's IP address, not localhost.
+      PUBLIC_URL: http://<server-ip>:37291
+      # Time zone the schedulers use (UTC when unset).
+      # TZ: Europe/Berlin
+    volumes:
+      - em32dx-data:/data
+
+volumes:
+  em32dx-data:
+```
+
+Then start it:
+
+```bash
+docker compose up -d
+```
+
+and open http://localhost:37291.  
+
+To update, run `docker compose pull` and `docker compose up -d` again.
+
+A few things to know:
+
+- Everything the server keeps (database, pictures, app packages and your certificates) is in the `em32dx-data`
+  volume. Back it up.
+- To use another port, set `PORT` and change both sides of the `ports:` mapping to it.
+
+### With Node
+
+You'll need Node.js 22 or newer.
 
 ```bash
 git clone https://github.com/lolamtisch/EM32DX-Tizen-Server.git
@@ -64,7 +115,7 @@ npm start
 
 Then open http://localhost:37291.
 
-In `.env` you can set:
+In `.env` (or under `environment:` in Docker Compose) you can set:
 
 | Variable     | Default          | |
 |--------------|------------------|---|
@@ -121,7 +172,7 @@ The EM32DX downloads the app, installs and starts it, and shortly after it will 
 
 ## When things go wrong
 
-- *"PUBLIC_URL is not set"*: set it in `.env` and restart.
+- *"PUBLIC_URL is not set"*: set it in `.env` (or in `docker-compose.yml` under `environment:`) and restart.
 - *Install says there are no signing certificates*: upload them on the Certificates page first.
 - *The EM32DX doesn't answer over MDC*: check the address and the PIN, and wake the EM32DX by pressing its button.
 - *The app installs but doesn't start*: the EM32DX's DUID is probably not in your distributor certificate. The Certificates page lists the DUIDs it contains.
