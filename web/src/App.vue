@@ -74,7 +74,7 @@ const barPanels = computed(() =>
 
     <div class="shell__main">
       <Topbar :crumb="crumb" :live="connected" />
-      <main class="content" :class="{ 'content--legacy': !route.meta.brutalist }">
+      <main class="content">
         <RouterView />
       </main>
     </div>
@@ -151,46 +151,5 @@ body {
   background: var(--paper);
   color: var(--ink);
   font: 15px/1.4 ui-sans-serif, system-ui, 'Helvetica Neue', Arial, sans-serif;
-}
-
-/* The views' old look, until each is redesigned: only in views not yet
-   migrated (route meta.brutalist), so it reaches neither the brutalist shell
-   nor the migrated views (whose Card also uses .card). */
-.content--legacy .card {
-  border: 1px solid #ddd;
-  border-radius: 6px;
-  padding: 0 1rem 1rem;
-  margin: 1rem 0;
-}
-.content--legacy button {
-  margin: 0.25rem 0.5rem 0.25rem 0;
-}
-.content--legacy button.secondary {
-  background: none;
-}
-.content--legacy button.danger {
-  color: #a00;
-}
-.content--legacy table {
-  border-collapse: collapse;
-  margin-bottom: 1rem;
-}
-.content--legacy th,
-.content--legacy td {
-  text-align: left;
-  padding: 0.25rem 1rem 0.25rem 0;
-}
-.content--legacy .error {
-  color: #a00;
-}
-.content--legacy .warning {
-  color: #8a5a00;
-}
-.content--legacy .notice {
-  color: #070;
-}
-.content--legacy .hint {
-  color: #666;
-  font-size: 0.9em;
 }
 </style>

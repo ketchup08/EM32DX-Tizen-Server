@@ -7,8 +7,7 @@ import Fieldset from './Fieldset.vue'
 import RenderOptionInput from './RenderOptionInput.vue'
 
 /*
- * The render options of one level, in the brutalist form (the brutalist
- * RenderOptionsForm). Built from what the server says they are
+ * The render options of one level. Built from what the server says they are
  * (GET /api/render-options): the main ones in the fieldset, the advanced ones
  * behind "Advanced" (closed); one field per row, full width, those for the API only not at all. The model holds only
  * what is set here; an empty field falls back to what is below (`below`) or

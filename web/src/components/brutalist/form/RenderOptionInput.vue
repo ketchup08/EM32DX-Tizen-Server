@@ -8,7 +8,7 @@ import SelectField from './SelectField.vue'
  * One render option's field, by its input (render/describe.ts): a choice and
  * a toggle a select, a number a number field. `value` is what is set at this
  * level (undefined: nothing, `inherited` applies, the placeholder); an emptied
- * number sets nothing. The brutalist RenderOptionField.
+ * number sets nothing.
  */
 
 const props = defineProps<{ option: RenderOptionInfo; value: unknown; inherited: unknown; footer?: string; disabled?: boolean }>()

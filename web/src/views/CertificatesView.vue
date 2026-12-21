@@ -105,6 +105,28 @@ onMounted(load)
 </template>
 
 <style scoped>
+/* The old look, until this page is redesigned (once App.vue's global .legacy styles). */
+.card {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 0 1rem 1rem;
+  margin: 1rem 0;
+}
+button {
+  margin: 0.25rem 0.5rem 0.25rem 0;
+}
+button.danger {
+  color: #a00;
+}
+.error {
+  color: #a00;
+}
+.warning {
+  color: #8a5a00;
+}
+.notice {
+  color: #070;
+}
 dl {
   display: grid;
   grid-template-columns: max-content 1fr;
