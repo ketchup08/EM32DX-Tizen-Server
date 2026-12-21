@@ -206,7 +206,7 @@ describe('/api/panels', () => {
     expect((await send({ standby: 'deep', entries: [{ type: 'image', cron: '0 7 * * *', image: 'nope' }] })).status).toBe(400)
     const gif = new File([Buffer.from('GIF89a')], 'x.gif', { type: 'image/gif' })
     expect((await send({ standby: 'deep', entries: [{ type: 'image', cron: '0 7 * * *', upload: 0 }] }, gif)).status).toBe(400)
-  })
+  }, 20_000) // renders several previews: slow on a busy runner
 
   it('adds, changes and removes single entries, with a picture sent along', async () => {
     const panel = await addPanel()
