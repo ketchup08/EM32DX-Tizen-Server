@@ -18,6 +18,10 @@ import SelectField from './form/SelectField.vue'
  * when it comes (a time on some days, or cron), and how its picture is shown
  * over the panel's options; beside it the picture as shown, as it is typed. The draft is edited in place; saving is the
  * page's (useScheduleEditor).
+ *
+ * With `forPlaylist`, one picture of a playlist instead (usePlaylistEditor),
+ * over the playlist's dialog: a picture or a URL, and its rendering, no time;
+ * applying it changes the playlist's draft, saved with the playlist.
  */
 
 const draft = defineModel<Draft>({ required: true })
@@ -34,32 +38,46 @@ const props = defineProps<{
   problem: string | null
   error: string
   busy: boolean
+  /** A picture of a playlist, not a scheduler entry. */
+  forPlaylist?: boolean
 }>()
 const emit = defineEmits<{ save: []; close: [] }>()
 
 const types = computed(() =>
-  (Object.keys(TYPE_LABELS) as EntryType[]).map((t) => ({ value: t, label: TYPE_LABELS[t], disabled: t === 'now' && props.otherNow })),
+  (props.forPlaylist ? (['image', 'url'] as EntryType[]) : (Object.keys(TYPE_LABELS) as EntryType[])).map((t) => ({ value: t, label: TYPE_LABELS[t], disabled: t === 'now' && props.otherNow })),
 )
 const type = computed({ get: () => draft.value.type, set: (t: string) => (draft.value.type = t as EntryType) })
 const showsPicture = computed(() => draft.value.type === 'image' || draft.value.type === 'now')
 
-const stored = computed(() => (draft.value.picture.image ? (props.images.find((i) => i.fileId === draft.value.picture.image) ?? null) : null))
+/** The stored picture: one of the scheduler's, or a playlist's own (not among those). */
+const stored = computed(() => {
+  const image = draft.value.picture.image
+  if (!image) return null
+  return props.images.find((i) => i.fileId === image) ?? (props.forPlaylist ? { fileId: image, title: '' } : null)
+})
 const downloaded = computed(() => props.urlPictures.find((p) => p.url === draft.value.url.trim()) ?? null)
 const options = computed(() => layered(props.panelOptions, draft.value.picture.options))
 
 /**
  * The picture as the entry shows it, with its options as they are typed: a
- * new or stored picture, a url's last download; null when there is none (a
- * playlist's changes each time, a wake shows nothing).
+ * new or stored picture, a url's last download, a playlist's next picture
+ * (with its own options over the entry's); null when there is none (a wake
+ * shows nothing).
  */
-const preview = computed<{ image: string | null; file: File | null; caption?: string } | null>(() => {
+const preview = computed<{ image: string | null; file: File | null; options: RenderOptions; caption?: string } | null>(() => {
   const d = draft.value
   if (d.type === 'image' || d.type === 'now') {
-    if (d.picture.file) return { image: null, file: d.picture.file }
-    if (stored.value) return { image: stored.value.fileId, file: null }
+    if (d.picture.file) return { image: null, file: d.picture.file, options: options.value }
+    if (stored.value) return { image: stored.value.fileId, file: null, options: options.value }
     return null
   }
-  if (d.type === 'url' && downloaded.value) return { image: downloaded.value.fileId, file: null, caption: `Last downloaded ${new Date(downloaded.value.fetchedAt).toLocaleString()}` }
+  if (d.type === 'url' && downloaded.value)
+    return { image: downloaded.value.fileId, file: null, options: options.value, caption: `Last downloaded ${new Date(downloaded.value.fetchedAt).toLocaleString()}` }
+  if (d.type === 'playlist') {
+    const list = props.playlists.find((l) => l.id === d.playlist) ?? props.playlists[0]
+    const next = list?.next[0]
+    if (next) return { image: next.picture, file: null, options: layered(options.value, next.entry.options), caption: `${list!.name}: its next picture, its own rendering over this` }
+  }
   return null
 })
 
@@ -99,7 +117,7 @@ function asCron(on: boolean) {
 </script>
 
 <template>
-  <Modal :title="isNew ? 'New entry' : 'Edit entry'" bare-aside @close="emit('close')">
+  <Modal :title="forPlaylist ? (isNew ? 'New picture' : 'Edit picture') : isNew ? 'New entry' : 'Edit entry'" bare-aside @close="emit('close')">
     <form id="entry-form" class="entry-form" @submit.prevent="emit('save')">
       <SelectField v-model="type" label="Type" :options="types" :footer="otherNow ? 'There is a now entry already: only one can be.' : undefined" />
 
@@ -107,7 +125,7 @@ function asCron(on: boolean) {
         <span class="entry-form__picture">
           <span class="entry-form__name">
             {{ draft.picture.file ? draft.picture.file.name : stored ? stored.title || 'Picture' : 'No picture yet' }}
-            <small v-if="draft.picture.file">stored when the entry is saved</small>
+            <small v-if="draft.picture.file">stored when the {{ forPlaylist ? 'playlist' : 'entry' }} is saved</small>
           </span>
           <Button size="sm" icon="upload" @click="fileInput?.click()">{{ draft.picture.file || stored ? 'Another' : 'Choose' }}</Button>
           <input ref="fileInput" class="sr-only" type="file" accept="image/png,image/jpeg" tabindex="-1" aria-hidden="true" @change="pick" />
@@ -115,7 +133,7 @@ function asCron(on: boolean) {
       </Field>
 
       <template v-if="draft.type === 'url'">
-        <InputField v-model="draft.url" label="URL" placeholder="https://…" footer="The picture is downloaded anew each time the entry comes." />
+        <InputField v-model="draft.url" label="URL" placeholder="https://…" :footer="`The picture is downloaded anew each time the ${forPlaylist ? 'playlist comes to it' : 'entry comes'}.`" />
       </template>
 
       <SelectField
@@ -123,10 +141,10 @@ function asCron(on: boolean) {
         v-model="playlist"
         label="Playlist"
         :options="playlistChoices"
-        footer="Each time the entry comes, the playlist's next picture."
+        footer="Each time the entry comes, the playlist's next picture. The rendering here is under each picture's own (set in the playlist)."
       />
 
-      <Field v-if="draft.type !== 'now'" label="When">
+      <Field v-if="!forPlaylist && draft.type !== 'now'" label="When">
         <span v-if="draft.simple" class="entry-form__when">
           <input v-model="draft.time" class="entry-form__time" type="time" required />
           <span class="entry-form__days" role="group" aria-label="Days">
@@ -149,10 +167,10 @@ function asCron(on: boolean) {
           <a class="entry-form__switch" href="#" @click.prevent="asCron(false)">time and days</a>
         </span>
       </Field>
-      <Note v-else>Shown from the panel's next wake until the next picture entry.</Note>
+      <Note v-else-if="draft.type === 'now'">Shown from the panel's next wake until the next picture entry.</Note>
 
       <RenderOptionsFieldset
-        v-if="draft.type !== 'wake' && draft.type !== 'playlist'"
+        v-if="draft.type !== 'wake'"
         v-model="draft.picture.options"
         level="entry"
         :below="[panelOptions]"
@@ -162,13 +180,13 @@ function asCron(on: boolean) {
     </form>
     <template v-if="preview" #aside>
       <span class="entry-preview" :class="{ 'entry-preview--portrait': portrait }">
-        <PreviewImage :panel-id="panelId" :image="preview.image" :file="preview.file" :options="options" :width="portrait ? 576 : 1024" />
+        <PreviewImage :panel-id="panelId" :image="preview.image" :file="preview.file" :options="preview.options" :width="portrait ? 576 : 1024" />
       </span>
       <p v-if="preview.caption" class="entry-preview__caption">{{ preview.caption }}</p>
     </template>
     <template #footer>
       <Button variant="primary" type="submit" form="entry-form" :disabled="busy || !!problem" :title="problem ?? undefined">
-        {{ isNew ? 'Add entry' : 'Save entry' }}
+        {{ forPlaylist ? (isNew ? 'Add picture' : 'Apply') : isNew ? 'Add entry' : 'Save entry' }}
       </Button>
       <Button @click="emit('close')">Cancel</Button>
       <span v-if="problem" class="entry-form__problem">{{ problem }}</span>

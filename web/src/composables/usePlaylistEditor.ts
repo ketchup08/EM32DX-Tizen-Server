@@ -1,5 +1,6 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { api, type PanelWithStatus, type Playlist, type PlaylistInput, type RenderOptions } from '../api'
+import { draftProblem, toDraft, type Draft } from '../scheduler-entries'
 
 /*
  * Editing a panel's playlists (the Playlists card): a new one by its name, one
@@ -7,6 +8,9 @@ import { api, type PanelWithStatus, type Playlist, type PlaylistInput, type Rend
  * saved as a whole (PUT: the entries replace all there were and its rotation
  * starts over). New pictures go along in the same request. Each change goes
  * through the page's `run`, and the playlists load again (usePlaylists).
+ * One picture of it is edited in a dialog of its own, over the playlist's:
+ * the scheduler's picture dialog (EntryModal), its draft a scheduler draft;
+ * applied, it goes back into the playlist's draft.
  */
 
 /** One picture of a playlist being edited: a stored one, a new file, or a URL (downloaded anew each time). */
@@ -36,6 +40,10 @@ export function usePlaylistEditor(
   run: (what: () => Promise<unknown>, done?: string) => Promise<boolean>,
 ) {
   const open = ref<PlaylistDraft | null>(null) as Ref<PlaylistDraft | null>
+  /** The picture open in its own dialog: its place in the playlist (null: a new one, added at the end) and its draft. */
+  const picture = ref<{ index: number | null; draft: Draft } | null>(null) as Ref<{ index: number | null; draft: Draft } | null>
+  /** What the picture's draft is missing before it can be applied. A stored picture of a playlist is always there. */
+  const pictureProblem = computed(() => (picture.value ? draftProblem(picture.value.draft, () => true) : null))
   const newName = ref('')
 
   /** What the draft is missing before it can be saved. */
@@ -57,6 +65,7 @@ export function usePlaylistEditor(
   }
 
   function edit(list: Playlist) {
+    picture.value = null
     open.value = {
       id: list.id,
       name: list.name,
@@ -100,8 +109,37 @@ export function usePlaylistEditor(
     open.value?.entries.push({ key: ++keys, type: 'image', image: null, file, url: '', options: {} })
   }
 
+  /** A new picture from a URL: its dialog opened, it is added when applied. */
   function addUrl() {
-    open.value?.entries.push({ key: ++keys, type: 'url', image: null, file: null, url: '', options: {} })
+    picture.value = { index: null, draft: toDraft({ type: 'url' }) }
+  }
+
+  function editPicture(i: number) {
+    const e = open.value?.entries[i]
+    if (!e) return
+    const draft = toDraft({ type: e.type, image: e.image, url: e.url, options: e.options })
+    draft.picture.file = e.file
+    picture.value = { index: i, draft }
+  }
+
+  /** The picture's dialog into the playlist's draft: the picture there changed, or a new one at the end. */
+  function applyPicture() {
+    const at = picture.value
+    const entries = open.value?.entries
+    if (!at || !entries || pictureProblem.value) return
+    const d = at.draft
+    const type = d.type === 'url' ? 'url' : 'image'
+    const changes = {
+      type,
+      image: type === 'image' && !d.picture.file ? d.picture.image : null,
+      file: type === 'image' ? d.picture.file : null,
+      url: type === 'url' ? d.url.trim() : '',
+      options: d.picture.options,
+    } as const
+    const there = at.index === null ? undefined : entries[at.index]
+    if (there) Object.assign(there, changes)
+    else entries.push({ key: ++keys, ...changes })
+    picture.value = null
   }
 
   function move(i: number, by: -1 | 1) {
@@ -133,5 +171,5 @@ export function usePlaylistEditor(
     if (saved) open.value = null
   }
 
-  return { open, newName, problem, shownBy, edit, create, remove, addPicture, addUrl, move, drop, save }
+  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, drop, save }
 }

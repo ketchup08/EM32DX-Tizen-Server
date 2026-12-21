@@ -1,3 +1,8 @@
+<script lang="ts">
+/** The dialogs open, the last on top. */
+const open: ((e: KeyboardEvent) => void)[] = []
+</script>
+
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
 
@@ -9,17 +14,19 @@ const titleId = useId()
 const dialog = ref<HTMLElement | null>(null)
 let before: Element | null = null
 
-// Escape closes; focus moves into the dialog while it is open and back where it was after.
+// Escape closes the topmost dialog only (one may open over another); focus moves into the dialog while it is open and back where it was after.
 const onKey = (e: KeyboardEvent) => {
-  if (e.key === 'Escape') emit('close')
+  if (e.key === 'Escape' && open.at(-1) === onKey) emit('close')
 }
 onMounted(async () => {
   before = document.activeElement
+  open.push(onKey)
   document.addEventListener('keydown', onKey)
   await nextTick()
   dialog.value?.focus()
 })
 onUnmounted(() => {
+  open.splice(open.indexOf(onKey), 1)
   document.removeEventListener('keydown', onKey)
   if (before instanceof HTMLElement) before.focus()
 })

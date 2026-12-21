@@ -11,8 +11,10 @@ import InputField from './form/InputField.vue'
 
 /*
  * One playlist in a dialog (usePlaylistEditor): its name, and its pictures in
- * order, each moved up or down or taken out; a new one added as a picture or
- * as a URL downloaded anew each time. Saving is the page's.
+ * order, each moved up or down or taken out; new pictures added from files at
+ * once, or one at a time (a picture from a URL, downloaded anew each time). A
+ * picture is edited in the dialog of a scheduler picture (EntryModal), over
+ * this one: the picture, its URL and its rendering. Saving is the page's.
  */
 
 const draft = defineModel<PlaylistDraft>({ required: true })
@@ -25,7 +27,7 @@ const props = defineProps<{
   error: string
   busy: boolean
 }>()
-const emit = defineEmits<{ save: []; close: []; addPicture: [File]; addUrl: []; move: [number, -1 | 1]; drop: [number] }>()
+const emit = defineEmits<{ save: []; close: []; addPicture: [File]; addUrl: []; editPicture: [number]; move: [number, -1 | 1]; drop: [number] }>()
 
 const fileInput = ref<HTMLInputElement | null>(null)
 function pick(e: Event) {
@@ -36,6 +38,8 @@ function pick(e: Event) {
 
 /** A url entry's last download, if there is one. */
 const downloaded = (url: string) => props.urlPictures.find((u) => u.url === url.trim())?.fileId ?? null
+
+const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
 </script>
 
 <template>
@@ -48,7 +52,14 @@ const downloaded = (url: string) => props.urlPictures.find((u) => u.url === url.
         <span id="pl-pictures" class="pl-field__label">Pictures</span>
         <div class="pl-entries">
           <div v-for="(entry, i) in draft.entries" :key="entry.key" class="pl-entry">
-            <span class="pl-entry__thumb" :class="{ 'pl-entry__thumb--portrait': portrait }">
+            <button
+              type="button"
+              class="pl-entry__thumb"
+              :class="{ 'pl-entry__thumb--portrait': portrait }"
+              title="Edit picture"
+              aria-label="Edit picture"
+              @click="emit('editPicture', i)"
+            >
               <PreviewImage
                 v-if="entry.file || entry.image || downloaded(entry.url)"
                 :panel-id="panelId"
@@ -57,24 +68,17 @@ const downloaded = (url: string) => props.urlPictures.find((u) => u.url === url.
                 :options="layered(panelOptions, entry.options)"
                 :width="portrait ? 68 : 180"
               />
-            </span>
+            </button>
             <span class="pl-entry__fields">
-              <input
-                v-if="entry.type === 'url'"
-                v-model="entry.url"
-                class="pl-entry__url"
-                type="url"
-                required
-                placeholder="https://…"
-                aria-label="URL"
-              />
-              <span v-else class="pl-entry__name">{{ entry.file ? entry.file.name : 'Picture' }}</span>
+              <span class="pl-entry__name">{{ entry.type === 'url' ? entry.url || 'No URL yet' : entry.file ? entry.file.name : 'Picture' }}</span>
               <span class="pl-entry__sub">
                 {{ entry.type === 'url' ? 'From URL, downloaded anew each time' : entry.file ? 'Stored when the playlist is saved' : 'Picture' }}
                 · {{ i + 1 }} of {{ draft.entries.length }}
+                <template v-if="hasOwn(entry.options)"> · own rendering</template>
               </span>
             </span>
             <span class="pl-entry__moves">
+              <Button size="sm" icon="pencil" title="Edit picture" aria-label="Edit picture" @click="emit('editPicture', i)" />
               <Button size="sm" title="Move up" aria-label="Move up" :disabled="i === 0" @click="emit('move', i, -1)">↑</Button>
               <Button size="sm" title="Move down" aria-label="Move down" :disabled="i === draft.entries.length - 1" @click="emit('move', i, 1)">↓</Button>
               <Button size="sm" icon="x" title="Remove" aria-label="Remove" @click="emit('drop', i)" />
@@ -89,7 +93,7 @@ const downloaded = (url: string) => props.urlPictures.find((u) => u.url === url.
         </div>
       </div>
 
-      <Note>Saving starts the rotation over. New pictures are stored with the playlist.</Note>
+      <Note>Each picture's rendering goes over the panel's and over that of the scheduler entry showing the playlist. Saving starts the rotation over. New pictures are stored with the playlist.</Note>
       <p v-if="error" class="pl-form__error" role="alert">{{ error }}</p>
     </form>
     <template #footer>
@@ -138,6 +142,9 @@ const downloaded = (url: string) => props.urlPictures.find((u) => u.url === url.
 
 .pl-entry__thumb {
   display: block;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
   width: 90px;
   aspect-ratio: 16 / 9;
   overflow: hidden;
@@ -152,6 +159,11 @@ const downloaded = (url: string) => props.urlPictures.find((u) => u.url === url.
   :deep(img) {
     object-fit: cover;
   }
+
+  &:focus-visible {
+    outline: $border solid var(--accent);
+    outline-offset: 2px;
+  }
 }
 
 .pl-entry__fields {
@@ -164,17 +176,6 @@ const downloaded = (url: string) => props.urlPictures.find((u) => u.url === url.
   font-size: $fs-emphasis;
   font-weight: 900;
   overflow-wrap: anywhere;
-}
-
-.pl-entry__url {
-  font: inherit;
-  font-size: $fs-body;
-  font-weight: 700;
-  padding: $space-1 $space-2;
-  border: $border-thin solid var(--ink);
-  background: var(--card);
-  color: var(--ink);
-  min-width: 0;
 }
 
 .pl-entry__sub {

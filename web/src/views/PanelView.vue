@@ -272,8 +272,28 @@ onMounted(load)
           @close="lists.open.value = null"
           @add-picture="lists.addPicture"
           @add-url="lists.addUrl"
+          @edit-picture="lists.editPicture"
           @move="lists.move"
           @drop="lists.drop"
+        />
+
+        <EntryModal
+          v-if="lists.open.value && lists.picture.value"
+          v-model="lists.picture.value.draft"
+          for-playlist
+          :is-new="lists.picture.value.index === null"
+          :panel-id="props.id"
+          :images="[]"
+          :url-pictures="data.status.urlPictures"
+          :playlists="[]"
+          :panel-options="data.panel.options"
+          :portrait="portrait"
+          :other-now="false"
+          :problem="lists.pictureProblem.value"
+          error=""
+          :busy="false"
+          @save="lists.applyPicture"
+          @close="lists.picture.value = null"
         />
       </div>
 
