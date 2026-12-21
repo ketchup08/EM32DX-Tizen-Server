@@ -540,8 +540,6 @@ const batteryRows = [
         <Card flush>
           <template #header>
             <h2 class="card-title">Entries</h2>
-            <span class="spacer"></span>
-            <Hint>what shows when</Hint>
           </template>
 
           <div class="edit-strip">
@@ -574,8 +572,6 @@ const batteryRows = [
         <Card flush>
           <template #header>
             <h2 class="card-title">Playlists</h2>
-            <span class="spacer"></span>
-            <Hint>a playlist entry picks one</Hint>
           </template>
 
           <table class="pl-table">

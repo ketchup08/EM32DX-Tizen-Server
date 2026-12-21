@@ -174,7 +174,6 @@ onMounted(load)
         <Card flush class="scheduled">
           <template #header>
             <h2 class="card-title">Scheduled</h2>
-            <Hint>what shows when</Hint>
           </template>
 
           <div class="scheduled__strip">
@@ -410,7 +409,7 @@ onMounted(load)
   }
 }
 
-.card-title {
+.card-title, :deep(.card-title) {
   margin: 0;
   font-size: $fs-body;
   font-weight: 900;

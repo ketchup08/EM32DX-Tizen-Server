@@ -5,7 +5,6 @@ import PreviewImage from '../PreviewImage.vue'
 import Button from './Button.vue'
 import Card from './Card.vue'
 import Chip from './Chip.vue'
-import Hint from './Hint.vue'
 
 /*
  * A panel's playlists as a table (the Gallery's scheduler editor): one per
@@ -40,7 +39,6 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { d
   <Card flush>
     <template #header>
       <h2 class="card-title">Playlists</h2>
-      <Hint>a playlist entry picks one</Hint>
     </template>
 
     <table class="pl-table">
