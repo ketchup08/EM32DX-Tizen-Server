@@ -20,6 +20,7 @@ import InputField from '../components/brutalist/form/InputField.vue'
 import RenderOptionsFieldset from '../components/brutalist/form/RenderOptionsFieldset.vue'
 import SelectField from '../components/brutalist/form/SelectField.vue'
 import PreviewImage from '../components/PreviewImage.vue'
+import { usePageTitle } from '../composables/usePageTitle'
 import { usePanelActions } from '../composables/usePanelActions'
 import { usePlaylistEditor } from '../composables/usePlaylistEditor'
 import { usePlaylists } from '../composables/usePlaylists'
@@ -42,6 +43,7 @@ const { data, busy, error, notice, load, run, wake, showNow, editing, form, form
 const { playlists, load: loadPlaylists } = usePlaylists(() => props.id, data)
 const schedule = useScheduleEditor(() => props.id, data, run, playlists)
 const lists = usePlaylistEditor(() => props.id, data, playlists, loadPlaylists, run)
+usePageTitle(() => data.value?.panel.name)
 
 const portrait = computed(() => !!data.value && isPortrait(data.value))
 const status = computed(() => (data.value ? panelStatus(data.value) : null))
