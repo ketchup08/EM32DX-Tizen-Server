@@ -2,17 +2,18 @@
 /*
  * A picture waiting for the panel: a small screen pinned to the stage's
  * bottom right corner (PanelScreen's #overlay), over the picture still on
- * it, with "Pending" over it. Without a picture (the slot left empty) only
- * the word.
+ * it, with "Pending" over it. With `bare` (or no slot) only the word: a
+ * slot whose content is switched off with v-if is still a slot, so the
+ * caller says so rather than the box guessing from $slots.
  */
-const props = withDefaults(defineProps<{ portrait?: boolean; label?: string }>(), { portrait: false, label: 'Pending' })
+const props = withDefaults(defineProps<{ portrait?: boolean; label?: string; bare?: boolean }>(), { portrait: false, label: 'Pending', bare: false })
 defineSlots<{ default?: unknown }>()
 </script>
 
 <template>
-  <div class="pending" :class="{ 'pending--portrait': props.portrait, 'pending--bare': !$slots.default }">
+  <div class="pending" :class="{ 'pending--portrait': props.portrait, 'pending--bare': props.bare || !$slots.default }">
     <span class="pending__label">{{ props.label }}</span>
-    <div v-if="$slots.default" class="pending__screen">
+    <div v-if="!props.bare && $slots.default" class="pending__screen">
       <slot />
     </div>
   </div>

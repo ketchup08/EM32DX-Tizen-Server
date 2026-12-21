@@ -25,7 +25,7 @@ import { usePlaylistEditor } from '../composables/usePlaylistEditor'
 import { usePlaylists } from '../composables/usePlaylists'
 import { useScheduleEditor } from '../composables/useScheduleEditor'
 import { batteryFigures } from '../panel-battery'
-import { onScreen, roomLuxIn, samePicture, screenPictures, SHOWN_FROM, showingOptions } from '../panel-showing'
+import { onScreen, roomLuxIn, screenPictures, SHOWN_FROM, showingOptions } from '../panel-showing'
 import { panelStatus } from '../panel-status'
 import { TYPE_CHIPS, whenOf } from '../scheduler-entries'
 import { showRaw } from '../render-options'
@@ -48,8 +48,6 @@ const status = computed(() => (data.value ? panelStatus(data.value) : null))
 const options = computed(() => (data.value ? showingOptions(data.value) : {}))
 /** The picture on the screen, and the one pending for it (a scheduler change's, or one the panel does not have yet). */
 const pictures = computed(() => (data.value ? screenPictures(data.value) : null))
-/** The pending picture is the one drawn large (what is on the screen is not known): the box only says so. */
-const pendingBare = computed(() => !!pictures.value?.pending && samePicture(pictures.value.pending, pictures.value.current))
 const roomLux = computed(() => roomLuxIn(options.value))
 const battery = computed(() => data.value?.status.battery ?? null)
 const standby = computed({
@@ -119,10 +117,10 @@ onMounted(load)
           <PanelScreen v-if="pictures" class="current__screen" :portrait="portrait">
             <PreviewImage :key="props.id" :panel-id="props.id" :image="pictures.current.fileId" :options="pictures.current.options" :width="portrait ? 576 : 1024" />
             <template v-if="pictures.pending" #overlay>
-              <PendingBox :portrait="portrait" :title="`${pictures.pending.title || 'The new picture'}: shown from the panel's next wake`">
+              <PendingBox :portrait="portrait" :bare="pictures.bare" :title="`${pictures.pending.title || 'The new picture'}: shown from the panel's next wake`">
                 <PreviewImage
-                  v-if="!pendingBare"
-                  :key="props.id"
+                  v-if="!pictures.bare"
+                  :key="`${props.id}-pending`"
                   :panel-id="props.id"
                   :image="pictures.pending.fileId"
                   :options="pictures.pending.options"
