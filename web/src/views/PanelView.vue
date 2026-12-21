@@ -13,6 +13,7 @@ import StatusLed from '../components/brutalist/StatusLed.vue'
 import PendingBox from '../components/brutalist/PendingBox.vue'
 import EntryModal from '../components/brutalist/EntryModal.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
+import Fieldset from '../components/brutalist/form/Fieldset.vue'
 import InputField from '../components/brutalist/form/InputField.vue'
 import RenderOptionsFieldset from '../components/brutalist/form/RenderOptionsFieldset.vue'
 import SelectField from '../components/brutalist/form/SelectField.vue'
@@ -33,7 +34,7 @@ import { showRaw } from '../render-options'
  */
 
 const props = defineProps<{ id: string }>()
-const { data, busy, error, notice, load, run, wake, showNow, editing, form, formLift, edit, save } = usePanelActions(() => props.id)
+const { data, busy, error, notice, load, run, wake, showNow, editing, form, formLift, edit, save, certsPresent, install } = usePanelActions(() => props.id)
 const schedule = useScheduleEditor(() => props.id, data, run)
 
 const portrait = computed(() => !!data.value && isPortrait(data.value))
@@ -272,6 +273,22 @@ onMounted(load)
           :disabled="busy || !data.panel.pinSet"
           :footer="data.panel.pinSet ? 'Set over MDC: the panel has to be awake, or have its MAC known to be woken.' : 'Set over MDC: needs the PIN.'"
         />
+        <Fieldset legend="App">
+          <p class="app-line">
+            <template v-if="data.status.state.active">Running build {{ data.status.state.build ?? '?' }}</template>
+            <template v-else>Not heard from yet</template>
+            <template v-if="data.status.package"> · package {{ data.status.package.version }}</template>
+          </p>
+          <span>
+            <Button icon="upload" :disabled="busy || !certsPresent || !data.panel.pinSet" @click="install">Install &amp; start app</Button>
+          </span>
+          <Note v-if="certsPresent === false">Generate the signing certificates on the <RouterLink to="/certificates">Certificates</RouterLink> page first.</Note>
+          <Note v-else-if="!data.panel.pinSet">Installing goes over MDC: set the PIN and save first.</Note>
+          <Note>
+            Points the panel's launcher at its app and starts it, with the saved address and PIN. A panel asleep on battery does not answer: wake it with its
+            button first.
+          </Note>
+        </Fieldset>
         <RenderOptionsFieldset v-model="form.options" level="panel" :footers="liftFooters" :disabled="busy" />
         <Note>
           Light at the panel: how bright the room is where the panel hangs, in lux. Hold your phone next to the panel and read it off a light meter app. E-paper
@@ -282,6 +299,7 @@ onMounted(load)
         <p v-if="error" class="callout callout--bad" role="alert">
           {{ error }}
         </p>
+        <p v-else-if="notice" class="callout" role="status">{{ notice }}</p>
       </form>
       <template #footer>
         <Button variant="primary" type="submit" form="edit-panel-form" :disabled="busy">Save</Button>
@@ -435,6 +453,12 @@ onMounted(load)
 // The missing lux reads as a notice, not small print (over Note's muted).
 .current .current__lux {
   color: var(--ink);
+}
+
+.app-line {
+  margin: 0;
+  font-size: $fs-body;
+  font-weight: 800;
 }
 
 .edit-form {
