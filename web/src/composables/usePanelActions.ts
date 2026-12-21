@@ -6,7 +6,7 @@ import { usePanels } from '../panels'
 
 /*
  * What a panel's page does to the panel: wake it, set the now picture, edit
- * it. One action at a time (`busy`); each says how it went (`notice` or
+ * it, install its app. One action at a time (`busy`); each says how it went (`notice` or
  * `error`) and then loads the panel again into the store (panels.ts), which
  * every view reads.
  */
@@ -70,9 +70,21 @@ export function usePanelActions(id: MaybeRefOrGetter<string>) {
   /** The lift the light typed gives: 0, none. */
   const formLift = computed(() => liftForLux((valueAt(form.options, 'lift.roomLux') as number | null | undefined) ?? null))
 
+  /** Whether the signing certificates are there, which installing needs (asked when the dialog opens; null: not known). */
+  const certsPresent = ref<boolean | null>(null)
+
+  /** Points the panel's launcher at its app over MDC and starts it: with the stored address and PIN. */
+  function install() {
+    return run(() => api.install(panelId.value), 'The panel was pointed at the app and started it.')
+  }
+
   function edit() {
     const p = data.value?.panel
     if (!p) return
+    api
+      .certificates()
+      .then((c) => (certsPresent.value = c.present))
+      .catch(() => (certsPresent.value = null))
     Object.assign(form, {
       name: p.name,
       host: p.host,
@@ -111,5 +123,5 @@ export function usePanelActions(id: MaybeRefOrGetter<string>) {
     if (saved) editing.value = false
   }
 
-  return { data, busy, error, notice, load, run, wake, showNow, editing, form, formLift, edit, save }
+  return { data, busy, error, notice, load, run, wake, showNow, editing, form, formLift, edit, save, certsPresent, install }
 }
