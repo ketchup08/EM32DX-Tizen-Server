@@ -24,6 +24,7 @@ import { usePageTitle } from '../composables/usePageTitle'
 import { usePanelActions } from '../composables/usePanelActions'
 import { usePlaylistEditor } from '../composables/usePlaylistEditor'
 import { usePlaylists } from '../composables/usePlaylists'
+import { useStatusFavicon } from '../composables/useStatusFavicon'
 import { useScheduleEditor } from '../composables/useScheduleEditor'
 import { batteryFigures } from '../panel-battery'
 import { onScreen, roomLuxIn, screenPictures, SHOWN_FROM, showingOptions } from '../panel-showing'
@@ -47,6 +48,7 @@ usePageTitle(() => data.value?.panel.name)
 
 const portrait = computed(() => !!data.value && isPortrait(data.value))
 const status = computed(() => (data.value ? panelStatus(data.value) : null))
+useStatusFavicon(() => status.value?.kind)
 const options = computed(() => (data.value ? showingOptions(data.value) : {}))
 /** The picture on the screen, and the one pending for it (a scheduler change's, or one the panel does not have yet). */
 const pictures = computed(() => (data.value ? screenPictures(data.value) : null))
