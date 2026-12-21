@@ -10,7 +10,7 @@ import RenderOptionInput from './RenderOptionInput.vue'
  * The render options of one level, in the brutalist form (the brutalist
  * RenderOptionsForm). Built from what the server says they are
  * (GET /api/render-options): the main ones in the fieldset, the advanced ones
- * behind "Advanced" (closed, one per row), those for the API only not at all. The model holds only
+ * behind "Advanced" (closed); one field per row, full width, those for the API only not at all. The model holds only
  * what is set here; an empty field falls back to what is below (`below`) or
  * the default. `footers` puts a line under an option, by its key (e.g. the
  * lift a lux value gives).
@@ -47,7 +47,7 @@ const set = (o: RenderOptionInfo, value: unknown) => (values.value = withValue(v
       />
     </div>
     <Details v-if="advanced.length" summary="Advanced">
-      <div class="options options--rows">
+      <div class="options">
         <RenderOptionInput
           v-for="o in advanced"
           :key="o.key"
@@ -68,11 +68,14 @@ const set = (o: RenderOptionInfo, value: unknown) => (values.value = withValue(v
 
 .options {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: $space-3;
+}
 
-  &--rows {
-    grid-template-columns: minmax(0, 1fr);
-  }
+// Every field the fieldset's full width.
+.options :deep(input),
+.options :deep(select) {
+  width: 100%;
+  box-sizing: border-box;
 }
 </style>

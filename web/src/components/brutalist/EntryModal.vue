@@ -16,7 +16,7 @@ import SelectField from './form/SelectField.vue'
  * One scheduler entry in a dialog (scheduler-entries.ts): its type, its
  * picture (a stored one kept, or a new one sent with it), URL or playlist,
  * when it comes (a time on some days, or cron), and how its picture is shown
- * over the panel's options. The draft is edited in place; saving is the
+ * over the panel's options; beside it the picture as shown, as it is typed. The draft is edited in place; saving is the
  * page's (useScheduleEditor).
  */
 
@@ -46,6 +46,22 @@ const showsPicture = computed(() => draft.value.type === 'image' || draft.value.
 const stored = computed(() => (draft.value.picture.image ? (props.images.find((i) => i.fileId === draft.value.picture.image) ?? null) : null))
 const downloaded = computed(() => props.urlPictures.find((p) => p.url === draft.value.url.trim()) ?? null)
 const options = computed(() => layered(props.panelOptions, draft.value.picture.options))
+
+/**
+ * The picture as the entry shows it, with its options as they are typed: a
+ * new or stored picture, a url's last download; null when there is none (a
+ * playlist's changes each time, a wake shows nothing).
+ */
+const preview = computed<{ image: string | null; file: File | null; caption?: string } | null>(() => {
+  const d = draft.value
+  if (d.type === 'image' || d.type === 'now') {
+    if (d.picture.file) return { image: null, file: d.picture.file }
+    if (stored.value) return { image: stored.value.fileId, file: null }
+    return null
+  }
+  if (d.type === 'url' && downloaded.value) return { image: downloaded.value.fileId, file: null, caption: `Last downloaded ${new Date(downloaded.value.fetchedAt).toLocaleString()}` }
+  return null
+})
 
 const playlistChoices = computed(() => [
   { value: '', label: props.playlists[0] ? `The first (${props.playlists[0].name})` : 'The first playlist (none yet)' },
@@ -83,21 +99,12 @@ function asCron(on: boolean) {
 </script>
 
 <template>
-  <Modal :title="isNew ? 'New entry' : 'Edit entry'" @close="emit('close')">
+  <Modal :title="isNew ? 'New entry' : 'Edit entry'" bare-aside @close="emit('close')">
     <form id="entry-form" class="entry-form" @submit.prevent="emit('save')">
       <SelectField v-model="type" label="Type" :options="types" :footer="otherNow ? 'There is a now entry already: only one can be.' : undefined" />
 
       <Field v-if="showsPicture" label="Picture">
         <span class="entry-form__picture">
-          <span v-if="draft.picture.file || stored" class="entry-form__thumb" :class="{ 'entry-form__thumb--portrait': portrait }">
-            <PreviewImage
-              :panel-id="panelId"
-              :image="draft.picture.file ? null : draft.picture.image"
-              :file="draft.picture.file"
-              :options="options"
-              :width="portrait ? 144 : 320"
-            />
-          </span>
           <span class="entry-form__name">
             {{ draft.picture.file ? draft.picture.file.name : stored ? stored.title || 'Picture' : 'No picture yet' }}
             <small v-if="draft.picture.file">stored when the entry is saved</small>
@@ -109,14 +116,6 @@ function asCron(on: boolean) {
 
       <template v-if="draft.type === 'url'">
         <InputField v-model="draft.url" label="URL" placeholder="https://…" footer="The picture is downloaded anew each time the entry comes." />
-        <Field v-if="downloaded" label="Last downloaded">
-          <span class="entry-form__picture">
-            <span class="entry-form__thumb" :class="{ 'entry-form__thumb--portrait': portrait }">
-              <PreviewImage :panel-id="panelId" :image="downloaded.fileId" :options="options" :width="portrait ? 144 : 320" />
-            </span>
-            <span class="entry-form__name"><small>{{ new Date(downloaded.fetchedAt).toLocaleString() }}</small></span>
-          </span>
-        </Field>
       </template>
 
       <SelectField
@@ -152,10 +151,21 @@ function asCron(on: boolean) {
       </Field>
       <Note v-else>Shown from the panel's next wake until the next picture entry.</Note>
 
-      <RenderOptionsFieldset v-if="draft.type !== 'wake'" v-model="draft.picture.options" level="entry" legend="How it is shown" :below="[panelOptions]" />
+      <RenderOptionsFieldset
+        v-if="draft.type !== 'wake' && draft.type !== 'playlist'"
+        v-model="draft.picture.options"
+        level="entry"
+        :below="[panelOptions]"
+      />
 
       <p v-if="error" class="entry-form__error" role="alert">{{ error }}</p>
     </form>
+    <template v-if="preview" #aside>
+      <span class="entry-preview" :class="{ 'entry-preview--portrait': portrait }">
+        <PreviewImage :panel-id="panelId" :image="preview.image" :file="preview.file" :options="options" :width="portrait ? 576 : 1024" />
+      </span>
+      <p v-if="preview.caption" class="entry-preview__caption">{{ preview.caption }}</p>
+    </template>
     <template #footer>
       <Button variant="primary" type="submit" form="entry-form" :disabled="busy || !!problem" :title="problem ?? undefined">
         {{ isNew ? 'Add entry' : 'Save entry' }}
@@ -181,19 +191,6 @@ function asCron(on: boolean) {
   min-width: 0;
 }
 
-.entry-form__thumb {
-  flex: none;
-  width: 160px;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  border: $border solid var(--ink);
-  background: var(--thumb-a);
-
-  &--portrait {
-    width: 54px;
-    aspect-ratio: 9 / 16;
-  }
-}
 
 .entry-form__name {
   flex: 1;
@@ -261,6 +258,37 @@ function asCron(on: boolean) {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
+}
+
+// The picture alone, in the panel's shape, hung beside the dialog on the scrim.
+.entry-preview {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: $border solid var(--ink);
+  box-shadow: $shadow $shadow 0 var(--ink);
+  background: var(--thumb-a);
+
+  &--portrait {
+    width: auto;
+    height: min(70vh, 520px);
+    aspect-ratio: 9 / 16;
+    align-self: center;
+  }
+
+  :deep(img) {
+    object-fit: cover;
+  }
+}
+
+// On the dark scrim: light text.
+.entry-preview__caption {
+  margin: 0;
+  font-size: $fs-micro;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.8);
+  overflow-wrap: anywhere;
 }
 
 .entry-form__error {
