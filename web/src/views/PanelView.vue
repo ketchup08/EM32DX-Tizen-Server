@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { describeOptions, isPortrait, LIFT_GONE, ROTATION_LABELS, SETTABLE_ROTATIONS, type SettableRotation, when } from '../api'
 import BatteryCard from '../components/brutalist/BatteryCard.vue'
 import Button from '../components/brutalist/Button.vue'
+import UploadButton from '../components/brutalist/UploadButton.vue'
 import Card from '../components/brutalist/Card.vue'
 import Header from '../components/brutalist/Header.vue'
 import Hint from '../components/brutalist/Hint.vue'
@@ -161,7 +162,7 @@ onMounted(load)
           </div>
 
           <div class="current__actions">
-            <Button variant="primary" icon="upload" :disabled="busy" @click="uploadInput?.click()">Upload image</Button>
+            <UploadButton :installed="!!data.status.state.installedAt" :disabled="busy" @upload="uploadInput?.click()" @install="install" />
             <label class="toggle" title="Graded for the panel's inks, with the room's lift: as the panel gets it, for checking">
               <input v-model="showRaw" type="checkbox" /> Show raw
             </label>

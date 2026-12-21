@@ -64,6 +64,7 @@ async function add() {
 }
 
 // ---- A card's "Upload image": the picture becomes the scheduler's now entry, as on the panel's page.
+// ("Install app" in its place while the app is not installed.)
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploadFor = ref<PanelWithStatus | null>(null)
 const uploading = ref<string | null>(null)
@@ -86,6 +87,22 @@ async function upload(e: Event) {
     await api.addEntry(p.panel.id, { type: 'now' }, file)
     await refresh(p.panel.id)
     notice.value = `Picture set on ${p.panel.name}: it shows from the panel's next wake until the next picture entry.`
+  } catch (err) {
+    ownError.value = (err as Error).message
+  } finally {
+    uploading.value = null
+  }
+}
+
+/** Points the panel's launcher at its app over MDC and starts it, as on the panel's page. */
+async function install(p: PanelWithStatus) {
+  uploading.value = p.panel.id
+  ownError.value = ''
+  notice.value = ''
+  try {
+    await api.install(p.panel.id)
+    await refresh(p.panel.id)
+    notice.value = `${p.panel.name} was pointed at the app and started it.`
   } catch (err) {
     ownError.value = (err as Error).message
   } finally {
@@ -159,7 +176,9 @@ const subheader = computed(() => {
       :href="`#/panels/${p.panel.id}`"
       :busy="uploading === p.panel.id"
       :portrait="isPortrait(p)"
+      :installed="!!p.status.state.installedAt"
       @upload="pickUpload(p)"
+      @install="install(p)"
     />
   </div>
 

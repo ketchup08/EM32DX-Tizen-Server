@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Badge from './Badge.vue'
 import Bar from './Bar.vue'
-import Button from './Button.vue'
+import UploadButton from './UploadButton.vue'
 import PanelScreen from './PanelScreen.vue'
 import StatusLed from './StatusLed.vue'
 import type { PanelStatusKind } from '../../panel-status'
@@ -25,14 +25,16 @@ interface Props {
   nextWhat?: string
   /** Where "Open panel" goes. */
   href?: string
-  /** The upload is under way: the button waits. */
+  /** The upload or install is under way: the button waits. */
   busy?: boolean
+  /** The panel's app was installed; if not, the button installs it instead of uploading. */
+  installed?: boolean
   /** The screen stands upright: shown as a tall panel on the wall. */
   portrait?: boolean
 }
 
-const props = withDefaults(defineProps<Props>(), { href: '#', nextAt: '—' })
-defineEmits<{ upload: [] }>()
+const props = withDefaults(defineProps<Props>(), { href: '#', nextAt: '—', installed: true })
+defineEmits<{ upload: []; install: [] }>()
 
 </script>
 
@@ -64,7 +66,7 @@ defineEmits<{ upload: [] }>()
         </div>
       </div>
       <div class="panel-card__actions">
-        <Button variant="primary" size="sm" icon="upload" :disabled="props.busy" @click="$emit('upload')">Upload image</Button>
+        <UploadButton size="sm" :installed="props.installed" :disabled="props.busy" @upload="$emit('upload')" @install="$emit('install')" />
         <a class="panel-card__link" :href="props.href">Open panel →</a>
       </div>
     </div>

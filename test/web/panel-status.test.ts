@@ -45,7 +45,7 @@ describe('panelStatus', () => {
   it('pending: asleep with a scheduler change it does not have', () => {
     const deep = panelStatus(panel({ asleep: true, standby: false, wakeAt: IN_AN_HOUR }, { schedulerPending: true }), NOW)
     expect(deep).toMatchObject({ kind: 'pending', label: 'Pending' })
-    expect(deep.detail).toMatch(/^New schedule at \S+ or button$/)
+    expect(deep.detail).toMatch(/^New schedule at \S+ or on button press$/)
     expect(panelStatus(panel({ asleep: true, wakeAt: IN_AN_HOUR }, { schedulerPending: true }), NOW).detail).toBe('New schedule when it wakes')
   })
 

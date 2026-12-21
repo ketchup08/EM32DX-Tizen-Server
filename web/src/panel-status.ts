@@ -71,7 +71,7 @@ export function panelStatus({ status }: PanelWithStatus, at: number = now.value)
         kind: 'pending',
         label: 'Pending',
         line: wake ? `pending · ${wake}` : 'pending',
-        detail: deep ? `New schedule at ${wake ?? 'next wake'} or button` : 'New schedule when it wakes',
+        detail: deep ? `New schedule at ${wake ?? 'next wake'} or on button press` : 'New schedule when it wakes',
       }
     }
     if (deep) {

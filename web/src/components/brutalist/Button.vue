@@ -2,7 +2,7 @@
 import Icon from './Icon.vue'
 
 interface Props {
-  variant?: 'default' | 'primary' | 'add'
+  variant?: 'default' | 'primary' | 'add' | 'danger'
   size?: 'md' | 'sm'
   icon?: string
   disabled?: boolean
@@ -35,6 +35,7 @@ const props = withDefaults(defineProps<Props>(), {
 </template>
 
 <style lang="scss" scoped>
+@use 'sass:map';
 @use '../../styles/brutalist/_variables' as *;
 
 .btn {
@@ -69,6 +70,11 @@ const props = withDefaults(defineProps<Props>(), {
 .btn--add {
   background: var(--accent);
   color: var(--accent-ink);
+}
+
+.btn--danger {
+  background: map.get($status, red);
+  color: #fff;
 }
 
 .btn--dashed {
