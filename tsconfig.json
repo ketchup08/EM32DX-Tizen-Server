@@ -9,5 +9,7 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src", "test", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src", "test", "vite.config.ts", "vitest.config.ts"],
+  // The web UI's tests import its modules (bundler resolution): checked with web/tsconfig.json.
+  "exclude": ["test/web"]
 }
