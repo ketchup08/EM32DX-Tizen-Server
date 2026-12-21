@@ -12,6 +12,8 @@ import PanelScreen from '../components/brutalist/PanelScreen.vue'
 import StatusLed from '../components/brutalist/StatusLed.vue'
 import PendingBox from '../components/brutalist/PendingBox.vue'
 import EntryModal from '../components/brutalist/EntryModal.vue'
+import PlaylistModal from '../components/brutalist/PlaylistModal.vue'
+import PlaylistsCard from '../components/brutalist/PlaylistsCard.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
 import Fieldset from '../components/brutalist/form/Fieldset.vue'
 import InputField from '../components/brutalist/form/InputField.vue'
@@ -19,6 +21,8 @@ import RenderOptionsFieldset from '../components/brutalist/form/RenderOptionsFie
 import SelectField from '../components/brutalist/form/SelectField.vue'
 import PreviewImage from '../components/PreviewImage.vue'
 import { usePanelActions } from '../composables/usePanelActions'
+import { usePlaylistEditor } from '../composables/usePlaylistEditor'
+import { usePlaylists } from '../composables/usePlaylists'
 import { useScheduleEditor } from '../composables/useScheduleEditor'
 import { batteryFigures } from '../panel-battery'
 import { onScreen, roomLuxIn, samePicture, screenPictures, SHOWN_FROM, showingOptions } from '../panel-showing'
@@ -35,7 +39,9 @@ import { showRaw } from '../render-options'
 
 const props = defineProps<{ id: string }>()
 const { data, busy, error, notice, load, run, wake, showNow, editing, form, formLift, edit, save, certsPresent, install } = usePanelActions(() => props.id)
-const schedule = useScheduleEditor(() => props.id, data, run)
+const { playlists, load: loadPlaylists } = usePlaylists(() => props.id, data)
+const schedule = useScheduleEditor(() => props.id, data, run, playlists)
+const lists = usePlaylistEditor(() => props.id, data, playlists, loadPlaylists, run)
 
 const portrait = computed(() => !!data.value && isPortrait(data.value))
 const status = computed(() => (data.value ? panelStatus(data.value) : null))
@@ -84,7 +90,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div v-if="error && !editing && !schedule.open.value" class="callout callout--bad" role="alert">{{ error }}</div>
+  <div v-if="error && !editing && !schedule.open.value && !lists.open.value" class="callout callout--bad" role="alert">{{ error }}</div>
   <div v-if="notice" class="callout" role="status">{{ notice }}</div>
 
   <template v-if="data">
@@ -225,7 +231,7 @@ onMounted(load)
           :panel-id="props.id"
           :images="data.status.schedulerImages"
           :url-pictures="data.status.urlPictures"
-          :playlists="schedule.playlists.value"
+          :playlists="playlists"
           :panel-options="data.panel.options"
           :portrait="portrait"
           :other-now="schedule.otherNow.value"
@@ -234,6 +240,38 @@ onMounted(load)
           :busy="busy"
           @save="schedule.save"
           @close="schedule.open.value = null"
+        />
+
+        <PlaylistsCard
+          v-model:new-name="lists.newName.value"
+          :panel-id="props.id"
+          :playlists="playlists"
+          :url-pictures="data.status.urlPictures"
+          :panel-options="data.panel.options"
+          :portrait="portrait"
+          :busy="busy"
+          :shown-by="lists.shownBy"
+          @edit="lists.edit"
+          @remove="lists.remove"
+          @create="lists.create"
+        />
+
+        <PlaylistModal
+          v-if="lists.open.value"
+          v-model="lists.open.value"
+          :panel-id="props.id"
+          :url-pictures="data.status.urlPictures"
+          :panel-options="data.panel.options"
+          :portrait="portrait"
+          :problem="lists.problem.value"
+          :error="error"
+          :busy="busy"
+          @save="lists.save"
+          @close="lists.open.value = null"
+          @add-picture="lists.addPicture"
+          @add-url="lists.addUrl"
+          @move="lists.move"
+          @drop="lists.drop"
         />
       </div>
 

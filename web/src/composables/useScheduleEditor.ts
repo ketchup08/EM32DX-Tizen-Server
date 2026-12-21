@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, type ComputedRef, type Ref } from 'vue'
 import { api, type PanelWithStatus, type Playlist, type RenderOptions, type SchedulerEntry, type SchedulerInput } from '../api'
 import { onScreen } from '../panel-showing'
 import { layered } from '../render-options'
@@ -15,33 +15,17 @@ export function useScheduleEditor(
   panelId: () => string,
   data: ComputedRef<PanelWithStatus | null>,
   run: (what: () => Promise<unknown>, done?: string) => Promise<boolean>,
+  /** The panel's playlists (usePlaylists): what a playlist entry picks, and its thumbnail. */
+  playlists: ComputedRef<Playlist[]>,
 ) {
   /** The entry open in the dialog: its id (null: a new one) and the draft. */
   const open = ref<{ id: number | null; draft: Draft } | null>(null) as Ref<{ id: number | null; draft: Draft } | null>
   /** What the draft is missing before it can be saved. */
   const problem = computed(() => (open.value ? draftProblem(open.value.draft, stored) : null))
-  /** The panel's playlists: what a playlist entry picks from, and the picture it brings next (its thumbnail). Only ever this panel's. */
-  const loaded = ref<{ panelId: string; list: Playlist[] } | null>(null)
-  const playlists = computed(() => (loaded.value?.panelId === panelId() ? loaded.value.list : []))
-
   const stored = (fileId: string) => !!data.value?.status.schedulerImages.some((i) => i.fileId === fileId)
   const entries = () => data.value?.status.scheduler.entries ?? []
   /** There is a now entry other than the one open. */
   const otherNow = computed(() => entries().some((e) => e.type === 'now' && e.id !== open.value?.id))
-
-  function loadPlaylists() {
-    const id = panelId()
-    api
-      .playlists(id, 1)
-      .then((list) => (loaded.value = { panelId: id, list }))
-      .catch(() => (loaded.value = { panelId: id, list: [] }))
-  }
-  // Again when a picture was taken or the scheduler changed: a playlist's next picture moves on.
-  watch(
-    () => data.value && [panelId(), data.value.status.state.shown, JSON.stringify(data.value.status.scheduler)].join('|'),
-    (key) => key && loadPlaylists(),
-    { immediate: true },
-  )
 
   /** The time, a minute at a time: the order moves on as entries come. */
   const minute = ref(Date.now())
