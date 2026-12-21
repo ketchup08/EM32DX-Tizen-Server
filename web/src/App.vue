@@ -26,18 +26,18 @@ const navItems: NavItem[] = [
 /** Only the page itself: on a panel's page the panel row is highlighted instead. */
 const activeNav = computed(() => (route.name === 'home' || route.name === 'certificates' ? route.name : undefined))
 
-const panelId = computed(() => (route.name === 'panel' ? String(route.params.id) : null))
+const panelId = computed(() => (route.meta.panel ? String(route.params.id) : null))
 
 const crumb = computed(() => {
+  if (panelId.value) {
+    const p = panels.value.find((p) => p.panel.id === panelId.value)
+    return `Home / ${p?.panel.name ?? '…'}`
+  }
   switch (route.name) {
     case 'certificates':
       return 'Certificates'
     case 'about':
       return 'About'
-    case 'panel': {
-      const p = panels.value.find((p) => p.panel.id === panelId.value)
-      return `Home / ${p?.panel.name ?? '…'}`
-    }
     default:
       return 'Home'
   }

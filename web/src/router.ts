@@ -6,8 +6,13 @@ declare module 'vue-router' {
   interface RouteMeta {
     /** The page's part of the tab title; a page can refine it with usePageTitle. */
     title?: string
+    /** A panel's page, or one of its dialogs (the panel's id in params.id). */
+    panel?: boolean
   }
 }
+
+/** A panel's dialog: a child route of its page that draws nothing itself; the page opens the dialog the route names (usePanelDialogs). */
+const dialog = { render: () => null }
 
 export const router = createRouter({
   history: createWebHashHistory(),
@@ -15,7 +20,20 @@ export const router = createRouter({
     // Home is the panels list.
     { path: '/', name: 'home', component: HomeView, meta: { title: 'Panels' } },
     { path: '/panels', redirect: '/' },
-    { path: '/panels/:id', name: 'panel', component: () => import('./views/PanelView.vue'), props: true, meta: { title: 'Panel' } },
+    {
+      path: '/panels/:id',
+      component: () => import('./views/PanelView.vue'),
+      // Only the panel's id: the dialogs' params are read from the route (usePanelDialogs).
+      props: (to) => ({ id: String(to.params.id) }),
+      meta: { title: 'Panel', panel: true },
+      children: [
+        { path: '', name: 'panel', component: dialog },
+        { path: 'settings', name: 'panel-settings', component: dialog },
+        { path: 'entries/new/:type(image|url|playlist|wake|now)', name: 'panel-entry-new', component: dialog },
+        { path: 'entries/:entryId(\\d+)', name: 'panel-entry', component: dialog },
+        { path: 'playlists/:playlistId(\\d+)', name: 'panel-playlist', component: dialog },
+      ],
+    },
     { path: '/certificates', name: 'certificates', component: () => import('./views/CertificatesView.vue'), meta: { title: 'Certificates' } },
     { path: '/about', name: 'about', component: () => import('./views/AboutView.vue'), meta: { title: 'About' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },

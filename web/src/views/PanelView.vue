@@ -23,6 +23,7 @@ import SelectField from '../components/brutalist/form/SelectField.vue'
 import PreviewImage from '../components/PreviewImage.vue'
 import { usePageTitle } from '../composables/usePageTitle'
 import { usePanelActions } from '../composables/usePanelActions'
+import { usePanelDialogs } from '../composables/usePanelDialogs'
 import { usePlaylistEditor } from '../composables/usePlaylistEditor'
 import { usePlaylists } from '../composables/usePlaylists'
 import { useStatusFavicon } from '../composables/useStatusFavicon'
@@ -35,7 +36,8 @@ import { showRaw } from '../render-options'
 
 /*
  * A panel's page, in the brutalist design: the current image, the scheduler
- * (edited right in its list), and the battery. The logic lives in
+ * (edited right in its list), and the battery. Its dialogs are on routes of
+ * their own (usePanelDialogs). The logic lives in
  * usePanelActions (what the page does), panel-showing, panel-battery and
  * panel-status (what it shows); here it is only wired to the template.
  */
@@ -45,6 +47,7 @@ const { data, busy, error, notice, load, run, wake, showNow, editing, form, form
 const { playlists, load: loadPlaylists } = usePlaylists(() => props.id, data)
 const schedule = useScheduleEditor(() => props.id, data, run, playlists)
 const lists = usePlaylistEditor(() => props.id, data, playlists, loadPlaylists, run)
+usePanelDialogs(() => props.id, data, playlists, { editing, form, edit }, schedule, lists)
 usePageTitle(() => data.value?.panel.name)
 
 const portrait = computed(() => !!data.value && isPortrait(data.value))
