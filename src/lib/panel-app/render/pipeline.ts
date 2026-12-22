@@ -65,7 +65,6 @@ export interface Task<O extends Options = Options, V = ValuesOf<O>> {
   targets: readonly Target[]
   options: O
   variants?: Readonly<Record<string, AnyTask>>
-  /** A choice's `type` value that is no variant (the layout's `auto`): which variant the picture gets. */
   auto?: Auto
   apply(render: Render, values: V): void | Promise<void>
 }
