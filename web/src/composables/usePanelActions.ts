@@ -2,34 +2,27 @@ import { computed, reactive, ref, toRaw, toValue, type MaybeRefOrGetter } from '
 import { api, liftForLux, ROTATION_LABELS, SETTABLE_ROTATIONS, type RenderOptions, type SettableRotation } from '../api'
 import { canonical } from '../../../src/lib/canonical'
 import { valueAt } from '../render-options'
-import { usePanels } from '../panels'
+import { useStore } from '../store'
 
 /*
  * What a panel's page does to the panel: wake it, set the now picture, edit
- * it, install its app. One action at a time (`busy`); each says how it went (`notice` or
- * `error`) and then loads the panel again into the store (panels.ts), which
- * every view reads.
+ * it, install its app. One action at a time (`busy`); each says how it went
+ * (`notice` or `error`). What it changed comes back over the WebSocket into
+ * the store (store.ts), which every view reads.
  */
 export function usePanelActions(id: MaybeRefOrGetter<string>) {
-  const store = usePanels()
+  const store = useStore()
   const panelId = computed(() => toValue(id))
 
   /** The panel with its status, from the store, kept up to date live. */
-  const data = computed(() => store.panels.value.find((p) => p.panel.id === panelId.value) ?? null)
+  const data = store.panel(() => panelId.value)
+  /** Everything is loaded and there is no such panel (removed, or a wrong link). */
+  const missing = computed(() => store.loaded.value && !data.value)
   const busy = ref(false)
   const error = ref('')
   const notice = ref('')
 
-  /** Loads the panel again; an error is shown, not thrown. */
-  async function load(): Promise<void> {
-    try {
-      await store.refresh(panelId.value)
-    } catch (err) {
-      error.value = (err as Error).message
-    }
-  }
-
-  /** Runs an action, says `done` once it went through, and loads the panel again. */
+  /** Runs an action and says `done` once it went through. */
   async function run(what: () => Promise<unknown>, done?: string): Promise<boolean> {
     busy.value = true
     error.value = ''
@@ -37,7 +30,6 @@ export function usePanelActions(id: MaybeRefOrGetter<string>) {
     try {
       await what()
       if (done) notice.value = done
-      await load()
       return true
     } catch (err) {
       error.value = (err as Error).message
@@ -70,8 +62,8 @@ export function usePanelActions(id: MaybeRefOrGetter<string>) {
   /** The lift the light typed gives: 0, none. */
   const formLift = computed(() => liftForLux((valueAt(form.options, 'lift.roomLux') as number | null | undefined) ?? null))
 
-  /** Whether the signing certificates are there, which installing needs (asked when the dialog opens; null: not known). */
-  const certsPresent = ref<boolean | null>(null)
+  /** Whether the signing certificates are there, which installing needs (null: not known yet). */
+  const certsPresent = computed(() => store.certificates.value?.present ?? null)
 
   /** Points the panel's launcher at its app over MDC and starts it: with the stored address and PIN. */
   function install() {
@@ -81,10 +73,6 @@ export function usePanelActions(id: MaybeRefOrGetter<string>) {
   function edit() {
     const p = data.value?.panel
     if (!p) return
-    api
-      .certificates()
-      .then((c) => (certsPresent.value = c.present))
-      .catch(() => (certsPresent.value = null))
     Object.assign(form, {
       name: p.name,
       host: p.host,
@@ -123,5 +111,5 @@ export function usePanelActions(id: MaybeRefOrGetter<string>) {
     if (saved) editing.value = false
   }
 
-  return { data, busy, error, notice, load, run, wake, showNow, editing, form, formLift, edit, save, certsPresent, install }
+  return { data, missing, busy, error, notice, run, wake, showNow, editing, form, formLift, edit, save, certsPresent, install }
 }

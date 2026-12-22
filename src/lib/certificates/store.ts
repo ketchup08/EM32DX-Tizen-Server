@@ -39,12 +39,18 @@ type Row = typeof certificatesTable.$inferSelect
 
 export class CertificateStore {
   readonly dir: string
+  private readonly listeners: (() => void)[] = []
 
   constructor(
     private readonly db: Db,
     dataDir: string,
   ) {
     this.dir = join(dataDir, 'certs')
+  }
+
+  /** `fn` runs after every new certificate set stored. */
+  onChange(fn: () => void): void {
+    this.listeners.push(fn)
   }
 
   present(): boolean {
@@ -115,6 +121,7 @@ export class CertificateStore {
       createdAt: nowIso(),
     }
     this.db.insert(certificatesTable).values(row).onConflictDoUpdate({ target: certificatesTable.id, set: row }).run()
+    for (const fn of this.listeners) fn()
     return this.view()
   }
 

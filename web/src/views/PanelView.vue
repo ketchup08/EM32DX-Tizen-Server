@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { describeOptions, isPortrait, LIFT_GONE, ROTATION_LABELS, SETTABLE_ROTATIONS, type SettableRotation, when } from '../api'
 import BatteryCard from '../components/brutalist/BatteryCard.vue'
 import Button from '../components/brutalist/Button.vue'
@@ -43,10 +43,10 @@ import { showRaw } from '../render-options'
  */
 
 const props = defineProps<{ id: string }>()
-const { data, busy, error, notice, load, run, wake, showNow, editing, form, formLift, edit, save, certsPresent, install } = usePanelActions(() => props.id)
-const { playlists, load: loadPlaylists } = usePlaylists(() => props.id, data)
+const { data, missing, busy, error, notice, run, wake, showNow, editing, form, formLift, edit, save, certsPresent, install } = usePanelActions(() => props.id)
+const { playlists } = usePlaylists(() => props.id)
 const schedule = useScheduleEditor(() => props.id, data, run, playlists)
-const lists = usePlaylistEditor(() => props.id, data, playlists, loadPlaylists, run)
+const lists = usePlaylistEditor(() => props.id, data, playlists, run)
 usePanelDialogs(() => props.id, data, playlists, { editing, form, edit }, schedule, lists)
 usePageTitle(() => data.value?.panel.name)
 
@@ -91,13 +91,12 @@ async function upload(e: Event) {
   input.value = ''
   if (file) await showNow(file)
 }
-
-onMounted(load)
 </script>
 
 <template>
   <div v-if="error && !editing && !schedule.open.value && !lists.open.value" class="callout callout--bad" role="alert">{{ error }}</div>
   <div v-if="notice" class="callout" role="status">{{ notice }}</div>
+  <div v-if="missing" class="callout callout--bad" role="alert">No such panel: it was removed, or the link is wrong.</div>
 
   <template v-if="data">
     <Header class="page-head" :title="data.panel.name" :subheader="data.panel.host" />

@@ -1,0 +1,149 @@
+/*
+ * Everything the web UI shows from the server, in one place: the panels with
+ * their status, each panel's playlists, the certificates, the settings and
+ * the render options. Provided once at the root (App.vue), read by the views
+ * with useStore().
+ *
+ * On each 'hello' (each WebSocket connection, also after a reconnect) it
+ * loads everything over HTTP; after that, only the WebSocket changes it
+ * (live.ts): the server sends the data itself as it changes. A view that
+ * changes something only sends the change; what it changed comes back that
+ * way, as for every other open page. What arrives while a load is under way
+ * waits for it and goes on top, so a slow load cannot undo a newer update.
+ */
+import { computed, type ComputedRef, inject, type InjectionKey, provide, ref, type Ref } from 'vue'
+import { LIVE_PLAYLIST_PREVIEWS } from '../../src/lib/websocket/messages'
+import { api, type Certificates, type PanelWithStatus, type Playlist, type RenderOptionInfo, type Settings } from './api'
+import { connected, type LiveMessage, onLiveMessage } from './live'
+
+export interface Store {
+  panels: Ref<PanelWithStatus[]>
+  /** Each panel's playlists, oldest first, by panel id (each with its next picture). */
+  playlists: Ref<Record<string, Playlist[]>>
+  certificates: Ref<Certificates | null>
+  /** Set in the server's environment: loaded once. */
+  settings: Ref<Settings | null>
+  /** What the render options are (the forms are built from these): loaded once. */
+  renderOptions: Ref<RenderOptionInfo[]>
+  /** Whether everything was loaded at least once. */
+  loaded: Ref<boolean>
+  /** The last load's error; '' when it went through. */
+  error: Ref<string>
+  /** One panel, by its id; null while not there (not loaded, or no such panel). */
+  panel(id: () => string): ComputedRef<PanelWithStatus | null>
+  /** One panel's playlists; empty while not there. */
+  playlistsOf(id: () => string): ComputedRef<Playlist[]>
+}
+
+export const STORE: InjectionKey<Store> = Symbol('store')
+
+/** After a failed load, while connected, it tries again this much later. */
+const RETRY_MS = 5_000
+
+export function createStore(): Store {
+  const panels = ref<PanelWithStatus[]>([])
+  const playlists = ref<Record<string, Playlist[]>>({})
+  const certificates = ref<Certificates | null>(null)
+  const settings = ref<Settings | null>(null)
+  const renderOptions = ref<RenderOptionInfo[]>([])
+  const loaded = ref(false)
+  const error = ref('')
+
+  /** The newest load: an older one that finishes later is dropped. */
+  let generation = 0
+  /** What came over the WebSocket while a load is under way; null when none is. */
+  let waiting: LiveMessage[] | null = null
+  let retry: ReturnType<typeof setTimeout> | undefined
+
+  async function load(): Promise<void> {
+    const gen = ++generation
+    // What waited for a load before is from the connection before, older than this load: dropped.
+    waiting = []
+    clearTimeout(retry)
+    try {
+      const [list, certs, s, options] = await Promise.all([
+        api.panels(),
+        api.certificates(),
+        settings.value ?? api.settings(),
+        renderOptions.value.length ? renderOptions.value : api.renderOptions(),
+      ])
+      const lists = await Promise.all(
+        list.map(async (p) => [p.panel.id, await api.playlists(p.panel.id, LIVE_PLAYLIST_PREVIEWS).catch(() => [])] as const),
+      )
+      if (gen !== generation) return
+      panels.value = list
+      playlists.value = Object.fromEntries(lists)
+      certificates.value = certs
+      settings.value = s
+      renderOptions.value = options
+      loaded.value = true
+      error.value = ''
+    } catch (err) {
+      if (gen !== generation) return
+      error.value = (err as Error).message
+      if (connected.value) retry = setTimeout(load, RETRY_MS)
+    }
+    const pending = waiting
+    waiting = null
+    for (const m of pending ?? []) apply(m)
+  }
+
+  function apply(m: LiveMessage): void {
+    switch (m.type) {
+      case 'panel': {
+        const i = panels.value.findIndex((p) => p.panel.id === m.panel.panel.id)
+        if (i === -1) panels.value.push(m.panel)
+        else panels.value[i] = m.panel
+        break
+      }
+      case 'panelRemoved': {
+        panels.value = panels.value.filter((p) => p.panel.id !== m.panelId)
+        const { [m.panelId]: _, ...rest } = playlists.value
+        playlists.value = rest
+        break
+      }
+      case 'activity': {
+        const row = panels.value.find((p) => p.panel.id === m.panelId)
+        if (row) row.status.activity = m.activity
+        break
+      }
+      case 'playlists':
+        playlists.value = { ...playlists.value, [m.panelId]: m.playlists }
+        break
+      case 'certificates':
+        certificates.value = m.certificates
+        break
+    }
+  }
+
+  onLiveMessage((m) => {
+    if (m.type === 'hello') void load()
+    else if (waiting) waiting.push(m)
+    else apply(m)
+  })
+
+  return {
+    panels,
+    playlists,
+    certificates,
+    settings,
+    renderOptions,
+    loaded,
+    error,
+    panel: (id) => computed(() => panels.value.find((p) => p.panel.id === id()) ?? null),
+    playlistsOf: (id) => computed(() => playlists.value[id()] ?? []),
+  }
+}
+
+/** Creates the store and provides it to every component below: call once, at the root. */
+export function provideStore(): Store {
+  const store = createStore()
+  provide(STORE, store)
+  return store
+}
+
+export function useStore(): Store {
+  const store = inject(STORE)
+  if (!store) throw new Error('useStore() needs provideStore() at the root (App.vue)')
+  return store
+}

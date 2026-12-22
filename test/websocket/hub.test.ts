@@ -4,11 +4,10 @@ import type { Duplex } from 'node:stream'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { type Context, createContext } from '../../src/lib/context.js'
-import type { PanelActivityState } from '../../src/lib/panel-app/lifecycle/activity.js'
 import { WebSocketHub, WS_PATH } from '../../src/lib/websocket/hub.js'
 import { tempDir } from '../helpers/certs.js'
 
-/** A connected client and the messages it got (the hub's hello, then the events). */
+/** A connected client and the messages it got (the hub's hello, then what was broadcast). */
 type Client = { ws: WebSocket; messages: Record<string, unknown>[] }
 
 function connect(url: string, sockets: WebSocket[]): Promise<Client> {
@@ -21,29 +20,6 @@ function connect(url: string, sockets: WebSocket[]): Promise<Client> {
     ws.on('error', reject)
   })
 }
-
-/** A live activity, as the server sends it. */
-const ACTIVITY: PanelActivityState = {
-  phase: 'downloading',
-  since: '2026-12-17T13:00:00.000Z',
-  label: 'Downloading the picture',
-  detail: 'The panel is getting “Sunset” from the server.',
-  steps: [{ key: 'app', at: '2026-12-17T12:59:00.000Z', label: 'App connected' }],
-  image: { fileId: 'f1', title: 'Sunset', loaded: 3, total: 9 },
-  wakeAt: null,
-}
-
-/** Every event type, in the order a test emits them. */
-const EVENTS = [
-  { type: 'pictureDrawn', panelId: 'p1', fileId: 'f1' },
-  { type: 'activityChanged', panelId: 'p1', activity: ACTIVITY },
-  { type: 'levelRead', panelId: 'p1', at: 1765792800000, level: 42, onBattery: true },
-  { type: 'panelModeChanged', panelId: 'p1', at: 1765792800000, mode: 'deep', onBattery: true },
-  { type: 'wokenForChange', panelId: 'p1', at: 1765792800000 },
-  { type: 'schedulerChanged', panelId: 'p1', what: 'a test' },
-  { type: 'urlPictureStored', panelId: 'p1', url: 'http://example.com/x.jpg', fileId: 'f2' },
-  { type: 'nowEntryExpired', panelId: 'p1' },
-] as const
 
 describe('the WebSocket hub', () => {
   let ctx: Context
@@ -76,20 +52,24 @@ describe('the WebSocket hub', () => {
 
   const url = () => `ws://127.0.0.1:${port}${WS_PATH}`
 
-  it('greets a client and sends every event to every client', async () => {
+  it('greets a client and sends every message to every client', async () => {
     const a = await connect(url(), sockets)
     const b = await connect(url(), sockets)
 
     await vi.waitFor(() => expect(a.messages).toHaveLength(1))
     expect(a.messages[0]).toMatchObject({ type: 'hello' })
     expect(typeof a.messages[0]!.at).toBe('string')
+    expect(ctx.websocket.hasClients).toBe(true)
 
-    for (const e of EVENTS) ctx.events.emit(e)
+    ctx.websocket.broadcast({ type: 'panelRemoved', panelId: 'p1' })
+    ctx.websocket.broadcast({ type: 'panelRemoved', panelId: 'p2' })
 
-    await vi.waitFor(() => expect(b.messages.filter((m) => m.type !== 'hello')).toHaveLength(EVENTS.length))
-    expect(a.messages.slice(1).map((m) => m.type)).toEqual(EVENTS.map((e) => e.type))
-    expect(b.messages[1]).toMatchObject({ type: 'pictureDrawn', panelId: 'p1', fileId: 'f1' })
-    expect(b.messages[2]).toMatchObject({ type: 'activityChanged', panelId: 'p1', activity: { phase: 'downloading' } })
+    await vi.waitFor(() => expect(b.messages).toHaveLength(3))
+    await vi.waitFor(() => expect(a.messages).toHaveLength(3))
+    expect(a.messages.slice(1)).toEqual([
+      { type: 'panelRemoved', panelId: 'p1' },
+      { type: 'panelRemoved', panelId: 'p2' },
+    ])
   })
 
   it('leaves upgrades for other paths alone', async () => {

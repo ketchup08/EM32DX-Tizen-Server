@@ -3,7 +3,8 @@ import type { MiddlewareHandler } from 'hono'
 import type { Context } from '../lib/context.js'
 import { removePanelFiles } from '../lib/panel-app/paths.js'
 import type { NewPicture } from '../lib/panel-app/pictures/library.js'
-import { type Panel, view } from '../lib/panels/registry.js'
+import { panelWithStatus, playlistView, playlistViews } from '../lib/api-views.js'
+import type { Panel } from '../lib/panels/registry.js'
 import type { Playlist as StoredPlaylist } from '../lib/panel-app/playlist/model.js'
 import {
   AppStatusSchema as AppStatus,
@@ -360,21 +361,14 @@ function oneUpload(raw: unknown, pictures: NewPicture[]): unknown {
 type PanelEnv = { Variables: { panel: Panel } }
 
 export function panelsRoutes(ctx: Context) {
-  const withStatus = (panel: Panel) => ({ panel: view(panel), status: ctx.status.of(panel) })
+  const withStatus = (panel: Panel) => panelWithStatus(ctx.status, panel)
   /** A picture laid out as on the panel's screen (its size from its rotation), `width` pixels wide. */
   const previewOf = (panel: Panel, picture: string | Uint8Array, { options, w, target }: PreviewRequest) =>
     ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, [panel.options, options], w, target)
   /** The panel as it is now (after a change), with its status. */
   const fresh = (id: string) => withStatus(ctx.panels.get(id)!)
   /** One of a panel's playlists as the API shows it: its entries, the next few pictures, and where its rotation is. */
-  const viewOf = ({ id, panelId, name, cursor, lastTakenAt }: StoredPlaylist, count = 5) => ({
-    id,
-    name,
-    entries: ctx.playlists.entries({ id }),
-    next: ctx.playlistRotation.upcoming(id, ctx.downloads.downloaded(panelId), count),
-    cursor,
-    lastTakenAt,
-  })
+  const viewOf = (list: StoredPlaylist, count?: number) => playlistView(ctx, list, count)
 
   const routes = createRouter<PanelEnv>()
 
@@ -446,7 +440,7 @@ export function panelsRoutes(ctx: Context) {
       ctx.schedulers.remove(c.var.panel.id, c.req.valid('param').entryId)
       return c.body(null, 204)
     })
-    .openapi(listPlaylists, (c) => c.json({ playlists: ctx.playlists.list(c.var.panel.id).map((p) => viewOf(p, c.req.valid('query').count)) }, 200))
+    .openapi(listPlaylists, (c) => c.json({ playlists: playlistViews(ctx, c.var.panel.id, c.req.valid('query').count) }, 200))
     .openapi(createPlaylist, async (c) => {
       const panel = c.var.panel
       const body = await readBody(c, 'playlist')

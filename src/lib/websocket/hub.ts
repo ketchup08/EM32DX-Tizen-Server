@@ -1,6 +1,7 @@
 /*
- * The server's updates going out over WebSocket: every panel event, to every
- * client connected at /ws, as JSON. One hub per server; it takes the
+ * The server's updates going out over WebSocket: each LiveMessage
+ * (messages.ts, sent by live-updates.ts) to every client connected at /ws, as
+ * JSON, after a 'hello' on each connection. One hub per server; it takes the
  * connections over the HTTP server's 'upgrade' event (src/index.ts in
  * production, the plugin in vite.config.ts in dev), so both run the same code.
  */
@@ -8,8 +9,8 @@
 import { type IncomingMessage } from 'node:http'
 import { type Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer, type WebSocket as Client } from 'ws'
-import type { PanelEvents } from '../panel-app/events.js'
 import { nowIso } from '../time.js'
+import type { LiveMessage } from './messages.js'
 
 /** The path clients connect to. */
 export const WS_PATH = '/ws'
@@ -30,7 +31,7 @@ export class WebSocketHub {
       // A client that vanishes (a closed tab, a sleeping laptop) ends in close or error; either drops it.
       ws.on('close', () => this.clients.delete(ws))
       ws.on('error', () => this.clients.delete(ws))
-      ws.send(JSON.stringify({ at: nowIso(), type: 'hello' }))
+      ws.send(JSON.stringify({ type: 'hello', at: nowIso() } satisfies LiveMessage))
     })
   }
 
@@ -46,12 +47,16 @@ export class WebSocketHub {
     this.wss.handleUpgrade(req, socket, head, (ws) => this.wss.emit('connection', ws, req))
   }
 
-  /** Every event goes to every client; a client tells the types apart by `type`. */
-  subscribe(events: PanelEvents): void {
-    events.onAny((e) => {
-      const text = JSON.stringify(e)
-      for (const client of this.clients) if (client.readyState === WebSocket.OPEN) client.send(text)
-    })
+  /** Whether anyone listens: with no client, there is nothing to work out. */
+  get hasClients(): boolean {
+    return this.clients.size > 0
+  }
+
+  /** One message to every client connected; a client tells the kinds apart by `type`. */
+  broadcast(message: LiveMessage): void {
+    if (!this.clients.size) return
+    const text = JSON.stringify(message)
+    for (const client of this.clients) if (client.readyState === WebSocket.OPEN) client.send(text)
   }
 
   /** Closes every connection (a dev-server reload: the clients reconnect to the new hub). */

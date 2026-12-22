@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { RenderOptionInfo, RenderOptions } from '../../../api'
-import { applies, effectiveValue, useRenderOptions, valueAt, withValue } from '../../../render-options'
+import { applies, effectiveValue, valueAt, withValue } from '../../../render-options'
+import { useStore } from '../../../store'
 import Details from '../Details.vue'
 import Fieldset from './Fieldset.vue'
 import RenderOptionInput from './RenderOptionInput.vue'
 
 /*
  * The render options of one level. Built from what the server says they are
- * (GET /api/render-options): the main ones in the fieldset, the advanced ones
+ * (GET /api/render-options, in the store): the main ones in the fieldset, the advanced ones
  * behind "Advanced" (closed); one field per row, full width, those for the API only not at all. The model holds only
  * what is set here; an empty field falls back to what is below (`below`) or
  * the default. `footers` puts a line under an option, by its key (e.g. the
@@ -21,7 +22,7 @@ const props = withDefaults(
   { legend: 'Rendering', below: () => [], footers: () => ({}) },
 )
 
-const all = useRenderOptions()
+const all = useStore().renderOptions
 const layers = computed(() => [...props.below, values.value])
 const ofUi = (ui: RenderOptionInfo['ui']) =>
   computed(() => all.value.filter((o) => o.ui === ui && o.levels.includes(props.level) && applies(o, all.value, layers.value)))

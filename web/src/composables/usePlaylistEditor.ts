@@ -7,7 +7,7 @@ import { draftProblem, toDraft, type Draft } from '../scheduler-entries'
  * removed, and one at a time in a dialog, its name and pictures in order,
  * saved as a whole (PUT: the entries replace all there were and its rotation
  * starts over). New pictures go along in the same request. Each change goes
- * through the page's `run`, and the playlists load again (usePlaylists).
+ * through the page's `run`; the playlists as changed come back live (usePlaylists).
  * One picture of it is edited in a dialog of its own, over the playlist's:
  * the scheduler's picture dialog (EntryModal), its draft a scheduler draft;
  * applied, it goes back into the playlist's draft.
@@ -36,7 +36,6 @@ export function usePlaylistEditor(
   panelId: () => string,
   data: ComputedRef<PanelWithStatus | null>,
   playlists: ComputedRef<Playlist[]>,
-  reload: () => Promise<void>,
   run: (what: () => Promise<unknown>, done?: string) => Promise<boolean>,
 ) {
   const open = ref<PlaylistDraft | null>(null) as Ref<PlaylistDraft | null>
@@ -87,22 +86,18 @@ export function usePlaylistEditor(
     let made: Playlist | null = null
     const done = await run(async () => {
       made = await api.createPlaylist(panelId(), name)
-      await reload()
     }, `Playlist ${name} added.`)
     if (!done) return
     newName.value = ''
-    const list = playlists.value.find((p) => p.id === (made as Playlist | null)?.id)
-    if (list) edit(list)
+    // The new playlist as the server answered: the store may not have it yet.
+    if (made) edit(made)
   }
 
   function remove(list: Playlist) {
     const others = shownBy(list)
     const what = others ? ` The ${others === 1 ? 'entry' : `${others} entries`} showing it show the first playlist instead.` : ''
     if (!confirm(`Remove the playlist ${list.name}?${what}`)) return
-    return run(async () => {
-      await api.removePlaylist(panelId(), list.id)
-      await reload()
-    }, `Playlist ${list.name} removed.`)
+    return run(() => api.removePlaylist(panelId(), list.id), `Playlist ${list.name} removed.`)
   }
 
   function addPicture(file: File) {
@@ -164,10 +159,7 @@ export function usePlaylistEditor(
       }
       return { type: 'image', image: e.image, options: e.options }
     })
-    const saved = await run(async () => {
-      await api.setPlaylist(panelId(), d.id, { name: d.name.trim(), entries }, files)
-      await reload()
-    }, `Playlist ${d.name.trim()} saved: it starts over at its first picture.`)
+    const saved = await run(() => api.setPlaylist(panelId(), d.id, { name: d.name.trim(), entries }, files), `Playlist ${d.name.trim()} saved: it starts over at its first picture.`)
     if (saved) open.value = null
   }
 

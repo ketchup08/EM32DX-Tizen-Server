@@ -15,8 +15,22 @@ export type Panel = typeof panels.$inferSelect
 
 export class PanelError extends Error {}
 
+/** A panel was added or changed (`removed` false), or removed. */
+export type PanelChangeListener = (panelId: string, removed: boolean) => void
+
 export class PanelRegistry {
+  private readonly listeners: PanelChangeListener[] = []
+
   constructor(private readonly db: Db) {}
+
+  /** `fn` runs after every change to a panel as stored: added, edited, its rotation or MAC read, removed. */
+  onChange(fn: PanelChangeListener): void {
+    this.listeners.push(fn)
+  }
+
+  private changed(id: string, removed = false): void {
+    for (const fn of this.listeners) fn(id, removed)
+  }
 
   list(): Panel[] {
     return this.db.select().from(panels).orderBy(asc(panels.createdAt), sql`rowid`).all().map(read)
@@ -35,6 +49,7 @@ export class PanelRegistry {
       // The default scheduler, stored so that its entries have ids.
       new SchedulerRepo(this.db).replace(panel.id, defaultScheduler())
     })
+    this.changed(panel.id)
     return panel
   }
 
@@ -42,21 +57,27 @@ export class PanelRegistry {
     const old = this.get(id)
     if (!old) throw new PanelError(`no panel ${id}`)
     const { createdAt: _, id: __, ...changes } = { ...old, ...clean(input, old) }
-    return read(this.db.update(panels).set(changes).where(eq(panels.id, id)).returning().get()!)
+    const updated = read(this.db.update(panels).set(changes).where(eq(panels.id, id)).returning().get()!)
+    this.changed(id)
+    return updated
   }
 
   /** The screen's rotation, as read over MDC or by the app. */
   setRotation(id: string, rotation: Rotation): void {
     this.db.update(panels).set({ rotation }).where(eq(panels.id, id)).run()
+    this.changed(id)
   }
 
   /** The MAC, as read over MDC: Wake-on-LAN needs it. */
   setMac(id: string, mac: string): void {
     this.db.update(panels).set({ mac }).where(eq(panels.id, id)).run()
+    this.changed(id)
   }
 
   remove(id: string): boolean {
-    return this.db.delete(panels).where(eq(panels.id, id)).run().changes > 0
+    const removed = this.db.delete(panels).where(eq(panels.id, id)).run().changes > 0
+    if (removed) this.changed(id, true)
+    return removed
   }
 }
 

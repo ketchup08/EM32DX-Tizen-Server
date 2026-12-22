@@ -1,34 +1,30 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { ApiError, api, type Certificates, when } from '../api'
+import { computed, ref } from 'vue'
+import { ApiError, api, when } from '../api'
+import { useStore } from '../store'
 
-const certs = ref<Certificates | null>(null)
-const error = ref('')
+// The certificates come from the store at the root, kept up to date live (store.ts).
+const store = useStore()
+const certs = store.certificates
+const ownError = ref('')
+const error = computed(() => ownError.value || store.error.value)
 const notice = ref('')
 const busy = ref(false)
 const authorChanged = ref(false)
 const p12 = ref<{ author: File | null; distributor: File | null; password: string }>({ author: null, distributor: null, password: '' })
 
-async function load() {
-  try {
-    certs.value = await api.certificates()
-  } catch (err) {
-    error.value = (err as Error).message
-  }
-}
-
 async function upload(newAuthor = false) {
   const { author, distributor, password } = p12.value
   if (!author || !distributor) return
   busy.value = true
-  error.value = ''
+  ownError.value = ''
   notice.value = ''
   try {
-    certs.value = await api.uploadP12(author, distributor, password, newAuthor)
+    await api.uploadP12(author, distributor, password, newAuthor)
     notice.value = 'Certificates stored. Every panel’s app is rebuilt and reinstalled at its next check.'
     authorChanged.value = false
   } catch (err) {
-    error.value = (err as Error).message
+    ownError.value = (err as Error).message
     authorChanged.value = err instanceof ApiError && err.status === 409
   } finally {
     busy.value = false
@@ -38,8 +34,6 @@ async function upload(newAuthor = false) {
 function file(role: 'author' | 'distributor', e: Event) {
   p12.value[role] = (e.target as HTMLInputElement).files?.[0] ?? null
 }
-
-onMounted(load)
 </script>
 
 <template>

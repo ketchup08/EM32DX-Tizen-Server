@@ -101,8 +101,8 @@ export function usePanelDialogs(
         if (lists.open.value?.id === id) break
         const list = playlists.value.find((l) => l.id === id)
         if (list) lists.edit(list)
-        // The playlists load after the panel: wait for them before giving up on it.
-        else if (playlists.value.length) return void router.replace(page())
+        // The playlists load with the panel: one not among them is not there.
+        else return void router.replace(page())
         break
       }
       default:

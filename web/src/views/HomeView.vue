@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, isPortrait, type PanelWithStatus, previewUrl, type Settings } from '../api'
+import { api, isPortrait, type PanelWithStatus, previewUrl } from '../api'
 import Button from '../components/brutalist/Button.vue'
 import Header from '../components/brutalist/Header.vue'
 import Modal from '../components/brutalist/Modal.vue'
@@ -9,26 +9,16 @@ import Note from '../components/brutalist/Note.vue'
 import PanelCard from '../components/brutalist/PanelCard.vue'
 import InputField from '../components/brutalist/form/InputField.vue'
 import { batteryLong, clock, dayOf, panelStatus, type PanelStatusKind } from '../panel-status'
-import { usePanels } from '../panels'
 import { layered } from '../render-options'
+import { useStore } from '../store'
 
-// The panels come from the store at the root, kept up to date live (panels.ts).
-const { panels, loaded, error: panelsError, refresh } = usePanels()
+// The panels and the settings come from the store at the root, kept up to date live (store.ts).
+const { panels, loaded, error: panelsError, settings } = useStore()
 const route = useRoute()
 const router = useRouter()
-const settings = ref<Settings | null>(null)
 const ownError = ref('')
 const error = computed(() => ownError.value || panelsError.value)
 const notice = ref('')
-
-async function loadSettings() {
-  try {
-    settings.value = await api.settings()
-  } catch (err) {
-    ownError.value = (err as Error).message
-  }
-}
-onMounted(loadSettings)
 
 // ---- Adding a panel: a modal, opened here or by the sidebar's "+ Add panel" (?add=1).
 const adding = computed(() => route.query.add !== undefined)
@@ -53,7 +43,6 @@ async function add() {
   try {
     const added = await api.addPanel({ ...form, pin: form.pin || null })
     Object.assign(form, { name: '', host: '', pin: '' })
-    await refresh(added.panel.id)
     notice.value = `${added.panel.name} added: install the app from its page.`
     closeAdd()
   } catch (err) {
@@ -85,7 +74,6 @@ async function upload(e: Event) {
   notice.value = ''
   try {
     await api.addEntry(p.panel.id, { type: 'now' }, file)
-    await refresh(p.panel.id)
     notice.value = `Picture set on ${p.panel.name}: it shows from the panel's next wake until the next picture entry.`
   } catch (err) {
     ownError.value = (err as Error).message
@@ -101,7 +89,6 @@ async function install(p: PanelWithStatus) {
   notice.value = ''
   try {
     await api.install(p.panel.id)
-    await refresh(p.panel.id)
     notice.value = `${p.panel.name} was pointed at the app and started it.`
   } catch (err) {
     ownError.value = (err as Error).message

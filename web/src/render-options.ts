@@ -1,24 +1,11 @@
 import { onScopeDispose, ref, type Ref, watch } from 'vue'
-import { api, type RenderOptionInfo, type RenderOptions } from './api'
+import type { RenderOptionInfo, RenderOptions } from './api'
 
 /*
- * The render options as the server describes them (GET /api/render-options),
- * and the helpers the forms and previews share: reading and setting an
- * option by its dotted key, and the preview's "show raw" switch.
+ * The helpers the forms and previews share for the render options (as the
+ * server describes them: GET /api/render-options, in the store): reading and
+ * setting an option by its dotted key, and the preview's "show raw" switch.
  */
-
-let loading: Promise<RenderOptionInfo[]> | null = null
-
-/** The options, loaded once per page (an empty list until they come). */
-export function useRenderOptions(): Ref<RenderOptionInfo[]> {
-  const options = ref<RenderOptionInfo[]>([])
-  loading ??= api.renderOptions().catch((err) => {
-    loading = null
-    throw err
-  })
-  loading.then((list) => (options.value = list)).catch(() => {})
-  return options
-}
 
 type Tree = Record<string, unknown>
 const isTree = (v: unknown): v is Tree => typeof v === 'object' && v !== null && !Array.isArray(v)

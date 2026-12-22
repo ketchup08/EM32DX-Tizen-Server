@@ -36,6 +36,7 @@ import { WakeOnLan } from './panel-app/device/wake-on-lan.js'
 import { PanelRegistry } from './panels/registry.js'
 import { Settings } from './settings.js'
 import { WebSocketHub } from './websocket/hub.js'
+import { LiveUpdates } from './websocket/live-updates.js'
 
 /** The panels' own app (src/lib/panel-app), one service per job; built by panelApp() below. */
 export interface PanelApp {
@@ -82,8 +83,10 @@ export interface PanelApp {
   status: PanelStatus
   /** Getting the app onto a panel. */
   installer: AppInstaller
-  /** What happened, out to the WebSocket clients connected at /ws. */
+  /** The WebSocket clients connected at /ws. */
   websocket: WebSocketHub
+  /** The data the web UI shows, pushed to those clients as it changes. */
+  live: LiveUpdates
 }
 
 /** Everything the routes work with; one per server (and one per test). */
@@ -195,6 +198,7 @@ export function panelApp(
   const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, renderSpecs, downloads, battery, clock, activity })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log, activity })
   const websocket = new WebSocketHub()
+  const live = new LiveUpdates(websocket, { panels, status, certs, playlists, playlistRotation, downloads }, log)
 
   // What follows what (in this order).
   // A picture no entry, download or panel uses any more goes (PicturePruner).
@@ -216,8 +220,11 @@ export function panelApp(
   events.on('levelRead', (e) => battery.note(e.panelId, e.at, e.level, e.onBattery))
   events.on('pictureDrawn', (e) => battery.drew(e.panelId))
   events.on('wokenForChange', (e) => battery.sent(e.panelId, e.at))
-  // Every event also goes out to the WebSocket clients connected at /ws.
-  websocket.subscribe(events)
+  // The web UI gets what changed over the WebSocket: a panel after any event about it, or any
+  // change to it as stored (added, edited, removed, its rotation or MAC read), and the certificates.
+  events.onAny((e) => live.panelEvent(e))
+  panels.onChange((id, removed) => (removed ? live.panelRemoved(id) : live.panelChanged(id)))
+  certs.onChange(() => live.certificatesChanged())
 
-  return { clock, timings, battery, packages, panelLog, states, events, activity, pictures, renderSpecs, renders, schedulers, playlists, playlistRotation, downloads, urls, screen, wol, device, conversation, status, installer, websocket }
+  return { clock, timings, battery, packages, panelLog, states, events, activity, pictures, renderSpecs, renders, schedulers, playlists, playlistRotation, downloads, urls, screen, wol, device, conversation, status, installer, websocket, live }
 }

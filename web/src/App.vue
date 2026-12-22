@@ -9,10 +9,10 @@ import Sidebar from './components/brutalist/Sidebar.vue'
 import Topbar from './components/brutalist/Topbar.vue'
 import type { NavItem } from './components/brutalist/nav'
 import { connected } from './live'
-import { providePanels } from './panels'
+import { provideStore } from './store'
 import { batteryShort, panelStatus } from './panel-status'
 
-const { panels } = providePanels()
+const { panels } = provideStore()
 const route = useRoute()
 const router = useRouter()
 
