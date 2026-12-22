@@ -32,6 +32,10 @@ const { label, toggle } = useTheme()
 }
 
 .topbar__crumb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11.5px;
   font-weight: 900;
   letter-spacing: 0.1em;
@@ -84,5 +88,29 @@ const { label, toggle } = useTheme()
 // Without the live pill the switcher still sits on the right.
 .topbar__crumb + .topbar__theme {
   margin-left: auto;
+}
+
+@media (max-width: 900px) {
+  .topbar {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 58px;
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .topbar__crumb {
+    font-size: 10.5px;
+  }
+
+  .topbar__theme {
+    padding: 8px 9px;
+    font-size: 9px;
+  }
+
+  .topbar__live {
+    padding: 5px 8px;
+    font-size: 9.5px;
+  }
 }
 </style>

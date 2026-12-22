@@ -132,21 +132,53 @@ dl {
   grid-template-columns: max-content 1fr;
   gap: 0.25rem 1rem;
 }
+
 dt {
   font-weight: 600;
   text-transform: capitalize;
 }
+
 dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
+
+code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .steps li {
   margin-bottom: 0.5rem;
 }
+
 .upload {
   display: grid;
   gap: 0.75rem;
   max-width: 40rem;
 }
+
+/* The upload form's file inputs have an intrinsic width that is wider than a
+   phone; let the grid and the inputs shrink instead of widening the page. */
+.upload,
+.upload > *,
+.upload label {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.upload > label {
+  width: 100%;
+}
+
+.upload input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
 label {
   display: grid;
   gap: 0.25rem;
