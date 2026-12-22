@@ -32,6 +32,18 @@ export interface PlaylistDraft {
 
 let keys = 0
 
+/** A new order of the entries, picked at random; the array itself is left as it was. */
+export function shuffleEntries<T>(entries: T[]): T[] {
+  const shuffled = [...entries]
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const swap = shuffled[i]!
+    shuffled[i] = shuffled[j]!
+    shuffled[j] = swap
+  }
+  return shuffled
+}
+
 export function usePlaylistEditor(
   panelId: () => string,
   data: ComputedRef<PanelWithStatus | null>,
@@ -148,6 +160,12 @@ export function usePlaylistEditor(
     ;[entries[i], entries[i + by]] = [entries[i + by]!, entries[i]!]
   }
 
+  /** The playlist's pictures in a new, random order; saving keeps it. */
+  function shuffle() {
+    if (!open.value) return
+    open.value.entries = shuffleEntries(open.value.entries)
+  }
+
   function drop(i: number) {
     open.value?.entries.splice(i, 1)
   }
@@ -171,5 +189,5 @@ export function usePlaylistEditor(
     if (saved) open.value = null
   }
 
-  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, drop, save }
+  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, shuffle, drop, save }
 }
