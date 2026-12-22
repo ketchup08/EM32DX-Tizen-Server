@@ -33,7 +33,7 @@ export const F = Object.fromEntries(FEATURES.map((f, i) => [f, i])) as { readonl
  * (`F`) and built (`vector`).
  */
 export type Totals = [standbyH: number, deepH: number, awakeH: number, wakes: number, changes: number]
-/** Totals (or costs) with the features given, the others 0: `vector({ awakeH: 0.05, wakes: 1 })`. */
+/** Totals (or costs) with the features given, the others 0. */
 export function vector(parts: Partial<Record<Feature, number>>): Totals {
   return FEATURES.map((f) => parts[f] ?? 0) as Totals
 }

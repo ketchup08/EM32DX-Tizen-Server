@@ -29,7 +29,6 @@ export function paperGrain(width: number, height: number, cell = 8, seed = 7): F
   const ch = Math.floor(height / cell) + 2
   let state = seed >>> 0
   const random = () => {
-    // mulberry32
     state = (state + 0x6d2b79f5) >>> 0
     let t = state
     t = Math.imul(t ^ (t >>> 15), t | 1)

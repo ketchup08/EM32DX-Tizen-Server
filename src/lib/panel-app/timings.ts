@@ -3,9 +3,6 @@
  * answers and the supervisor go by, in one place, grouped by what they are
  * for. Most come from Frame (server/src/frame_server/panel_app.py, power.py)
  * or from experiments on the EM32DX, with their reasons.
- *
- * Services take a `Timings` (TIMINGS by default); tests pass a few changed
- * values with `withTimings`.
  */
 
 const SEC = 1_000

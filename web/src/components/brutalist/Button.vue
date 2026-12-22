@@ -65,8 +65,7 @@ const props = withDefaults(defineProps<Props>(), {
   color: var(--accent-ink);
 }
 
-// "Add" actions: accent fill with a plus icon is the convention, but the
-// variant is named so callers can be explicit about intent.
+// "Add" actions use the accent fill with a plus icon.
 .btn--add {
   background: var(--accent);
   color: var(--accent-ink);

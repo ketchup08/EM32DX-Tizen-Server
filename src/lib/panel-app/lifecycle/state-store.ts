@@ -2,11 +2,6 @@ import type { AppState } from '../../api-schemas.js'
 import type { PanelStateRepo } from '../store/panel-state-repo.js'
 import type { Timings } from '../timings.js'
 
-/*
- * What the server knows of a panel's app: its state (PanelStateRepo, kept
- * across restarts) and its runtime in memory (for the supervisor).
- */
-
 /**
  * What the server knows of a panel's app between its questions, kept in
  * memory (Frame's PanelApp fields): for the supervisor (supervisor.ts).
