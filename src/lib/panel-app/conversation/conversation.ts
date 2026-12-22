@@ -181,14 +181,9 @@ export class AppConversation {
   }
 
   /**
-   * The state after the app's question, in one write: with `ended`, the now
-   * entry that is over (Timeline.nowExpired) goes from the configured
-   * scheduler too, and its picture with it.
-   */
-  /**
    * What the answer changes, in one step: the panel's state, a now entry
-   * that ended, and the playlist take that keeps the picture it shows (a
-   * playlist entry's new occurrence, PanelScreen.evaluate).
+   * that ended (removed from the configured scheduler too, with its picture),
+   * and the playlist take that keeps the picture it shows.
    */
   private commit(panelId: string, state: AppState, ended: SchedulerEntry | null, take: PlaylistTake | null): void {
     this.p.transaction(() => {
