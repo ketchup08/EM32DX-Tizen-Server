@@ -4,7 +4,7 @@ import { ROTATIONS, SETTABLE_ROTATIONS } from './rotation.js'
 import { isCron } from './panel-app/scheduler/cron.js'
 import { entryOptionsSchema, panelOptionsSchema, requestOptionsSchema } from './panel-app/render/index.js'
 import { ENTRY_TYPES, MAX_ENTRIES, STANDBY } from './panel-app/scheduler/model.js'
-import { MAX_PLAYLIST_ENTRIES, MAX_PLAYLIST_NAME, PLAYLIST_TYPES } from './panel-app/playlist/model.js'
+import { MAX_PLAYLIST_NAME, PLAYLIST_TYPES } from './panel-app/playlist/model.js'
 import { certificates, panelPackages, panels, panelState, schedulerEntries, schedulerImages, urlPictures } from './schema.js'
 
 /*
@@ -438,7 +438,7 @@ export const PlaylistEntryInputSchema = z
 export const PlaylistInputSchema = z
   .object({
     name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique per panel)', example: 'Kitchen' }),
-    entries: z.array(PlaylistEntryInputSchema).max(MAX_PLAYLIST_ENTRIES),
+    entries: z.array(PlaylistEntryInputSchema),
   })
   .openapi('PlaylistInput')
 

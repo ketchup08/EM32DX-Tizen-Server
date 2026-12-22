@@ -2,7 +2,7 @@ import { InvalidInput, NoSuchEntry } from '../errors.js'
 import type { PanelEvents } from '../events.js'
 import { checkUrl, intake, optionsOf, type PictureChange } from '../pictures/source.js'
 import type { NewPicture, PictureLibrary } from '../pictures/library.js'
-import { MAX_PLAYLIST_ENTRIES, MAX_PLAYLIST_NAME, MAX_PLAYLISTS, type Playlist, type PlaylistEntry } from './model.js'
+import { MAX_PLAYLIST_NAME, type Playlist, type PlaylistEntry } from './model.js'
 import type { PlaylistRepo } from '../store/playlist-repo.js'
 import type { Transaction } from '../store/transaction.js'
 
@@ -51,7 +51,6 @@ export class PlaylistEditor {
 
   /** A new, empty playlist: the one the web UI opens to add its first entries. */
   create(panelId: string, name: string): Playlist {
-    if (this.repo.list(panelId).length >= MAX_PLAYLISTS) throw new InvalidInput(`at most ${MAX_PLAYLISTS} playlists`)
     const playlist = this.repo.create(panelId, this.checkName(panelId, name, null))
     this.changed(panelId, 'a new playlist')
     return playlist
@@ -78,7 +77,6 @@ export class PlaylistEditor {
    */
   replace(panelId: string, playlistId: number, input: PlaylistChange, pictures: NewPicture[] = []): Playlist {
     const playlist = this.mustGet(panelId, playlistId)
-    if (input.entries.length > MAX_PLAYLIST_ENTRIES) throw new InvalidInput(`at most ${MAX_PLAYLIST_ENTRIES} entries`)
     const name = this.checkName(panelId, input.name, playlistId)
     const resolve = intake(this.pictures, playlist.panelId, pictures)
     const entries = input.entries.map((e, i) => this.entryOf(`entry ${i + 1}`, e, resolve))
@@ -94,7 +92,6 @@ export class PlaylistEditor {
   /** Adds one entry at the end of the playlist (with its new picture, if it brings one); the entry. */
   addEntry(panelId: string, playlistId: number, input: PlaylistEntryChange, pictures: NewPicture[] = []): PlaylistEntry {
     const playlist = this.mustGet(panelId, playlistId)
-    if (this.repo.entries(playlistId).length >= MAX_PLAYLIST_ENTRIES) throw new InvalidInput(`at most ${MAX_PLAYLIST_ENTRIES} entries`)
     const resolve = intake(this.pictures, playlist.panelId, pictures)
     const entry = this.entryOf('the entry', input, resolve)
     const id = this.transaction(() => {

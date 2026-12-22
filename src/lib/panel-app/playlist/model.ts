@@ -12,12 +12,6 @@ import { readEntryOptions, type RenderOptions } from '../render/index.js'
  * shared with scheduler entries; pictures/source.ts).
  */
 
-/** How many entries a playlist may have (as the scheduler's MAX_ENTRIES). */
-export const MAX_PLAYLIST_ENTRIES = 24
-
-/** How many playlists a panel may have. */
-export const MAX_PLAYLISTS = 8
-
 /** The longest a playlist's name may be. */
 export const MAX_PLAYLIST_NAME = 40
 

@@ -310,6 +310,23 @@ describe('/api/panels', () => {
     expect((await json('PUT', `/api/panels/${panel.id}/playlists/999`, { name: 'X', entries: [] })).status).toBe(404)
   })
 
+  it('accepts any number of entries per playlist and playlists per panel', async () => {
+    const panel = await addPanel()
+    const json = (method: string, path: string, body: unknown) =>
+      app.request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+    const created = await json('POST', `/api/panels/${panel.id}/playlists`, { name: 'Big' })
+    const playlist = (await created.json()) as { id: number }
+    const entries = Array.from({ length: 25 }, (_, i) => ({ type: 'url', url: `https://example.com/${i}.jpg` }))
+    const saved = await json('PUT', `/api/panels/${panel.id}/playlists/${playlist.id}`, { name: 'Big', entries })
+    expect(saved.status).toBe(200)
+    expect(((await saved.json()) as { entries: unknown[] }).entries).toHaveLength(25)
+
+    for (let i = 0; i < 9; i++) expect((await json('POST', `/api/panels/${panel.id}/playlists`, { name: `P${i}` })).status).toBe(201)
+    const { playlists } = (await (await app.request(`/api/panels/${panel.id}/playlists`)).json()) as { playlists: unknown[] }
+    expect(playlists).toHaveLength(10)
+  })
+
   it("keeps each panel's playlists to itself, with names unique per panel", async () => {
     const [a, b] = [await addPanel(), await addPanel()]
     const json = (method: string, path: string, body?: unknown) =>
