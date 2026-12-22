@@ -271,6 +271,7 @@ onMounted(load)
           :problem="lists.problem.value"
           :error="error"
           :busy="busy"
+          :active-entry-id="lists.activeEntryId.value"
           @save="lists.save"
           @close="lists.open.value = null"
           @add-picture="lists.addPicture"

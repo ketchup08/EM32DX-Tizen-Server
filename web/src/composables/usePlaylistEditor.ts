@@ -17,11 +17,28 @@ import { draftProblem, toDraft, type Draft } from '../scheduler-entries'
 export interface PlaylistDraftEntry {
   /** For the list's keys: stable while moved around. */
   key: number
+  /** The picture's id in the playlist (0: a new one, not in the playlist yet). */
+  id: number
   type: 'image' | 'url'
   image: string | null
   file: File | null
   url: string
   options: RenderOptions
+}
+
+/**
+ * The id of the entry a playlist shows right now, from its rotation position:
+ * the entry at the cursor when nothing was taken since the last save, else the
+ * one before it (the cursor is the next picture to take) — as
+ * PlaylistRotation.peek. Null for an empty playlist.
+ */
+export function currentEntryId(
+  list: { entries: { id: number }[]; cursor: number; lastTakenAt: string | null },
+): number | null {
+  if (list.entries.length === 0) return null
+  const at = list.lastTakenAt === null ? list.cursor : list.cursor - 1
+  const position = ((at % list.entries.length) + list.entries.length) % list.entries.length
+  return list.entries[position]!.id
 }
 
 export interface PlaylistDraft {
@@ -71,6 +88,7 @@ export function usePlaylistEditor(
       name: list.name,
       entries: list.entries.map((e) => ({
         key: ++keys,
+        id: e.id,
         type: e.type,
         image: e.image,
         file: null,
@@ -106,7 +124,7 @@ export function usePlaylistEditor(
   }
 
   function addPicture(file: File) {
-    open.value?.entries.push({ key: ++keys, type: 'image', image: null, file, url: '', options: {} })
+    open.value?.entries.push({ key: ++keys, id: 0, type: 'image', image: null, file, url: '', options: {} })
   }
 
   /** A new picture from a URL: its dialog opened, it is added when applied. */
@@ -138,7 +156,7 @@ export function usePlaylistEditor(
     } as const
     const there = at.index === null ? undefined : entries[at.index]
     if (there) Object.assign(there, changes)
-    else entries.push({ key: ++keys, ...changes })
+    else entries.push({ key: ++keys, id: 0, ...changes })
     picture.value = null
   }
 
@@ -171,5 +189,13 @@ export function usePlaylistEditor(
     if (saved) open.value = null
   }
 
-  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, drop, save }
+  /** The id of the entry the open playlist shows right now, for the ledger's highlight (null: none open, or the playlist has no pictures). */
+  const activeEntryId = computed(() => {
+    const draft = open.value
+    if (!draft) return null
+    const list = playlists.value.find((p) => p.id === draft.id)
+    return list ? currentEntryId(list) : null
+  })
+
+  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, drop, save, activeEntryId }
 }

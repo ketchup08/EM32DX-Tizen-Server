@@ -26,6 +26,8 @@ const props = defineProps<{
   problem: string | null
   error: string
   busy: boolean
+  /** The id of the playlist entry the panel shows right now (a new picture is never it); null when there is none. */
+  activeEntryId: number | null
 }>()
 const emit = defineEmits<{ save: []; close: []; addPicture: [File]; addUrl: []; editPicture: [number]; move: [number, -1 | 1]; drop: [number] }>()
 
@@ -51,7 +53,13 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
       <div class="pl-field" role="group" aria-labelledby="pl-pictures">
         <span id="pl-pictures" class="pl-field__label">Pictures</span>
         <div class="pl-entries">
-          <div v-for="(entry, i) in draft.entries" :key="entry.key" class="pl-entry">
+          <div
+            v-for="(entry, i) in draft.entries"
+            :key="entry.key"
+            class="pl-entry"
+            :class="{ 'pl-entry--active': entry.id === activeEntryId }"
+            :aria-current="entry.id === activeEntryId ? 'true' : undefined"
+          >
             <button
               type="button"
               class="pl-entry__thumb"
@@ -74,7 +82,7 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
               <span class="pl-entry__sub">
                 {{ entry.type === 'url' ? 'From URL, downloaded anew each time' : entry.file ? 'Stored when the playlist is saved' : 'Picture' }}
                 · {{ i + 1 }} of {{ draft.entries.length }}
-                <template v-if="hasOwn(entry.options)"> · own rendering</template>
+                <template v-if="hasOwn(entry.options)"> · own rendering</template><template v-if="entry.id === activeEntryId"> · showing now</template>
               </span>
             </span>
             <span class="pl-entry__moves">
@@ -105,6 +113,7 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
 </template>
 
 <style lang="scss" scoped>
+@use 'sass:map';
 @use '../../styles/brutalist/_variables' as *;
 
 .pl-form {
@@ -187,6 +196,13 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
 .pl-entry__moves {
   display: flex;
   gap: $space-1;
+}
+
+// The picture the panel shows from this playlist right now: yellow, so the
+// ledger says at a glance which one is on the panel (cursor - 1, or the cursor
+// when nothing was taken since the last save).
+.pl-entry--active {
+  background: map.get($status, yellow);
 }
 
 .pl-entries__empty {
