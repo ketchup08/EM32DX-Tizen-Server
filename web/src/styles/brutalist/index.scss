@@ -64,3 +64,19 @@ html[data-theme="north"] {
 .spacer {
   flex: 1;
 }
+
+// Phones: keep the designed text size when the viewport rotates, and let
+// media shrink to their container instead of widening the page (which would
+// force the browser to zoom out and shrink everything).
+@media (max-width: 900px) {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  img,
+  video,
+  svg {
+    max-width: 100%;
+  }
+}
