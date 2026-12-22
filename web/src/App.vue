@@ -73,7 +73,9 @@ const barPanels = computed(() =>
     </Sidebar>
 
     <div class="shell__main">
-      <Topbar :crumb="crumb" :live="connected" />
+      <header class="shell__header">
+        <Topbar :crumb="crumb" :live="connected" />
+      </header>
       <main class="content">
         <RouterView />
       </main>
@@ -87,6 +89,7 @@ const barPanels = computed(() =>
 .shell {
   display: flex;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 // The rail stays put while the content scrolls; a long panel list scrolls inside it.
@@ -94,6 +97,7 @@ const barPanels = computed(() =>
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
   align-self: flex-start;
   overflow-y: auto;
 }
@@ -126,6 +130,17 @@ const barPanels = computed(() =>
 
 // As in the mock: below 900px the rail gives way to the bottom bar.
 @media (max-width: 900px) {
+  // The header stays with the user while the page scrolls; the bottom bar is
+  // fixed, so the content reserves room for both (plus the notch/home indicator).
+  .shell__header {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    /* Fill the notch/status-bar area in standalone mode; zero in a browser. */
+    padding-top: env(safe-area-inset-top, 0px);
+    background: var(--side-bg);
+  }
+
   .shell .shell__sidebar {
     display: none;
   }
@@ -140,7 +155,7 @@ const barPanels = computed(() =>
   }
 
   .content {
-    padding: 20px 18px 92px;
+    padding: 20px 18px calc(92px + env(safe-area-inset-bottom, 0px));
   }
 }
 </style>
@@ -151,5 +166,8 @@ body {
   background: var(--paper);
   color: var(--ink);
   font: 15px/1.4 ui-sans-serif, system-ui, 'Helvetica Neue', Arial, sans-serif;
+  /* iOS inflates text when the viewport is rotated; keep the designed sizes. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 </style>

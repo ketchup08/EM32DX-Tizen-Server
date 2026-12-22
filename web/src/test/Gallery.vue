@@ -313,6 +313,17 @@ const batteryRows = [
     <section class="block">
       <h2>Sidebar — mobile</h2>
       <div class="phone">
+        <header class="phone__head">
+          <span class="crumb">Home / Living room</span>
+          <span class="live"><StatusLed kind="awake" :size="8" /> Live</span>
+        </header>
+        <div class="phone__screen">
+          <div class="phone__body">
+            <PanelRow name="Living room" kind="awake" line="Awake · connected" battery="72%" />
+            <PanelRow name="Kitchen" kind="deep" line="Deep sleep · 06:30" battery="41%" />
+            <PanelRow name="Hallway" kind="late" line="Late · not seen" battery="58%" />
+          </div>
+        </div>
         <BottomBar
           :items="navItems"
           active="home"
@@ -574,51 +585,53 @@ const batteryRows = [
             <h2 class="card-title">Playlists</h2>
           </template>
 
-          <table class="pl-table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Pictures</th>
-                <th>Shown by</th>
-                <th>Last taken</th>
-                <th><span class="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(playlist, i) in playlists" :key="playlist.name">
-                <td class="pl-table__name">
-                  {{ playlist.name }}
-                  <Chip v-if="i === 0" thin>first</Chip>
-                </td>
-                <td>
-                  <span class="pl-strip">
-                    <ImageBox
-                      v-for="entry in playlist.entries.slice(0, 3)"
-                      :key="entry.title"
-                      :src="entry.thumb"
-                      :alt="entry.title"
-                      width="54px"
-                      height="36px"
-                    />
-                    <span class="edit-row__sub">
-                      {{ playlist.entries.length ? `${playlist.entries.length} ${playlist.entries.length === 1 ? 'picture' : 'pictures'}` : 'empty' }}
+          <div class="pl-table-scroll">
+            <table class="pl-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Pictures</th>
+                  <th>Shown by</th>
+                  <th>Last taken</th>
+                  <th><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(playlist, i) in playlists" :key="playlist.name">
+                  <td class="pl-table__name">
+                    {{ playlist.name }}
+                    <Chip v-if="i === 0" thin>first</Chip>
+                  </td>
+                  <td>
+                    <span class="pl-strip">
+                      <ImageBox
+                        v-for="entry in playlist.entries.slice(0, 3)"
+                        :key="entry.title"
+                        :src="entry.thumb"
+                        :alt="entry.title"
+                        width="54px"
+                        height="36px"
+                      />
+                      <span class="edit-row__sub">
+                        {{ playlist.entries.length ? `${playlist.entries.length} ${playlist.entries.length === 1 ? 'picture' : 'pictures'}` : 'empty' }}
+                      </span>
                     </span>
-                  </span>
-                </td>
-                <td class="edit-row__sub">
-                  {{ playlist.pickedBy ? `${playlist.pickedBy} ${playlist.pickedBy === 1 ? 'entry' : 'entries'}` : 'no entry' }}{{ i === 0 ? ' + entries that pick none' : '' }}
-                </td>
-                <td class="edit-row__sub">{{ playlist.lastTaken ?? '—' }}</td>
-                <td class="pl-table__acts">
-                  <Button size="sm" icon="pencil" title="Edit playlist" @click="editingPlaylist = i" />
-                  <Button size="sm" icon="x" title="Remove playlist" @click="playlists.splice(i, 1)" />
-                </td>
-              </tr>
-              <tr v-if="!playlists.length">
-                <td colspan="5" class="edit-row__sub">No playlist yet: add one, then pick it in a playlist entry.</td>
-              </tr>
-            </tbody>
-          </table>
+                  </td>
+                  <td class="edit-row__sub">
+                    {{ playlist.pickedBy ? `${playlist.pickedBy} ${playlist.pickedBy === 1 ? 'entry' : 'entries'}` : 'no entry' }}{{ i === 0 ? ' + entries that pick none' : '' }}
+                  </td>
+                  <td class="edit-row__sub">{{ playlist.lastTaken ?? '—' }}</td>
+                  <td class="pl-table__acts">
+                    <Button size="sm" icon="pencil" title="Edit playlist" @click="editingPlaylist = i" />
+                    <Button size="sm" icon="x" title="Remove playlist" @click="playlists.splice(i, 1)" />
+                  </td>
+                </tr>
+                <tr v-if="!playlists.length">
+                  <td colspan="5" class="edit-row__sub">No playlist yet: add one, then pick it in a playlist entry.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
           <form class="add-row" @submit.prevent="addPlaylist">
             <input v-model="newPlaylistName" class="pl-name" placeholder="New playlist name" maxlength="40" />
@@ -971,12 +984,53 @@ const batteryRows = [
 }
 
 @media (max-width: 700px) {
-  // On a phone the table keeps name, pictures and actions.
+  /* On a phone the table keeps name, pictures and actions and fits the card;
+     the state rows stack badge/kind on the first line, line and detail below. */
+  .pl-table {
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
+  }
+
+  .pl-table__name {
+    white-space: normal;
+  }
+
+  .pl-table__acts {
+    width: 112px;
+  }
+
+  .pl-table th,
+  .pl-table td {
+    padding: 8px 12px;
+  }
+
   .pl-table th:nth-child(3),
   .pl-table td:nth-child(3),
   .pl-table th:nth-child(4),
   .pl-table td:nth-child(4) {
     display: none;
+  }
+
+  .stage .states__item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+
+  .states__item > code {
+    order: 3;
+  }
+
+  .states__line {
+    order: 4;
+    flex-basis: 100%;
+  }
+
+  .states__item > :last-child {
+    order: 5;
+    flex-basis: 100%;
   }
 }
 
@@ -1254,6 +1308,7 @@ const batteryRows = [
 .phone {
   width: 340px;
   max-width: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   background: #182129;
@@ -1290,7 +1345,14 @@ const batteryRows = [
 }
 
 .phone__head .live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .phone__body {
