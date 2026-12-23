@@ -71,6 +71,14 @@ export class PictureLibrary {
     return info && this.repo.read(panelId, info)
   }
 
+  /** One of the panel's pictures as uploaded (or a default one), by its file id, with its type: for the web UI's crop. */
+  original(panelId: string, fileId: string): { data: Buffer; mime: string } | null {
+    for (const d of Object.values(DEFAULTS)) if (d.info.fileId === fileId) return { data: d.data, mime: d.info.mime }
+    const info = this.repo.get(panelId, fileId)
+    const data = info && this.repo.read(panelId, info)
+    return info && data ? { data, mime: info.mime } : null
+  }
+
   /** The pictures not in `used` go, rows and files. */
   prune(panelId: string, used: ReadonlySet<string>): void {
     this.repo.delete(panelId, this.repo.list(panelId).filter((p) => !used.has(p.fileId)))

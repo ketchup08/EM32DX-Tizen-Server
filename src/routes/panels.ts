@@ -533,6 +533,13 @@ export function panelsRoutes(ctx: Context) {
     return c.body(new Uint8Array(picture.data), 200, { 'Content-Type': picture.mime, 'Cache-Control': 'no-cache' })
   })
 
+  // A picture of the panel's (or a default one) by its file id, as uploaded: for the web UI's crop by hand, not in the API docs.
+  routes.get('/:id/originals/:fileId', (c) => {
+    const picture = ctx.pictures.original(c.var.panel.id, c.req.param('fileId'))
+    if (!picture) return c.json({ error: 'No such picture', issues: [] }, 404)
+    return c.body(new Uint8Array(picture.data), 200, { 'Content-Type': picture.mime, 'Cache-Control': 'no-cache' })
+  })
+
   return routes
 }
 

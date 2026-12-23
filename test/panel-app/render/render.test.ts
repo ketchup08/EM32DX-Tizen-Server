@@ -130,6 +130,26 @@ describe('filling the screen', () => {
     const bottom = detailed.at(320, 350)
     expect(bottom[0]! < 30 || (bottom[0]! > 160 && bottom[1]! < 30)).toBe(true) // a black or red square
   })
+
+  it('cuts the area chosen by hand, of the picture as it is seen (EXIF turned)', async () => {
+    // Four quadrants: red, green / blue, white; stored on its side, EXIF turning it upright.
+    const data = Buffer.alloc(400 * 400 * 3)
+    const colours = [[192, 0, 0], [0, 192, 0], [0, 0, 192], [255, 255, 255]]
+    for (let y = 0; y < 400; y++)
+      for (let x = 0; x < 400; x++) data.set(colours[(y < 200 ? 0 : 2) + (x < 200 ? 0 : 1)]!, (y * 400 + x) * 3)
+    const upright = await sharp(data, { raw: { width: 400, height: 400, channels: 3 } }).png().toBuffer()
+    // Turned a quarter left on disk; orientation 6 turns it back.
+    const sideways = await sharp(upright).rotate(-90).withMetadata({ orientation: 6 }).jpeg({ quality: 95 }).toBuffer()
+    const byHand = (area: { x: number; y: number; w: number; h: number }) =>
+      renderPicture(sideways, { layout: { type: 'fill', fill: { strategy: 'manual', area } } }, 640, 360)
+    const near = (got: number[], want: number[]) => got.every((v, i) => Math.abs(v - want[i]!) <= 30)
+    // The bottom right quadrant: white; the top left: red.
+    expect(near((await pixels(await byHand({ x: 0.55, y: 0.6, w: 0.4, h: 0.225 }))).at(320, 180), [255, 255, 255])).toBe(true)
+    expect(near((await pixels(await byHand({ x: 0.05, y: 0.1, w: 0.4, h: 0.225 }))).at(320, 180), [192, 0, 0])).toBe(true)
+    // By hand without an area: the middle.
+    const middle = await renderPicture(sideways, { layout: { type: 'fill', fill: { strategy: 'manual' } } }, 640, 360)
+    expect((await pixels(middle)).info).toMatchObject({ width: 640, height: 360 })
+  })
 })
 
 describe('the panel’s copy', () => {

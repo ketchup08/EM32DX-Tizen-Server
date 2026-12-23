@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import type { ImageInfo, Playlist, RenderOptions, UrlPicture } from '../../api'
-import { layered } from '../../render-options'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { originalUrl, type ImageInfo, type Playlist, type RenderOptions, type UrlPicture } from '../../api'
+import type { Area } from '../../crop'
+import { effectiveValue, layered, valueAt, withValue } from '../../render-options'
+import { useStore } from '../../store'
 import { DAYS, simpleCron, TYPE_LABELS, type Draft, type EntryType } from '../../scheduler-entries'
 import PreviewImage from '../PreviewImage.vue'
 import Button from './Button.vue'
+import CropEditor from './CropEditor.vue'
 import Modal from './Modal.vue'
 import Note from './Note.vue'
 import Field from './form/Field.vue'
@@ -82,6 +85,38 @@ const preview = computed<{ image: string | null; file: File | null; options: Ren
   }
   return null
 })
+
+/*
+ * Fill's crop by hand: the frame over the picture as uploaded (a new one from
+ * the browser), while the layout is fill and its crop is by hand. A new
+ * picture starts in the middle again.
+ */
+const renderOptions = useStore().renderOptions
+const chosen = (key: string) => {
+  const info = renderOptions.value.find((o) => o.key === key)
+  return info ? effectiveValue(info, [options.value]) : valueAt(options.value, key)
+}
+const byHand = computed(() => showsPicture.value && chosen('layout.type') === 'fill' && chosen('layout.fill.strategy') === 'manual')
+const fileUrl = ref<string | null>(null)
+watch(
+  () => draft.value.picture.file,
+  (file) => {
+    if (fileUrl.value) URL.revokeObjectURL(fileUrl.value)
+    fileUrl.value = file ? URL.createObjectURL(file) : null
+  },
+  { immediate: true },
+)
+onUnmounted(() => fileUrl.value && URL.revokeObjectURL(fileUrl.value))
+const cropSrc = computed(() => fileUrl.value ?? (stored.value ? originalUrl(props.panelId, stored.value.fileId) : null))
+const screen = computed(() => (props.portrait ? { width: 1440, height: 2560 } : { width: 2560, height: 1440 }))
+const area = computed({
+  get: () => (valueAt(draft.value.picture.options, 'layout.fill.area') as Area | null | undefined) ?? null,
+  set: (a: Area | null) => (draft.value.picture.options = withValue(draft.value.picture.options, 'layout.fill.area', a ?? undefined)),
+})
+watch(
+  () => [draft.value.picture.file, draft.value.picture.image],
+  () => (area.value = null),
+)
 
 const playlistChoices = computed(() => [
   { value: '', label: props.playlists[0] ? `The first (${props.playlists[0].name})` : 'The first playlist (none yet)' },
@@ -179,6 +214,7 @@ function asCron(on: boolean) {
         level="entry"
         :below="[panelOptions]"
       />
+      <CropEditor v-if="byHand && cropSrc" v-model="area" :src="cropSrc" :screen="screen" />
 
       <p v-if="error" class="entry-form__error" role="alert">{{ error }}</p>
     </form>

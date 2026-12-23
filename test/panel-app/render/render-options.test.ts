@@ -29,7 +29,7 @@ describe("the pipeline's options", () => {
 
   it('default to auto: the picture itself as the passe-partout, at the two shares', () => {
       expect(defaults(PIPELINE, 'panel')).toEqual({
-        layout: { type: 'auto', cropShare: 85, matShare: 20, fill: { strategy: 'entropy' }, mat: { colour: 'self', margin: 20, bevel: 0.006 } },
+        layout: { type: 'auto', cropShare: 85, matShare: 20, fill: { strategy: 'entropy', area: null }, mat: { colour: 'self', margin: 20, bevel: 0.006 } },
       lift: { roomLux: null },
       sharpen: { amount: 0.6 },
       grade: { gamma: 1, shadows: 0, highlights: 0, contrast: 1.05, saturation: 1.05, whitePoint: 0.93, highlightChroma: 0.55, tint: 0.006, temperature: -0.003 },
@@ -61,7 +61,7 @@ describe("the pipeline's options", () => {
     const panel = { lift: { roomLux: 28 }, sharpen: { amount: 1 } }
     const entry = { layout: { type: 'mat' as const, mat: { colour: 'cream' as const } }, sharpen: { amount: 0 } }
     const values = resolveValues('panel', panel, entry)
-    expect(values.layout).toEqual({ type: 'mat', cropShare: 85, matShare: 20, fill: { strategy: 'entropy' }, mat: { colour: 'cream', margin: 20, bevel: 0.006 } })
+    expect(values.layout).toEqual({ type: 'mat', cropShare: 85, matShare: 20, fill: { strategy: 'entropy', area: null }, mat: { colour: 'cream', margin: 20, bevel: 0.006 } })
     expect(values.lift.roomLux).toBe(28)
     expect(values.sharpen.amount).toBe(0)
     // null is a value (no lift), undefined leaves the one below.
@@ -130,10 +130,12 @@ describe('the options, described for clients', () => {
       when: { key: 'layout.type', is: 'auto' },
     })
     expect(byKey['layout.fill.strategy']).toMatchObject({
-      input: { kind: 'choice', values: ['centre', 'entropy', 'attention'] },
+      input: { kind: 'choice', values: ['centre', 'entropy', 'attention', 'manual'] },
       default: { panel: 'entropy', view: 'entropy' },
       when: { key: 'layout.type', is: 'fill' },
     })
+    // The crop by hand: set by the web UI's frame, no field of its own.
+    expect(byKey['layout.fill.area']).toMatchObject({ input: { kind: 'area' }, default: { panel: null, view: null }, levels: ['entry'], ui: 'api' })
     expect(byKey['layout.mat.margin']).toMatchObject({ input: { kind: 'number', min: 0, max: 100, integer: false }, unit: 'mm', when: { key: 'layout.type', is: 'mat' } })
     expect(byKey['layout.mat.colour']).toMatchObject({ input: { kind: 'choice', values: ['white', 'cream', 'grey', 'black', 'self'] } })
     expect(byKey['jpeg.quality']).toMatchObject({ input: { kind: 'number', integer: true }, default: { panel: 95, view: 92 }, levels: ['panel'] })

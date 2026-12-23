@@ -184,6 +184,11 @@ export function previewUrl(panelId: string, fileId: string, options: RenderOptio
   return `/api/panels/${panelId}/preview/${fileId}?${new URLSearchParams(previewQuery(options, width, target))}`
 }
 
+/** A stored picture (or a default one) as uploaded, by its file id: for the crop by hand. */
+export function originalUrl(panelId: string, fileId: string): string {
+  return `/api/panels/${panelId}/originals/${encodeURIComponent(fileId)}`
+}
+
 /** The light at the panel, as its options say; null: not said. */
 export function roomLuxOf(panel: Panel): number | null {
   return panel.options.lift?.roomLux ?? null

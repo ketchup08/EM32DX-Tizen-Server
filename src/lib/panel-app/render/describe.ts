@@ -12,6 +12,8 @@ export type OptionInput =
   | { kind: 'choice'; values: string[]; labels: Record<string, string> }
   | { kind: 'number'; min: number | null; max: number | null; integer: boolean; nullable: boolean }
   | { kind: 'toggle' }
+  /** A part of the picture (fill's crop by hand): `{ x, y, w, h }` in shares of it, or null. Set by the web UI's crop, not a field. */
+  | { kind: 'area' }
 
 export interface OptionInfo {
   /** Its place in the options, dotted: `layout.mat.colour`. */
@@ -67,10 +69,12 @@ function inputOf(schema: Json, key: string, labels: Record<string, string> = {})
   if (others?.length === 1 && schema.anyOf!.length === 2) {
     const inner = inputOf(others[0]!, key, labels)
     if (inner.kind === 'number') return { ...inner, nullable: true }
+    if (inner.kind === 'area') return inner
   }
   if (schema.type === 'number' || schema.type === 'integer') {
     return { kind: 'number', min: schema.minimum ?? null, max: schema.maximum ?? null, integer: schema.type === 'integer', nullable: false }
   }
   if (schema.type === 'boolean') return { kind: 'toggle' }
+  if (schema.type === 'object') return { kind: 'area' }
   throw new Error(`render option ${key}: no form field for its schema`)
 }
