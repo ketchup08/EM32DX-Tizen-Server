@@ -10,8 +10,13 @@
  * changes something only sends the change; what it changed comes back that
  * way, as for every other open page. What arrives while a load is under way
  * waits for it and goes on top, so a slow load cannot undo a newer update.
+ *
+ * While the WebSocket is down (never came up, or dropped and not yet back)
+ * it falls back to loading everything over HTTP every so often, so the page
+ * still shows data and catches up, only not instantly. Once the WebSocket is
+ * back its 'hello' loads afresh and the polling stops.
  */
-import { computed, type ComputedRef, inject, type InjectionKey, provide, ref, type Ref } from 'vue'
+import { computed, type ComputedRef, inject, type InjectionKey, provide, ref, type Ref, watch } from 'vue'
 import { LIVE_PLAYLIST_PREVIEWS } from '../../src/lib/websocket/messages'
 import { api, type Certificates, type PanelWithStatus, type Playlist, type RenderOptionInfo, type Settings } from './api'
 import { connected, type LiveMessage, onLiveMessage } from './live'
@@ -39,6 +44,10 @@ export const STORE: InjectionKey<Store> = Symbol('store')
 
 /** After a failed load, while connected, it tries again this much later. */
 const RETRY_MS = 5_000
+/** How long the WebSocket gets to come up (or back) before the polling starts. */
+const POLL_GRACE_MS = 3_000
+/** While the WebSocket is down, everything is loaded again this often. */
+const POLL_MS = 15_000
 
 export function createStore(): Store {
   const panels = ref<PanelWithStatus[]>([])
@@ -121,6 +130,23 @@ export function createStore(): Store {
     else if (waiting) waiting.push(m)
     else apply(m)
   })
+
+  // The fallback while the WebSocket is down: a load now and then. (A failed
+  // load is not retried on RETRY_MS then: the next poll is the retry.)
+  let poll: ReturnType<typeof setTimeout> | undefined
+  function schedulePoll(delay: number): void {
+    clearTimeout(poll)
+    poll = setTimeout(() => {
+      if (connected.value) return
+      void load()
+      schedulePoll(POLL_MS)
+    }, delay)
+  }
+  watch(connected, (up) => {
+    if (up) clearTimeout(poll)
+    else schedulePoll(POLL_GRACE_MS)
+  })
+  schedulePoll(POLL_GRACE_MS)
 
   return {
     panels,
