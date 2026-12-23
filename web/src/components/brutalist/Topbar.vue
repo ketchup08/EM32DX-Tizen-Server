@@ -10,8 +10,8 @@ const { label, toggle } = useTheme()
 <template>
   <div class="topbar">
     <span class="topbar__crumb">{{ crumb }}</span>
-    <span v-if="live" class="topbar__live"><i />Live</span>
-    <button class="topbar__theme" type="button" @click="toggle">Theme: {{ label }}</button>
+    <span v-if="live" class="topbar__live" title="Live"><i /><span class="topbar__wide">Live</span></span>
+    <button class="topbar__theme" type="button" :aria-label="`Theme: ${label}`" @click="toggle"><span class="topbar__wide">Theme: </span>{{ label }}</button>
   </div>
 </template>
 
@@ -32,6 +32,10 @@ const { label, toggle } = useTheme()
 }
 
 .topbar__crumb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11.5px;
   font-weight: 900;
   letter-spacing: 0.1em;
@@ -52,6 +56,7 @@ const { label, toggle } = useTheme()
   font-weight: 900;
   letter-spacing: 0.1em;
   text-transform: uppercase;
+  white-space: nowrap;
 
   i {
     width: 9px;
@@ -84,5 +89,35 @@ const { label, toggle } = useTheme()
 // Without the live pill the switcher still sits on the right.
 .topbar__crumb + .topbar__theme {
   margin-left: auto;
+}
+
+.topbar__theme {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+// Below 900px the topbar is the only header (the sidebar gives way to the bottom bar):
+// the same inset as the content, a little shorter.
+@media (max-width: 900px) {
+  .topbar {
+    height: 50px;
+    flex-basis: 50px;
+    padding: 0 18px;
+  }
+}
+
+// Phone: the crumb gets the room; the pill is just its light, the switcher just its value.
+@media (max-width: 560px) {
+  .topbar {
+    gap: $space-2;
+  }
+
+  .topbar__wide {
+    display: none;
+  }
+
+  .topbar__live {
+    padding: 6px;
+  }
 }
 </style>

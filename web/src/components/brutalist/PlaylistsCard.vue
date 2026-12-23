@@ -55,62 +55,64 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { d
       <h2 class="card-title">Playlists</h2>
     </template>
 
-    <table class="pl-table">
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Pictures</th>
-          <th>Shown by</th>
-          <th>Last taken</th>
-          <th><span class="sr-only">Actions</span></th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="(list, i) in props.playlists" :key="list.id">
-          <td class="pl-table__name">
-            {{ list.name }}
-            <Chip v-if="i === 0" thin>first</Chip>
-          </td>
-          <td>
-            <span class="pl-strip">
-              <span
-                v-for="{ entry, position, active } in strip(list)"
-                :key="entry.id"
-                class="pl-thumb"
-                :class="{ 'pl-thumb--portrait': portrait, 'pl-thumb--active': active }"
-                :title="active ? `Shown now: picture ${position + 1} of ${list.entries.length}` : `Picture ${position + 1} of ${list.entries.length}`"
-              >
-                <PreviewImage
-                  v-if="pictureOf(entry)"
-                  :key="panelId"
-                  :panel-id="panelId"
-                  :image="pictureOf(entry)"
-                  :options="layered(panelOptions, entry.options)"
-                  :width="portrait ? 48 : 108"
-                />
+    <div class="pl-fit">
+      <table class="pl-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Pictures</th>
+            <th>Shown by</th>
+            <th>Last taken</th>
+            <th><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(list, i) in props.playlists" :key="list.id">
+            <td class="pl-table__name">
+              {{ list.name }}
+              <Chip v-if="i === 0" thin>first</Chip>
+            </td>
+            <td>
+              <span class="pl-strip">
+                <span
+                  v-for="{ entry, position, active } in strip(list)"
+                  :key="entry.id"
+                  class="pl-thumb"
+                  :class="{ 'pl-thumb--portrait': portrait, 'pl-thumb--active': active }"
+                  :title="active ? `Shown now: picture ${position + 1} of ${list.entries.length}` : `Picture ${position + 1} of ${list.entries.length}`"
+                >
+                  <PreviewImage
+                    v-if="pictureOf(entry)"
+                    :key="panelId"
+                    :panel-id="panelId"
+                    :image="pictureOf(entry)"
+                    :options="layered(panelOptions, entry.options)"
+                    :width="portrait ? 48 : 108"
+                  />
+                </span>
+                <span class="pl-sub">
+                  <template v-if="list.active !== null">{{ list.active + 1 }} of {{ list.entries.length }} shown</template>
+                  <template v-else>empty</template>
+                </span>
               </span>
-              <span class="pl-sub">
-                <template v-if="list.active !== null">{{ list.active + 1 }} of {{ list.entries.length }} shown</template>
-                <template v-else>empty</template>
-              </span>
-            </span>
-          </td>
-          <td class="pl-sub">
-            {{ shownBy(list) ? count(shownBy(list), 'entry', 'entries') : 'no entry' }}
-          </td>
-          <td class="pl-sub">{{ when(list.lastTakenAt) }}</td>
-          <td class="pl-table__acts">
-            <Button size="sm" title="Previous picture" aria-label="Previous picture" :disabled="busy || list.entries.length < 2" @click="emit('step', list, -1)">◀</Button>
-            <Button size="sm" title="Next picture" aria-label="Next picture" :disabled="busy || list.entries.length < 2" @click="emit('step', list, 1)">▶</Button>
-            <Button size="sm" icon="pencil" title="Edit playlist" aria-label="Edit playlist" :disabled="busy" @click="emit('edit', list)" />
-            <Button size="sm" icon="x" title="Remove playlist" aria-label="Remove playlist" :disabled="busy" @click="emit('remove', list)" />
-          </td>
-        </tr>
-        <tr v-if="!props.playlists.length">
-          <td colspan="5" class="pl-sub">No playlist yet: add one, then pick it in a playlist entry.</td>
-        </tr>
-      </tbody>
-    </table>
+            </td>
+            <td class="pl-sub">
+              {{ shownBy(list) ? count(shownBy(list), 'entry', 'entries') : 'no entry' }}
+            </td>
+            <td class="pl-sub">{{ when(list.lastTakenAt) }}</td>
+            <td class="pl-table__acts">
+              <Button size="sm" title="Previous picture" aria-label="Previous picture" :disabled="busy || list.entries.length < 2" @click="emit('step', list, -1)">◀</Button>
+              <Button size="sm" title="Next picture" aria-label="Next picture" :disabled="busy || list.entries.length < 2" @click="emit('step', list, 1)">▶</Button>
+              <Button size="sm" icon="pencil" title="Edit playlist" aria-label="Edit playlist" :disabled="busy" @click="emit('edit', list)" />
+              <Button size="sm" icon="x" title="Remove playlist" aria-label="Remove playlist" :disabled="busy" @click="emit('remove', list)" />
+            </td>
+          </tr>
+          <tr v-if="!props.playlists.length">
+            <td colspan="5" class="pl-sub">No playlist yet: add one, then pick it in a playlist entry.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
 
     <form class="pl-add" @submit.prevent="emit('create')">
       <input v-model="newName" class="pl-name" placeholder="New playlist name" maxlength="40" aria-label="New playlist name" />
@@ -233,13 +235,61 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { d
   white-space: nowrap;
 }
 
-// On a phone the table keeps name, pictures and actions.
-@media (max-width: 700px) {
+// Sized by the card, not the window: beside the battery card it is narrow on a wide screen.
+.pl-fit {
+  container-type: inline-size;
+}
+
+// Narrow: the table keeps name, pictures and actions.
+@container (max-width: 760px) {
   .pl-table th:nth-child(3),
   .pl-table td:nth-child(3),
   .pl-table th:nth-child(4),
   .pl-table td:nth-child(4) {
     display: none;
+  }
+}
+
+// Too narrow for one line: each playlist stacks, name and actions over its pictures.
+@container (max-width: 600px) {
+  .pl-table,
+  .pl-table tbody {
+    display: block;
+  }
+
+  .pl-table thead {
+    display: none;
+  }
+
+  .pl-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: $space-3;
+    padding: $space-2 $space-3;
+    border-bottom: $border solid var(--line);
+  }
+
+  .pl-table td {
+    display: block;
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .pl-table td:nth-child(2),
+  .pl-table td[colspan] {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: $space-2;
+  }
+
+  .pl-table td[colspan] {
+    margin-top: 0;
+  }
+
+  .pl-table__name {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 </style>

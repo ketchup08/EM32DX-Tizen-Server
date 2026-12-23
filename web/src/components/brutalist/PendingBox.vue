@@ -27,6 +27,11 @@ defineSlots<{ default?: unknown }>()
   right: $space-3;
   bottom: $space-3;
   z-index: 1;
+  // A label wider than a small box (portrait, on a phone) sticks out to the
+  // left, into the stage, not off its clipped right edge.
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   width: 26%;
   background: var(--card);
   border: $border-thin solid var(--ink);
@@ -43,6 +48,8 @@ defineSlots<{ default?: unknown }>()
 
 .pending__label {
   display: block;
+  box-sizing: border-box;
+  min-width: 100%;
   padding: 2px $space-2;
   background: var(--ink);
   color: var(--paper);
@@ -54,6 +61,7 @@ defineSlots<{ default?: unknown }>()
 }
 
 .pending__screen {
+  align-self: stretch;
   aspect-ratio: 16 / 9;
   background: var(--thumb-a);
   overflow: hidden;

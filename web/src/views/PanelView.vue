@@ -384,6 +384,8 @@ async function upload(e: Event) {
 // As in the detail mock: the current image wide, the battery beside it.
 .detail-main {
   display: grid;
+  // minmax(0, …): an implicit auto column would grow to its widest card's content.
+  grid-template-columns: minmax(0, 1fr);
   gap: $space-5;
   min-width: 0;
 }

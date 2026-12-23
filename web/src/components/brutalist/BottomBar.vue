@@ -23,18 +23,21 @@ defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
       <Icon :name="item.icon" :size="18" />{{ item.short ?? item.label }}
     </a>
     <span class="bar__divider" aria-hidden="true" />
-    <component
-      :is="p.href ? 'a' : 'button'"
-      v-for="(p, i) in panels ?? []"
-      :key="i"
-      class="bar__item bar__panel"
-      :class="{ 'is-on': p.active }"
-      :href="p.href"
-      :type="p.href ? undefined : 'button'"
-    >
-      <StatusLed :kind="p.kind ?? 'awake'" :size="14" />
-      <span class="bar__pname">{{ p.name }}</span>
-    </component>
+    <!-- More panels than fit scroll sideways; the navigation stays put. -->
+    <div class="bar__panels">
+      <component
+        :is="p.href ? 'a' : 'button'"
+        v-for="(p, i) in panels ?? []"
+        :key="i"
+        class="bar__item bar__panel"
+        :class="{ 'is-on': p.active }"
+        :href="p.href"
+        :type="p.href ? undefined : 'button'"
+      >
+        <StatusLed :kind="p.kind ?? 'awake'" :size="14" />
+        <span class="bar__pname">{{ p.name }}</span>
+      </component>
+    </div>
   </nav>
 </template>
 
@@ -84,6 +87,22 @@ defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
   flex: 0 0 3px;
   margin: 6px 0;
   background: rgba(255, 255, 255, 0.14);
+}
+
+// Spread apart while they fit; space-between falls back to the start once they overflow.
+.bar__panels {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bar__item {
+  flex-shrink: 0;
 }
 
 .bar__panel {
