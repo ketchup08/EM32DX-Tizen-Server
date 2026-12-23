@@ -8,9 +8,12 @@ import { debounced, showRaw } from '../render-options'
  * stored one (`image`, a file id) by its URL, a new one (`file`) posted.
  * Changes are followed a moment after the last one, so typing in an option
  * asks for one render, not one per key. With "Show raw" as the panel gets it.
+ * The browser loads the picture only once it scrolls near view (loading="lazy").
+ * With `localFiles` (for long lists of thumbnails), a new file is shown as it
+ * is, from the browser, unrendered: no file is posted until it is saved.
  */
 
-const props = defineProps<{ panelId: string; image: string | null; file?: File | null; options: RenderOptions; width: number; title?: string }>()
+const props = defineProps<{ panelId: string; image: string | null; file?: File | null; options: RenderOptions; width: number; title?: string; localFiles?: boolean }>()
 
 const target = computed<PreviewTarget>(() => (showRaw.value ? 'panel' : 'view'))
 // The file itself is not compared as text: a new file is a new picture at once.
@@ -39,6 +42,10 @@ watch(
       loading.value = !!image
       return show(image ? previewUrl(props.panelId, image, options, width, to) : null)
     }
+    if (props.localFiles) {
+      loading.value = true
+      return show(URL.createObjectURL(file.value), true)
+    }
     loading.value = true
     try {
       const blob = await api.previewOf(props.panelId, file.value, options, width, to)
@@ -63,7 +70,7 @@ function failed() {
 </script>
 
 <template>
-  <img v-if="src" :src="src" :title="title" :class="{ loading }" alt="" @load="loading = false" @error="failed" />
+  <img v-if="src" :src="src" :title="title" loading="lazy" :class="{ loading }" alt="" @load="loading = false" @error="failed" />
   <span v-if="error" class="error" :title="error">{{ error }}</span>
 </template>
 

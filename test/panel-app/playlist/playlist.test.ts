@@ -60,24 +60,24 @@ describe('the playlists', () => {
     expect(() => ctx.playlists.changeEntry(panel.id, one.id, 999, { type: 'url', url: 'http://example.com/x' })).toThrow('no playlist entry 999')
   })
 
-  it('refuses entries without a picture or a URL, and too many', () => {
+  it('refuses entries without a picture or a URL, and takes any number of them', () => {
     const one = ctx.playlists.create(panel.id, 'One')
     expect(() => ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: [{ type: 'image', image: null }] })).toThrow('entry 1: a picture entry needs a picture')
     expect(() => ctx.playlists.addEntry(panel.id, one.id, { type: 'url', url: 'ftp://example.com/x' })).toThrow('the entry: only http and https URLs')
     expect(() => ctx.playlists.addEntry(panel.id, one.id, { type: 'url', url: null })).toThrow('a url entry needs a URL')
     const many = Array.from({ length: 25 }, () => ({ type: 'url' as const, url: 'http://example.com/x' }))
-    expect(() => ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: many })).toThrow('at most 24 entries')
     expect(ctx.playlists.entries(one)).toEqual([])
+    ctx.playlists.replace(panel.id, one.id, { name: 'One', entries: many })
+    expect(ctx.playlists.entries(one)).toHaveLength(25)
   })
 
-  it('refuses blank, taken and too-long names, and too many playlists', () => {
+  it('refuses blank, taken and too-long names, but not many playlists', () => {
     ctx.playlists.create(panel.id, 'One')
     expect(() => ctx.playlists.create(panel.id, '  ')).toThrow('a playlist needs a name')
     expect(() => ctx.playlists.create(panel.id, 'one')).toThrow('a playlist named one already exists')
     expect(() => ctx.playlists.create(panel.id, 'x'.repeat(41))).toThrow('a playlist name of at most 40 characters')
-    for (let i = 0; i < 7; i++) ctx.playlists.create(panel.id, `P${i}`) // One plus seven: eight, the most.
-    expect(() => ctx.playlists.create(panel.id, 'P8')).toThrow('at most 8 playlists')
-    expect(ctx.playlists.list(panel.id)).toHaveLength(8)
+    for (let i = 0; i < 9; i++) ctx.playlists.create(panel.id, `P${i}`)
+    expect(ctx.playlists.list(panel.id)).toHaveLength(10)
   })
 
   it('each playlist rotates on its own, from its own cursor', async () => {

@@ -28,7 +28,7 @@ const props = withDefaults(defineProps<Props>(), {
       background: props.bg,
     }"
   >
-    <img v-if="props.src" :src="props.src" :alt="props.alt ?? ''" :style="{ objectFit: props.fit }" />
+    <img v-if="props.src" :src="props.src" loading="lazy" :alt="props.alt ?? ''" :style="{ objectFit: props.fit }" />
     <slot />
   </div>
 </template>

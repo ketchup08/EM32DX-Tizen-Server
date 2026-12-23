@@ -41,7 +41,7 @@ defineEmits<{ upload: []; install: [] }>()
 <template>
   <article class="panel-card">
     <PanelScreen class="panel-card__stage" :portrait="props.portrait">
-      <img v-if="props.image" :src="props.image" :alt="props.imageAlt ?? ''" />
+      <img v-if="props.image" :src="props.image" loading="lazy" :alt="props.imageAlt ?? ''" />
       <template #overlay>
         <Badge><StatusLed :kind="props.kind" :size="8" /> {{ props.label }}</Badge>
         <Badge v-if="props.since" at="bottom" :loud="false">{{ props.since }}</Badge>

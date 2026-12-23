@@ -79,7 +79,7 @@ const choices = computed(() => panels.value.map((p) => ({ p, status: panelStatus
   <div v-if="file && !target" class="send">
     <Card class="send__picture">
       <template #header><h2 class="card-title">Picture</h2></template>
-      <img v-if="preview" :src="preview" :alt="file.name" />
+      <img v-if="preview" :src="preview" loading="lazy" :alt="file.name" />
       <p class="send__name">{{ file.name }}</p>
     </Card>
 

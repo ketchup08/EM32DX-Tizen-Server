@@ -93,6 +93,7 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
                 :file="entry.file"
                 :options="layered(panelOptions, entry.options)"
                 :width="portrait ? 68 : 180"
+                local-files
               />
             </button>
             <span class="pl-entry__fields">
