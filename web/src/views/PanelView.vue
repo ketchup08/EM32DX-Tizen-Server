@@ -276,6 +276,7 @@ async function upload(e: Event) {
           @add-url="lists.addUrl"
           @edit-picture="lists.editPicture"
           @move="lists.move"
+          @shuffle="lists.shuffle"
           @drop="lists.drop"
         />
 

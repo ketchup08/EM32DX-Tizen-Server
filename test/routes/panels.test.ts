@@ -310,6 +310,65 @@ describe('/api/panels', () => {
     expect((await json('PUT', `/api/panels/${panel.id}/playlists/999`, { name: 'X', entries: [] })).status).toBe(404)
   })
 
+  it('randomizes a playlist on the server, keeping its entries and starting its rotation over', async () => {
+    const panel = await addPanel()
+    const created = await app.request(`/api/panels/${panel.id}/playlists`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Kitchen' }) })
+    expect(created.status).toBe(201)
+    const playlist = (await created.json()) as { id: number }
+    const base = `/api/panels/${panel.id}/playlists/${playlist.id}`
+    for (const i of [1, 2, 3, 4]) {
+      const added = await app.request(`${base}/entries`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'url', url: `https://example.com/${i}.jpg` }) })
+      expect(added.status).toBe(201)
+    }
+    type PlaylistBody = {
+      id: number
+      name: string
+      entries: { id: number; type: string; image: string | null; url: string | null }[]
+      next: { entry: { id: number }; picture: string | null }[]
+      cursor: number
+      lastTakenAt: string | null
+    }
+    const read = async () => ((await (await app.request(`/api/panels/${panel.id}/playlists?count=1`)).json()) as { playlists: PlaylistBody[] }).playlists[0]!
+
+    const before = await read()
+    expect(before.entries.map((e) => e.url)).toEqual(['https://example.com/1.jpg', 'https://example.com/2.jpg', 'https://example.com/3.jpg', 'https://example.com/4.jpg'])
+
+    // Move the rotation somewhere, so the test can see it start over.
+    ctx.db.$client.prepare('update panel_playlists set cursor = 2, taken_at = ? where id = ?').run(Date.now(), playlist.id)
+    expect((await read()).cursor).toBe(2)
+
+    const shuffled = (await (await app.request(`${base}/shuffle`, { method: 'POST' })).json()) as PlaylistBody
+    expect(shuffled.entries.map((e) => e.id).sort()).toEqual(before.entries.map((e) => e.id).sort()) // every entry, same ids
+    expect(shuffled.cursor).toBe(0)
+    expect(shuffled.lastTakenAt).toBeNull()
+    expect(shuffled.next[0]!.entry.id).toBe(shuffled.entries[0]!.id) // the rotation starts at the new first
+
+    // It is a random order, not the old one: more shuffles eventually leave it.
+    const oldOrder = before.entries.map((e) => e.id).join(',')
+    let changed = false
+    for (let i = 0; i < 20 && !changed; i++) {
+      const res = await app.request(`${base}/shuffle`, { method: 'POST' })
+      expect(res.status).toBe(200)
+      if (((await res.json()) as PlaylistBody).entries.map((e) => e.id).join(',') !== oldOrder) changed = true
+    }
+    expect(changed).toBe(true)
+
+    // Another panel's playlist (or a gone one) is no playlist of this one.
+    const other = await addPanel()
+    expect((await app.request(`/api/panels/${other.id}/playlists/${playlist.id}/shuffle`, { method: 'POST' })).status).toBe(404)
+    expect((await app.request(`/api/panels/${panel.id}/playlists/999/shuffle`, { method: 'POST' })).status).toBe(404)
+
+    // A single-entry playlist has nothing to reorder, and still starts over.
+    const single = (await (
+      await app.request(`/api/panels/${panel.id}/playlists`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'One' }) })
+    ).json()) as { id: number }
+    await app.request(`/api/panels/${panel.id}/playlists/${single.id}/entries`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'url', url: 'https://example.com/only.jpg' }) })
+    ctx.db.$client.prepare('update panel_playlists set cursor = 0, taken_at = ? where id = ?').run(Date.now(), single.id)
+    const one = (await (await app.request(`/api/panels/${panel.id}/playlists/${single.id}/shuffle`, { method: 'POST' })).json()) as PlaylistBody
+    expect(one.entries.map((e) => e.url)).toEqual(['https://example.com/only.jpg'])
+    expect(one.cursor).toBe(0)
+  })
+
   it("keeps each panel's playlists to itself, with names unique per panel", async () => {
     const [a, b] = [await addPanel(), await addPanel()]
     const json = (method: string, path: string, body?: unknown) =>

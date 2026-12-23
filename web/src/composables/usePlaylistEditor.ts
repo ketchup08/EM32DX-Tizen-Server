@@ -2,15 +2,17 @@ import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { api, type PanelWithStatus, type Playlist, type PlaylistInput, type RenderOptions } from '../api'
 import { draftProblem, toDraft, type Draft } from '../scheduler-entries'
 
-/*
+/**
  * Editing a panel's playlists (the Playlists card): a new one by its name, one
  * removed, and one at a time in a dialog, its name and pictures in order,
  * saved as a whole (PUT: the entries replace all there were and its rotation
  * starts over). New pictures go along in the same request. Each change goes
  * through the page's `run`; the playlists as changed come back live (usePlaylists).
- * One picture of it is edited in a dialog of its own, over the playlist's:
- * the scheduler's picture dialog (EntryModal), its draft a scheduler draft;
- * applied, it goes back into the playlist's draft.
+ * Randomize saves the draft and asks the server for a new, random order
+ * (POST .../shuffle), then the draft follows it. One picture of it is edited
+ * in a dialog of its own, over the playlist's: the scheduler's picture dialog
+ * (EntryModal), its draft a scheduler draft; applied, it goes back into the
+ * playlist's draft.
  */
 
 /** One picture of a playlist being edited: a stored one, a new file, or a URL (downloaded anew each time). */
@@ -147,9 +149,15 @@ export function usePlaylistEditor(
     open.value?.entries.splice(i, 1)
   }
 
-  async function save() {
+  /**
+   * Saves the draft (its name and its pictures, new files included); the
+   * dialog stays open, so another action can follow (randomize). The playlist
+   * as the server saved it, or null when the draft is incomplete or the save
+   * failed.
+   */
+  async function persist(notice?: string): Promise<Playlist | null> {
     const d = open.value
-    if (!d || problem.value) return
+    if (!d || problem.value) return null
     const files: File[] = []
     const entries: PlaylistInput['entries'] = d.entries.map((e) => {
       if (e.type === 'url') return { type: 'url', url: e.url.trim(), options: e.options }
@@ -159,9 +167,40 @@ export function usePlaylistEditor(
       }
       return { type: 'image', image: e.image, options: e.options }
     })
-    const saved = await run(() => api.setPlaylist(panelId(), d.id, { name: d.name.trim(), entries }, files), `Playlist ${d.name.trim()} saved: it starts over at its first picture.`)
-    if (saved) open.value = null
+    let saved: Playlist | null = null
+    const ok = await run(async () => {
+      saved = await api.setPlaylist(panelId(), d.id, { name: d.name.trim(), entries }, files)
+    }, notice)
+    return ok ? saved : null
   }
 
-  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, drop, save }
+  async function save() {
+    const d = open.value
+    if (!d) return
+    if (await persist(`Playlist ${d.name.trim()} saved: it starts over at its first picture.`)) open.value = null
+  }
+
+  /**
+   * The playlist's pictures in a new, random order: the editor's changes are
+   * saved first (so the server shuffles exactly what is shown, new pictures
+   * included), then the server picks the order and the draft follows it. The
+   * rotation starts over, as after a save. The server's answers are used, not
+   * the store: the live update may not have arrived yet.
+   */
+  async function shuffle() {
+    const d = open.value
+    if (!d) return
+    const saved = await persist()
+    if (!saved) return
+    // The draft as saved: its new files are stored pictures now, so should the
+    // shuffle fail, saving again does not upload them twice.
+    if (open.value?.id === saved.id) edit(saved)
+    let next: Playlist | null = null
+    const ok = await run(async () => {
+      next = await api.shufflePlaylist(panelId(), saved.id)
+    }, `Playlist ${saved.name} randomized: it starts over at its first picture.`)
+    if (ok && next && open.value?.id === saved.id) edit(next)
+  }
+
+  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, shuffle, drop, save }
 }

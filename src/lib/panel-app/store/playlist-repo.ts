@@ -90,6 +90,27 @@ export class PlaylistRepo {
     })
   }
 
+  /**
+   * Puts the entries in the given order (their ids, every one of them once);
+   * only their positions change, so their ids and pictures stay. The caller
+   * must pass every entry of the playlist exactly once.
+   */
+  reorder(playlistId: number, ids: number[]): void {
+    this.db.transaction((tx) => {
+      ids.forEach((id, position) => {
+        tx.update(playlistEntries)
+          .set({ position })
+          .where(and(eq(playlistEntries.playlistId, playlistId), eq(playlistEntries.id, id)))
+          .run()
+      })
+    })
+  }
+
+  /** The rotation starts over: the first entry next, and no picture taken since the save. */
+  resetRotation(playlistId: number): void {
+    this.db.update(panelPlaylists).set({ cursor: 0, takenAt: null }).where(eq(panelPlaylists.id, playlistId)).run()
+  }
+
   /** One entry at the end of the playlist: its id. */
   append(playlistId: number, entry: PlaylistEntry): number {
     return this.db.transaction((tx) => {

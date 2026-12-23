@@ -11,7 +11,8 @@ import InputField from './form/InputField.vue'
 
 /*
  * One playlist in a dialog (usePlaylistEditor): its name, and its pictures in
- * order, each moved up or down or taken out; new pictures added from files at
+ * order, each moved up or down or taken out; Randomize saves the dialog and
+ * asks the server for a new, random order; new pictures added from files at
  * once, or one at a time (a picture from a URL, downloaded anew each time). A
  * picture is edited in the dialog of a scheduler picture (EntryModal), over
  * this one: the picture, its URL and its rendering. Saving is the page's.
@@ -27,7 +28,7 @@ const props = defineProps<{
   error: string
   busy: boolean
 }>()
-const emit = defineEmits<{ save: []; close: []; addPicture: [File]; addUrl: []; editPicture: [number]; move: [number, -1 | 1]; drop: [number] }>()
+const emit = defineEmits<{ save: []; close: []; addPicture: [File]; addUrl: []; editPicture: [number]; move: [number, -1 | 1]; shuffle: []; drop: [number] }>()
 
 const fileInput = ref<HTMLInputElement | null>(null)
 function pick(e: Event) {
@@ -49,8 +50,17 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
 
       <!-- Not a Field: a <label> around these buttons would press the first of them on any click in it. -->
       <div class="pl-field" role="group" aria-labelledby="pl-pictures">
-        <span id="pl-pictures" class="pl-field__label">Pictures</span>
         <div class="pl-entries">
+          <div class="pl-entries__head">
+            <span id="pl-pictures" class="pl-field__label">Pictures</span>
+            <Button
+              size="sm"
+              title="Randomize the order (saves first)"
+              aria-label="Randomize the order"
+              :disabled="busy || draft.entries.length < 2 || !!problem"
+              @click="emit('shuffle')"
+            >Randomize</Button>
+          </div>
           <div v-for="(entry, i) in draft.entries" :key="entry.key" class="pl-entry">
             <button
               type="button"
@@ -129,6 +139,14 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
 .pl-entries {
   border: $border solid var(--ink);
   background: var(--card);
+}
+
+.pl-entries__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-3;
+  padding: $space-2 $space-3;
 }
 
 .pl-entry {

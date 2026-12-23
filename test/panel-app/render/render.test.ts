@@ -185,12 +185,15 @@ describe('the panel’s copy', () => {
     expect(at(1280, win.y + 1)[0]!).toBeLessThan(at(1280, win.y + 40)[0]! - 10)
   })
 
-  it('blurs the picture into its board, and dithers it to inks', async () => {
+  it('leaves the self board to the panel to dither, as the picture, graded as the picture', async () => {
     const { at } = await pixels(await renderPicture(await redBlue(), matIn('self'), 2560, 1440, panel))
-    // Every board pixel is near one of the panel's inks (the blurred photo is dithered).
-    for (const [x, y] of [[200, 300], [200, 1200], [200, 720], [2300, 300], [100, 1300]]) {
-      expect(dist(nearestInk(at(x, y)), at(x, y))).toBeLessThan(60)
-    }
+    // Where the halves blend, the board is smooth, not dots of pure ink: neighbours alike, and far from any ink.
+    const blend = at(200, 720)
+    expect(dist(nearestInk(blend), blend)).toBeGreaterThan(60)
+    for (const [dx, dy] of [[1, 0], [0, 1], [3, 2]]) expect(dist(at(200 + dx, 720 + dy), blend)).toBeLessThan(25)
+    // Graded as the picture, not pushed further: its red no stronger than the picture's own.
+    const win = matWindow({ width: 400, height: 400 }, LANDSCAPE, 20)
+    expect(at(200, 300)[0]!).toBeLessThanOrEqual(at(1280, win.y + 100)[0]! + 8)
   })
 })
 

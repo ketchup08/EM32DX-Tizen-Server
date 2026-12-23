@@ -219,6 +219,16 @@ const setPlaylist = createRoute({
   responses: { 200: json(Playlist, 'Saved; the panel takes it from its next fresh wake'), ...errors },
 })
 
+const shufflePlaylist = createRoute({
+  method: 'post',
+  path: '/{id}/playlists/{playlistId}/shuffle',
+  summary: 'Randomize a playlist',
+  description: `${playlistDescription} The entries get a new, random order — the server picks it, keeping every entry and its id — and the rotation starts over.`,
+  tags: playlistTags,
+  request: { params: PlaylistId },
+  responses: { 200: json(Playlist, 'Randomized; the panel takes it from its next fresh wake'), ...errors },
+})
+
 const removePlaylist = createRoute({
   method: 'delete',
   path: '/{id}/playlists/{playlistId}',
@@ -458,6 +468,7 @@ export function panelsRoutes(ctx: Context) {
       if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
       return c.json(viewOf(ctx.playlists.replace(panel.id, playlistId, input.data, body.pictures)), 200)
     })
+    .openapi(shufflePlaylist, (c) => c.json(viewOf(ctx.playlists.shuffle(c.var.panel.id, c.req.valid('param').playlistId)), 200))
     .openapi(removePlaylist, (c) => {
       ctx.playlists.remove(c.var.panel.id, c.req.valid('param').playlistId)
       return c.body(null, 204)
