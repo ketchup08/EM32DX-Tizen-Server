@@ -178,7 +178,7 @@ async function upload(e: Event) {
 
         <Card flush class="scheduled">
           <template #header>
-            <h2 class="card-title">Scheduled</h2>
+            <h2 class="card-title">Schedule</h2>
           </template>
 
           <div class="scheduled__strip">
