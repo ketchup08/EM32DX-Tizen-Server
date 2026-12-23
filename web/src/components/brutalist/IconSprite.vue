@@ -27,6 +27,10 @@
       <path d="M4 20h4.5L19 9.5l-4.5-4.5L4 15.5z" />
       <path d="M14.5 6.5l4 4" />
     </symbol>
+    <symbol id="icon-crop" viewBox="0 0 24 24">
+      <path d="M6 2v16h16" />
+      <path d="M2 6h16v16" />
+    </symbol>
     <symbol id="icon-upload" viewBox="0 0 24 24">
       <path d="M12 15V3" />
       <path d="M7 8l5-5 5 5" />

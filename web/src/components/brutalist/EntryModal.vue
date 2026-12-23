@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { originalUrl, type ImageInfo, type Playlist, type RenderOptions, type UrlPicture } from '../../api'
 import type { Area } from '../../crop'
 import { effectiveValue, layered, valueAt, withValue } from '../../render-options'
@@ -118,6 +118,16 @@ watch(
   () => (area.value = null),
 )
 
+/** The shortcut: fill, the crop by hand, and the frame brought into view. */
+const cropBox = ref<HTMLElement | null>(null)
+async function cropByHand() {
+  let o = withValue(draft.value.picture.options, 'layout.type', 'fill')
+  o = withValue(o, 'layout.fill.strategy', 'manual')
+  draft.value.picture.options = o
+  await nextTick()
+  cropBox.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
 const playlistChoices = computed(() => [
   { value: '', label: props.playlists[0] ? `The first (${props.playlists[0].name})` : 'The first playlist (none yet)' },
   ...props.playlists.map((p) => ({ value: String(p.id), label: p.name })),
@@ -164,6 +174,7 @@ function asCron(on: boolean) {
             {{ draft.picture.file ? draft.picture.file.name : stored ? stored.title || 'Picture' : 'No picture yet' }}
             <small v-if="draft.picture.file">stored when the {{ forPlaylist ? 'playlist' : 'entry' }} is saved</small>
           </span>
+          <Button v-if="draft.picture.file || stored" size="sm" icon="crop" title="Fill the screen, with the crop chosen by hand" @click="cropByHand">Crop</Button>
           <Button size="sm" icon="upload" @click="fileInput?.click()">{{ draft.picture.file || stored ? 'Another' : 'Choose' }}</Button>
           <input ref="fileInput" class="sr-only" type="file" accept="image/png,image/jpeg" tabindex="-1" aria-hidden="true" @change="pick" />
         </span>
@@ -214,7 +225,9 @@ function asCron(on: boolean) {
         level="entry"
         :below="[panelOptions]"
       />
-      <CropEditor v-if="byHand && cropSrc" v-model="area" :src="cropSrc" :screen="screen" />
+      <div v-if="byHand && cropSrc" ref="cropBox">
+        <CropEditor v-model="area" :src="cropSrc" :screen="screen" />
+      </div>
 
       <p v-if="error" class="entry-form__error" role="alert">{{ error }}</p>
     </form>
