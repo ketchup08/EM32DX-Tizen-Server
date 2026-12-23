@@ -2,7 +2,7 @@ import { InvalidInput, NoSuchEntry } from '../errors.js'
 import type { PanelEvents } from '../events.js'
 import { checkUrl, intake, optionsOf, type PictureChange } from '../pictures/source.js'
 import type { NewPicture, PictureLibrary } from '../pictures/library.js'
-import { MAX_PLAYLIST_ENTRIES, MAX_PLAYLIST_NAME, MAX_PLAYLISTS, type Playlist, type PlaylistEntry } from './model.js'
+import { activePosition, MAX_PLAYLIST_ENTRIES, MAX_PLAYLIST_NAME, MAX_PLAYLISTS, type Playlist, type PlaylistEntry } from './model.js'
 import { shuffleEntries } from './shuffle.js'
 import type { PlaylistRepo } from '../store/playlist-repo.js'
 import type { Transaction } from '../store/transaction.js'
@@ -21,10 +21,11 @@ export interface PlaylistEntryChange extends PictureChange {
   type: PlaylistEntry['type']
 }
 
-/** A playlist as it is saved: its name (unique per panel) and its entries, in order. */
+/** A playlist as it is saved: its name (unique per panel), its entries in order, and the one it shows now (its index; the first when left out). */
 export interface PlaylistChange {
   name: string
   entries: PlaylistEntryChange[]
+  active?: number | undefined
 }
 
 export class PlaylistEditor {
@@ -74,12 +75,17 @@ export class PlaylistEditor {
   /**
    * Saves the whole playlist (its name — a new one renames it — and its
    * entries) and its new pictures, in one step; the entries replace all there were
-   * (new ids, the rotation starts over, nothing taken yet — the panel shows
-   * the first entry, and takes the next when the playlist entry comes around).
+   * (new ids, the rotation starts over at `active`, the first when left out,
+   * nothing taken yet — the panel shows that entry, and takes the next when
+   * the playlist entry comes around).
    */
   replace(panelId: string, playlistId: number, input: PlaylistChange, pictures: NewPicture[] = []): Playlist {
     const playlist = this.mustGet(panelId, playlistId)
     if (input.entries.length > MAX_PLAYLIST_ENTRIES) throw new InvalidInput(`at most ${MAX_PLAYLIST_ENTRIES} entries`)
+    const active = input.active ?? 0
+    if (active !== 0 && (!Number.isInteger(active) || active < 0 || active >= input.entries.length)) {
+      throw new InvalidInput(`the active picture ${active + 1} is not one of the ${input.entries.length} entries`)
+    }
     const name = this.checkName(panelId, input.name, playlistId)
     const resolve = intake(this.pictures, playlist.panelId, pictures)
     const entries = input.entries.map((e, i) => this.entryOf(`entry ${i + 1}`, e, resolve))
@@ -87,9 +93,27 @@ export class PlaylistEditor {
       resolve.store()
       this.repo.replace(playlistId, entries)
       this.repo.rename(playlistId, name)
+      if (active) this.repo.showFrom(playlistId, active)
     })
     this.changed(panelId, `the playlist ${name}`)
-    return { ...playlist, name, cursor: 0, lastTakenAt: null }
+    return { ...playlist, name, cursor: active, lastTakenAt: null }
+  }
+
+  /**
+   * The playlist moved one picture forward (1) or back (-1) from the one it
+   * shows now, wrapping around: the panel shows that one from its next
+   * question, and the rotation goes on from there. The playlist as it is
+   * after it; an empty playlist stays as it is.
+   */
+  step(panelId: string, playlistId: number, by: -1 | 1): Playlist {
+    const playlist = this.mustGet(panelId, playlistId)
+    const length = this.repo.entries(playlistId).length
+    const active = activePosition(playlist, length)
+    if (active === null) return playlist
+    const position = (active + by + length) % length
+    this.repo.showFrom(playlistId, position)
+    this.changed(panelId, `the playlist ${playlist.name} ${by > 0 ? 'forward' : 'back'} to picture ${position + 1}`)
+    return { ...playlist, cursor: position, lastTakenAt: null }
   }
 
   /**

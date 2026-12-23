@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { RenderOptions, UrlPicture } from '../../api'
-import type { PlaylistDraft } from '../../composables/usePlaylistEditor'
+import { activeIndex, type PlaylistDraft } from '../../composables/usePlaylistEditor'
 import { layered } from '../../render-options'
 import PreviewImage from '../PreviewImage.vue'
 import Button from './Button.vue'
+import Chip from './Chip.vue'
 import Modal from './Modal.vue'
 import Note from './Note.vue'
 import InputField from './form/InputField.vue'
@@ -15,7 +16,9 @@ import InputField from './form/InputField.vue'
  * asks the server for a new, random order; new pictures added from files at
  * once, or one at a time (a picture from a URL, downloaded anew each time). A
  * picture is edited in the dialog of a scheduler picture (EntryModal), over
- * this one: the picture, its URL and its rendering. Saving is the page's.
+ * this one: the picture, its URL and its rendering. One picture is marked as
+ * the one the playlist shows (the one it shows now, to begin with); another
+ * is picked with its Show button, and shown once saved. Saving is the page's.
  */
 
 const draft = defineModel<PlaylistDraft>({ required: true })
@@ -28,7 +31,20 @@ const props = defineProps<{
   error: string
   busy: boolean
 }>()
-const emit = defineEmits<{ save: []; close: []; addPicture: [File]; addUrl: []; editPicture: [number]; move: [number, -1 | 1]; shuffle: []; drop: [number] }>()
+const emit = defineEmits<{
+  save: []
+  close: []
+  addPicture: [File]
+  addUrl: []
+  editPicture: [number]
+  move: [number, -1 | 1]
+  shuffle: []
+  drop: [number]
+  setActive: [number]
+}>()
+
+/** The picture the playlist shows once saved: its place in the draft. */
+const active = computed(() => activeIndex(draft.value))
 
 const fileInput = ref<HTMLInputElement | null>(null)
 function pick(e: Event) {
@@ -61,7 +77,7 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
               @click="emit('shuffle')"
             >Randomize</Button>
           </div>
-          <div v-for="(entry, i) in draft.entries" :key="entry.key" class="pl-entry">
+          <div v-for="(entry, i) in draft.entries" :key="entry.key" class="pl-entry" :class="{ 'pl-entry--active': i === active }">
             <button
               type="button"
               class="pl-entry__thumb"
@@ -80,7 +96,10 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
               />
             </button>
             <span class="pl-entry__fields">
-              <span class="pl-entry__name">{{ entry.type === 'url' ? entry.url || 'No URL yet' : entry.file ? entry.file.name : 'Picture' }}</span>
+              <span class="pl-entry__name">
+                {{ entry.type === 'url' ? entry.url || 'No URL yet' : entry.file ? entry.file.name : 'Picture' }}
+                <Chip v-if="i === active" thin>shown</Chip>
+              </span>
               <span class="pl-entry__sub">
                 {{ entry.type === 'url' ? 'From URL, downloaded anew each time' : entry.file ? 'Stored when the playlist is saved' : 'Picture' }}
                 · {{ i + 1 }} of {{ draft.entries.length }}
@@ -88,6 +107,13 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
               </span>
             </span>
             <span class="pl-entry__moves">
+              <Button
+                size="sm"
+                title="Show this picture now (once saved)"
+                :aria-label="i === active ? 'Shown now' : 'Show this picture now'"
+                :aria-pressed="i === active"
+                @click="emit('setActive', i)"
+              >Show</Button>
               <Button size="sm" icon="pencil" title="Edit picture" aria-label="Edit picture" @click="emit('editPicture', i)" />
               <Button size="sm" title="Move up" aria-label="Move up" :disabled="i === 0" @click="emit('move', i, -1)">↑</Button>
               <Button size="sm" title="Move down" aria-label="Move down" :disabled="i === draft.entries.length - 1" @click="emit('move', i, 1)">↓</Button>
@@ -103,7 +129,7 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
         </div>
       </div>
 
-      <Note>Each picture's rendering goes over the panel's and over that of the scheduler entry showing the playlist. Saving starts the rotation over. New pictures are stored with the playlist.</Note>
+      <Note>Each picture's rendering goes over the panel's and over that of the scheduler entry showing the playlist. Saving starts the rotation at the picture marked shown; the panel gets it at its next question. New pictures are stored with the playlist.</Note>
       <p v-if="error" class="pl-form__error" role="alert">{{ error }}</p>
     </form>
     <template #footer>
@@ -156,6 +182,16 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
   align-items: center;
   padding: $space-2 $space-3;
   border-bottom: $border solid var(--line);
+
+  // The picture the playlist shows: highlighted across the row, as the scheduler's next entry.
+  &--active {
+    background: var(--accent);
+    color: var(--accent-ink);
+
+    .pl-entry__sub {
+      color: var(--accent-soft);
+    }
+  }
 }
 
 .pl-entry__thumb {

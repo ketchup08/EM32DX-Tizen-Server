@@ -258,6 +258,7 @@ async function upload(e: Event) {
           @edit="lists.edit"
           @remove="lists.remove"
           @create="lists.create"
+          @step="lists.step"
         />
 
         <PlaylistModal
@@ -278,6 +279,7 @@ async function upload(e: Event) {
           @move="lists.move"
           @shuffle="lists.shuffle"
           @drop="lists.drop"
+          @set-active="lists.setActive"
         />
 
         <EntryModal

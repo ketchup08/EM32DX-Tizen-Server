@@ -63,6 +63,17 @@ export function playlistNext(entries: PlaylistEntry[], cursor: number): { entry:
   return { entry: entries[position]!, cursor: (position + 1) % entries.length }
 }
 /**
+ * The position of the entry the playlist shows right now (PlaylistRotation.peek):
+ * the one taken last, or the cursor's when none was taken since the last save
+ * or step. Null for an empty playlist.
+ */
+export function activePosition(playlist: Pick<Playlist, 'cursor' | 'lastTakenAt'>, length: number): number | null {
+  if (length === 0) return null
+  const at = playlist.lastTakenAt === null ? playlist.cursor : playlist.cursor - 1
+  return ((at % length) + length) % length
+}
+
+/**
  * The playlist a scheduler playlist entry shows, among the panel's
  * `playlists` (oldest first): the one it picks, or the first when it picks
  * none — or one that is gone (the copy of the scheduler the panel follows may

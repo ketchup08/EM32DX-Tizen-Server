@@ -21,6 +21,7 @@ import {
   PlaylistEntrySchema as PlaylistEntry,
   PlaylistInputSchema as PlaylistInput,
   PlaylistSchema as Playlist,
+  PlaylistStepSchema as PlaylistStep,
 } from '../lib/api-schemas.js'
 import { type RenderOptions, requestOptionsSchema, type Target } from '../lib/panel-app/render/index.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
@@ -227,6 +228,18 @@ const shufflePlaylist = createRoute({
   tags: playlistTags,
   request: { params: PlaylistId },
   responses: { 200: json(Playlist, 'Randomized; the panel takes it from its next fresh wake'), ...errors },
+})
+
+const stepPlaylist = createRoute({
+  method: 'post',
+  path: '/{id}/playlists/{playlistId}/step',
+  summary: 'Move a playlist forward or back',
+  description:
+    `${playlistDescription} The playlist shows the picture after (by 1) or before (by -1) the one it shows now, wrapping around; ` +
+    'the panel gets it at its next question, and the rotation goes on from there.',
+  tags: playlistTags,
+  request: { params: PlaylistId, body: { required: true, content: { 'application/json': { schema: PlaylistStep } } } },
+  responses: { 200: json(Playlist, 'Moved; the panel takes it at its next question'), ...errors },
 })
 
 const removePlaylist = createRoute({
@@ -469,6 +482,7 @@ export function panelsRoutes(ctx: Context) {
       return c.json(viewOf(ctx.playlists.replace(panel.id, playlistId, input.data, body.pictures)), 200)
     })
     .openapi(shufflePlaylist, (c) => c.json(viewOf(ctx.playlists.shuffle(c.var.panel.id, c.req.valid('param').playlistId)), 200))
+    .openapi(stepPlaylist, (c) => c.json(viewOf(ctx.playlists.step(c.var.panel.id, c.req.valid('param').playlistId, c.req.valid('json').by)), 200))
     .openapi(removePlaylist, (c) => {
       ctx.playlists.remove(c.var.panel.id, c.req.valid('param').playlistId)
       return c.body(null, 204)

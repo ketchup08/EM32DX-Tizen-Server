@@ -6,7 +6,7 @@
 
 import type { PanelWithStatus, PlaylistView } from './api-schemas.js'
 import type { PlaylistEditor } from './panel-app/playlist/editor.js'
-import type { Playlist } from './panel-app/playlist/model.js'
+import { activePosition, type Playlist } from './panel-app/playlist/model.js'
 import type { PlaylistRotation } from './panel-app/playlist/rotation.js'
 import type { PanelStatus } from './panel-app/status.js'
 import type { UrlPictureRepo } from './panel-app/store/url-picture-repo.js'
@@ -25,11 +25,13 @@ export interface PlaylistSources {
 
 /** One of a panel's playlists: its entries, the next `count` pictures, and where its rotation is. */
 export function playlistView(p: PlaylistSources, { id, panelId, name, cursor, lastTakenAt }: Playlist, count = 5): PlaylistView {
+  const entries = p.playlists.entries({ id })
   return {
     id,
     name,
-    entries: p.playlists.entries({ id }),
+    entries,
     next: p.playlistRotation.upcoming(id, p.downloads.downloaded(panelId), count),
+    active: activePosition({ cursor, lastTakenAt }, entries.length),
     cursor,
     lastTakenAt,
   }

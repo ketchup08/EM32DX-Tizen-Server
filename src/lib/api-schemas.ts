@@ -413,6 +413,11 @@ export const PlaylistSchema = z
     name: z.string().openapi({ description: 'What the playlist is called (unique per panel)' }),
     entries: z.array(PlaylistEntrySchema).openapi({ description: 'The playlist, in order (for editing)' }),
     next: z.array(PlaylistPreviewSchema).openapi({ description: 'The next few pictures, starting at the cursor and wrapping' }),
+    active: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: 'The entry the playlist shows now (its index in entries): the one taken last, or the cursor\u2019s when none was taken since the last save or step; null when empty' }),
     /** The position of the next picture to take; while a playlist entry that shows it is current, the panel takes it when that entry comes around. */
     cursor: z.number().int(),
     /** When the playlist last took a picture; null when it never did since its last save. */
@@ -434,13 +439,30 @@ export const PlaylistEntryInputSchema = z
   .refine((e) => e.type !== 'url' || !!e.url, { message: 'a url entry needs a URL to download its picture from', path: ['url'] })
   .openapi('PlaylistEntryInput')
 
-/** Changing a panel's whole playlist: its name (unique per panel) and its entries replace all there were, and its rotation starts over. */
+/** Changing a panel's whole playlist: its name (unique per panel) and its entries replace all there were, and its rotation starts over at `active`. */
 export const PlaylistInputSchema = z
   .object({
     name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique per panel)', example: 'Kitchen' }),
     entries: z.array(PlaylistEntryInputSchema).max(MAX_PLAYLIST_ENTRIES),
+    active: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .openapi({ description: 'The entry the playlist shows from now (its index in entries); left out: the first', example: 0 }),
+  })
+  .refine((p) => p.active === undefined || p.active === 0 || p.active < p.entries.length, {
+    message: 'the active picture must be one of the entries',
+    path: ['active'],
   })
   .openapi('PlaylistInput')
+
+/** Moving a playlist one picture forward (1) or back (-1) from the one it shows now. */
+export const PlaylistStepSchema = z
+  .object({
+    by: z.union([z.literal(1), z.literal(-1)]).openapi({ description: '1: the next picture, -1: the one before (wrapping around)', example: 1 }),
+  })
+  .openapi('PlaylistStep')
 
 /** A new, empty playlist; add its entries right after (POST /api/panels/{id}/playlists/{playlistId}/entries). */
 export const PlaylistCreateSchema = z

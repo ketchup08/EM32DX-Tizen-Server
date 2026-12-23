@@ -108,7 +108,16 @@ export class PlaylistRepo {
 
   /** The rotation starts over: the first entry next, and no picture taken since the save. */
   resetRotation(playlistId: number): void {
-    this.db.update(panelPlaylists).set({ cursor: 0, takenAt: null }).where(eq(panelPlaylists.id, playlistId)).run()
+    this.showFrom(playlistId, 0)
+  }
+
+  /**
+   * The rotation set to show the entry at `position` now: it is the cursor's,
+   * with nothing taken (so the panel shows it, and its next occurrence takes
+   * it again before moving on, as after a save).
+   */
+  showFrom(playlistId: number, position: number): void {
+    this.db.update(panelPlaylists).set({ cursor: position, takenAt: null }).where(eq(panelPlaylists.id, playlistId)).run()
   }
 
   /** One entry at the end of the playlist: its id. */

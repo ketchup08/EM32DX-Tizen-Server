@@ -3,7 +3,7 @@ import type { RenderOptions } from '../render/index.js'
 import type { Downloads } from '../scheduler/timeline.js'
 import type { PlaylistRepo } from '../store/playlist-repo.js'
 import type { PictureLibrary } from '../pictures/library.js'
-import { playlistNext, type Playlist, type PlaylistEntry } from './model.js'
+import { activePosition, playlistNext, type Playlist, type PlaylistEntry } from './model.js'
 
 /*
  * One of a panel's playlists as the panel shows it: a playlist entry in the
@@ -46,9 +46,7 @@ export class PlaylistRotation {
     if (!playlist) return null
     const entries = this.repo.entries(playlistId)
     if (entries.length === 0) return null
-    const at = playlist.lastTakenAt === null ? playlist.cursor : playlist.cursor - 1
-    const position = ((at % entries.length) + entries.length) % entries.length
-    const entry = entries[position]!
+    const entry = entries[activePosition(playlist, entries.length)!]!
     const picture = this.pictureOf(playlist.panelId, entry, downloads)
     return picture === null ? null : { picture, options: entry.options }
   }

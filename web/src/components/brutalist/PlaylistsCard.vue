@@ -8,9 +8,10 @@ import Chip from './Chip.vue'
 
 /*
  * A panel's playlists as a table (the Gallery's scheduler editor): one per
- * row, its name (the first marked: entries that pick none show it), its first
- * pictures, how many scheduler entries show it, when it last took a picture,
- * and its edit and remove buttons; under it a new one by its name.
+ * row, its name (the first marked: entries that pick none show it), the
+ * picture it shows now (marked) and the next ones in turn, how many scheduler
+ * entries show it, when it last took a picture, and its back, forward, edit
+ * and remove buttons; under it a new one by its name.
  */
 
 const newName = defineModel<string>('newName', { required: true })
@@ -24,7 +25,20 @@ const props = defineProps<{
   /** How many scheduler entries show a playlist. */
   shownBy: (list: Playlist) => number
 }>()
-const emit = defineEmits<{ edit: [Playlist]; remove: [Playlist]; create: [] }>()
+const emit = defineEmits<{ edit: [Playlist]; remove: [Playlist]; create: []; step: [Playlist, 1 | -1] }>()
+
+/** How many pictures a row shows: the one shown now, then the next ones in turn. */
+const STRIP = 3
+
+/** The picture the playlist shows now, then the next ones in turn (wrapping), each with its place. */
+function strip(list: Playlist): { entry: Playlist['entries'][number]; position: number; active: boolean }[] {
+  const n = list.entries.length
+  const from = list.active ?? 0
+  return Array.from({ length: Math.min(STRIP, n) }, (_, i) => {
+    const position = (from + i) % n
+    return { entry: list.entries[position]!, position, active: i === 0 && list.active !== null }
+  })
+}
 
 /** A playlist entry's picture: a stored one, or a url's last download; null for none yet. */
 function pictureOf(entry: Playlist['entries'][number]): string | null {
@@ -59,7 +73,13 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { d
           </td>
           <td>
             <span class="pl-strip">
-              <span v-for="entry in list.entries.slice(0, 3)" :key="entry.id" class="pl-thumb" :class="{ 'pl-thumb--portrait': portrait }">
+              <span
+                v-for="{ entry, position, active } in strip(list)"
+                :key="entry.id"
+                class="pl-thumb"
+                :class="{ 'pl-thumb--portrait': portrait, 'pl-thumb--active': active }"
+                :title="active ? `Shown now: picture ${position + 1} of ${list.entries.length}` : `Picture ${position + 1} of ${list.entries.length}`"
+              >
                 <PreviewImage
                   v-if="pictureOf(entry)"
                   :key="panelId"
@@ -69,7 +89,10 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { d
                   :width="portrait ? 48 : 108"
                 />
               </span>
-              <span class="pl-sub">{{ list.entries.length ? count(list.entries.length, 'picture', 'pictures') : 'empty' }}</span>
+              <span class="pl-sub">
+                <template v-if="list.active !== null">{{ list.active + 1 }} of {{ list.entries.length }} shown</template>
+                <template v-else>empty</template>
+              </span>
             </span>
           </td>
           <td class="pl-sub">
@@ -77,6 +100,8 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { d
           </td>
           <td class="pl-sub">{{ when(list.lastTakenAt) }}</td>
           <td class="pl-table__acts">
+            <Button size="sm" title="Previous picture" aria-label="Previous picture" :disabled="busy || list.entries.length < 2" @click="emit('step', list, -1)">◀</Button>
+            <Button size="sm" title="Next picture" aria-label="Next picture" :disabled="busy || list.entries.length < 2" @click="emit('step', list, 1)">▶</Button>
             <Button size="sm" icon="pencil" title="Edit playlist" aria-label="Edit playlist" :disabled="busy" @click="emit('edit', list)" />
             <Button size="sm" icon="x" title="Remove playlist" aria-label="Remove playlist" :disabled="busy" @click="emit('remove', list)" />
           </td>
@@ -163,6 +188,12 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { d
   &--portrait {
     width: 24px;
     aspect-ratio: 9 / 16;
+  }
+
+  // The picture the playlist shows now: framed in the scheduler's highlight.
+  &--active {
+    border: $border solid var(--accent);
+    outline: $border-thin solid var(--ink);
   }
 
   :deep(img) {

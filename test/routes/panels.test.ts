@@ -369,6 +369,41 @@ describe('/api/panels', () => {
     expect(one.cursor).toBe(0)
   })
 
+  it('shows which picture a playlist shows, picks it on save, and steps it forward and back', async () => {
+    const panel = await addPanel()
+    const json = (method: string, path: string, body: unknown) =>
+      app.request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const playlist = (await (await json('POST', `/api/panels/${panel.id}/playlists`, { name: 'Kitchen' })).json()) as { id: number; active: number | null }
+    expect(playlist.active).toBeNull() // empty: nothing to show
+    const base = `/api/panels/${panel.id}/playlists/${playlist.id}`
+    type PlaylistBody = { entries: { id: number; url: string | null }[]; next: { entry: { id: number } }[]; active: number | null; cursor: number; lastTakenAt: string | null }
+    const entries = [1, 2, 3].map((i) => ({ type: 'url', url: `https://example.com/${i}.jpg` }))
+
+    // Saved without `active`: the first. With it: that one, shown now and taken next.
+    expect(((await (await json('PUT', base, { name: 'Kitchen', entries })).json()) as PlaylistBody).active).toBe(0)
+    const saved = (await (await json('PUT', base, { name: 'Kitchen', entries, active: 2 })).json()) as PlaylistBody
+    expect(saved).toMatchObject({ active: 2, cursor: 2, lastTakenAt: null })
+    expect(saved.next[0]!.entry.id).toBe(saved.entries[2]!.id)
+    expect((await json('PUT', base, { name: 'Kitchen', entries, active: 3 })).status).toBe(422) // not one of the entries
+    expect((await json('PUT', base, { name: 'Kitchen', entries, active: -1 })).status).toBe(422)
+
+    // After a take, the one shown is the one before the cursor.
+    ctx.db.$client.prepare('update panel_playlists set cursor = 1, taken_at = ? where id = ?').run(new Date().toISOString(), playlist.id)
+    const read = async () => ((await (await app.request(`/api/panels/${panel.id}/playlists`)).json()) as { playlists: PlaylistBody[] }).playlists[0]!
+    expect((await read()).active).toBe(0)
+
+    // Forward and back from there, wrapping around.
+    const step = async (by: number) => (await (await json('POST', `${base}/step`, { by })).json()) as PlaylistBody
+    expect(await step(1)).toMatchObject({ active: 1, cursor: 1, lastTakenAt: null })
+    expect((await step(1)).active).toBe(2)
+    expect((await step(1)).active).toBe(0)
+    expect((await step(-1)).active).toBe(2)
+    expect((await read()).active).toBe(2)
+
+    expect((await json('POST', `${base}/step`, { by: 2 })).status).toBe(422)
+    expect((await json('POST', `/api/panels/${panel.id}/playlists/999/step`, { by: 1 })).status).toBe(404)
+  })
+
   it("keeps each panel's playlists to itself, with names unique per panel", async () => {
     const [a, b] = [await addPanel(), await addPanel()]
     const json = (method: string, path: string, body?: unknown) =>

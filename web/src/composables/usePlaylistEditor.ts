@@ -12,7 +12,9 @@ import { draftProblem, toDraft, type Draft } from '../scheduler-entries'
  * (POST .../shuffle), then the draft follows it. One picture of it is edited
  * in a dialog of its own, over the playlist's: the scheduler's picture dialog
  * (EntryModal), its draft a scheduler draft; applied, it goes back into the
- * playlist's draft.
+ * playlist's draft. The draft marks the picture the playlist shows once saved
+ * (the one it shows now, to begin with); on the card, each playlist steps
+ * forward or back (POST .../step).
  */
 
 /** One picture of a playlist being edited: a stored one, a new file, or a URL (downloaded anew each time). */
@@ -30,6 +32,14 @@ export interface PlaylistDraft {
   id: number
   name: string
   entries: PlaylistDraftEntry[]
+  /** The picture the playlist shows once saved (its entry's key); null, or one taken out: the first. */
+  activeKey: number | null
+}
+
+/** The draft's active picture: its place in the entries (the first when none is marked); -1 for an empty draft. */
+export function activeIndex(draft: PlaylistDraft): number {
+  const at = draft.entries.findIndex((e) => e.key === draft.activeKey)
+  return at >= 0 ? at : draft.entries.length ? 0 : -1
 }
 
 let keys = 0
@@ -67,18 +77,27 @@ export function usePlaylistEditor(
 
   function edit(list: Playlist) {
     picture.value = null
-    open.value = {
-      id: list.id,
-      name: list.name,
-      entries: list.entries.map((e) => ({
-        key: ++keys,
-        type: e.type,
-        image: e.image,
-        file: null,
-        url: e.url ?? '',
-        options: JSON.parse(JSON.stringify(e.options)) as RenderOptions,
-      })),
-    }
+    const entries = list.entries.map((e) => ({
+      key: ++keys,
+      type: e.type,
+      image: e.image,
+      file: null,
+      url: e.url ?? '',
+      options: JSON.parse(JSON.stringify(e.options)) as RenderOptions,
+    }))
+    open.value = { id: list.id, name: list.name, entries, activeKey: list.active === null ? null : (entries[list.active]?.key ?? null) }
+  }
+
+  /** The draft's picture at `i` marked as the one the playlist shows once saved. */
+  function setActive(i: number) {
+    const d = open.value
+    const e = d?.entries[i]
+    if (d && e) d.activeKey = e.key
+  }
+
+  /** The playlist one picture forward (1) or back (-1) from the one it shows now; the panel gets it at its next question. */
+  function step(list: Playlist, by: 1 | -1) {
+    return run(() => api.stepPlaylist(panelId(), list.id, by))
   }
 
   /** A new, empty playlist, opened to add its pictures. */
@@ -169,7 +188,7 @@ export function usePlaylistEditor(
     })
     let saved: Playlist | null = null
     const ok = await run(async () => {
-      saved = await api.setPlaylist(panelId(), d.id, { name: d.name.trim(), entries }, files)
+      saved = await api.setPlaylist(panelId(), d.id, { name: d.name.trim(), entries, active: Math.max(activeIndex(d), 0) }, files)
     }, notice)
     return ok ? saved : null
   }
@@ -177,7 +196,8 @@ export function usePlaylistEditor(
   async function save() {
     const d = open.value
     if (!d) return
-    if (await persist(`Playlist ${d.name.trim()} saved: it starts over at its first picture.`)) open.value = null
+    const at = activeIndex(d)
+    if (await persist(`Playlist ${d.name.trim()} saved${at >= 0 ? `: it shows picture ${at + 1} of ${d.entries.length}` : ''}.`)) open.value = null
   }
 
   /**
@@ -202,5 +222,5 @@ export function usePlaylistEditor(
     if (ok && next && open.value?.id === saved.id) edit(next)
   }
 
-  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, shuffle, drop, save }
+  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, shuffle, drop, save, setActive, step }
 }

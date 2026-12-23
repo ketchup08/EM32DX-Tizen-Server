@@ -11,7 +11,7 @@ vi.mock('../../web/src/api.js', async (importOriginal) => {
   return actual
 })
 
-import { usePlaylistEditor } from '../../web/src/composables/usePlaylistEditor.js'
+import { activeIndex, usePlaylistEditor } from '../../web/src/composables/usePlaylistEditor.js'
 
 /** A playlist of stored pictures picture-<id>, in the given order of ids (1..n by default). */
 const playlist = (order: number[]): Playlist => ({
@@ -19,6 +19,7 @@ const playlist = (order: number[]): Playlist => ({
   name: 'test',
   entries: order.map((id) => ({ id, type: 'image' as const, image: `picture-${id}`, url: null, options: {} })),
   next: [],
+  active: order.length ? 0 : null,
   cursor: 0,
   lastTakenAt: null,
 })
@@ -55,6 +56,31 @@ describe('the playlist editor', () => {
 
     expect(mocks.setPlaylist).toHaveBeenCalledTimes(1)
     expect(editor.open.value).toBeNull()
+  })
+
+  it('marks the picture shown now, keeps it through moves, and saves the one picked', async () => {
+    const editor = makeEditor()
+    editor.edit({ ...playlist([1, 2, 3]), active: 1 })
+    const shown = () => editor.open.value!.entries[activeIndex(editor.open.value!)]!.image
+    expect(shown()).toBe('picture-2')
+
+    editor.move(1, 1) // picture-2 moves down: still the one shown
+    expect(shown()).toBe('picture-2')
+    editor.setActive(0)
+    expect(shown()).toBe('picture-1')
+
+    mocks.setPlaylist.mockResolvedValue(playlist([1, 3, 2]))
+    await editor.save()
+    expect((mocks.setPlaylist.mock.calls[0]![2] as { active: number }).active).toBe(0)
+  })
+
+  it('falls back to the first picture when the one shown is taken out', async () => {
+    const editor = makeEditor()
+    editor.edit({ ...playlist([1, 2, 3]), active: 2 })
+    editor.drop(2)
+    mocks.setPlaylist.mockResolvedValue(playlist([1, 2]))
+    await editor.save()
+    expect((mocks.setPlaylist.mock.calls[0]![2] as { active: number }).active).toBe(0)
   })
 
   it('keeps the dialog open when the save fails', async () => {
