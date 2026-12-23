@@ -40,6 +40,8 @@ const props = defineProps<{
   busy: boolean
   /** A picture of a playlist, not a scheduler entry. */
   forPlaylist?: boolean
+  /** An uploaded picture to be shown now, replacing the now entry there is. */
+  replacesNow?: boolean
 }>()
 const emit = defineEmits<{ save: []; close: [] }>()
 
@@ -167,7 +169,9 @@ function asCron(on: boolean) {
           <a class="entry-form__switch" href="#" @click.prevent="asCron(false)">time and days</a>
         </span>
       </Field>
-      <Note v-else-if="draft.type === 'now'">Shown from the panel's next wake until the next picture entry.</Note>
+      <Note v-else-if="draft.type === 'now'">
+        Shown from the panel's next wake until the next picture entry.<template v-if="replacesNow"> Replaces the current now picture.</template>
+      </Note>
 
       <RenderOptionsFieldset
         v-if="draft.type !== 'wake'"
@@ -186,7 +190,7 @@ function asCron(on: boolean) {
     </template>
     <template #footer>
       <Button variant="primary" type="submit" form="entry-form" :disabled="busy || !!problem" :title="problem ?? undefined">
-        {{ forPlaylist ? (isNew ? 'Add picture' : 'Apply') : isNew ? 'Add entry' : 'Save entry' }}
+        {{ forPlaylist ? (isNew ? 'Add picture' : 'Apply') : isNew ? (draft.type === 'now' ? 'Send' : 'Add entry') : 'Save entry' }}
       </Button>
       <Button @click="emit('close')">Cancel</Button>
       <span v-if="problem" class="entry-form__problem">{{ problem }}</span>

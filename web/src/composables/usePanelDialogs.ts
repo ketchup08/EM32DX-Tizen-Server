@@ -1,6 +1,7 @@
 import { watch, type ComputedRef, type Ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import type { PanelWithStatus, Playlist } from '../api'
+import { takePicture } from '../pending-picture'
 import type { EntryType } from '../scheduler-entries'
 import type { useScheduleEditor } from './useScheduleEditor'
 import type { usePlaylistEditor } from './usePlaylistEditor'
@@ -85,7 +86,8 @@ export function usePanelDialogs(
       case 'panel-entry-new': {
         const type = String(route.params.type) as EntryType
         const at = schedule.open.value
-        if (!at || at.id !== null || at.draft.type !== type) schedule.add(type)
+        // A picture handed over from another page (pending-picture.ts) opens as an upload.
+        if (!at || at.id !== null || at.draft.type !== type) schedule.add(type, takePicture() ?? undefined)
         break
       }
       case 'panel-entry': {

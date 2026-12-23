@@ -34,6 +34,8 @@ export const router = createRouter({
         { path: 'playlists/:playlistId(\\d+)', name: 'panel-playlist', component: dialog },
       ],
     },
+    // A picture sent from another page (?url=, or handed over with postMessage): it opens in a panel's entry dialog.
+    { path: '/send', name: 'send', component: () => import('./views/SendView.vue'), meta: { title: 'Send picture' } },
     { path: '/certificates', name: 'certificates', component: () => import('./views/CertificatesView.vue'), meta: { title: 'Certificates' } },
     { path: '/about', name: 'about', component: () => import('./views/AboutView.vue'), meta: { title: 'About' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },

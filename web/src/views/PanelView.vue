@@ -43,7 +43,7 @@ import { showRaw } from '../render-options'
  */
 
 const props = defineProps<{ id: string }>()
-const { data, missing, busy, error, notice, run, wake, showNow, editing, form, formLift, edit, save, certsPresent, install } = usePanelActions(() => props.id)
+const { data, missing, busy, error, notice, run, wake, editing, form, formLift, edit, save, certsPresent, install } = usePanelActions(() => props.id)
 const { playlists } = usePlaylists(() => props.id)
 const schedule = useScheduleEditor(() => props.id, data, run, playlists)
 const lists = usePlaylistEditor(() => props.id, data, playlists, run)
@@ -85,11 +85,12 @@ const liftFooters = computed(() => ({
 /** The hidden file input behind "Upload image". */
 const uploadInput = ref<HTMLInputElement | null>(null)
 
-async function upload(e: Event) {
+/** The picture picked opens in the entry dialog as a now entry, to set how it is shown before it is sent. */
+function upload(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (file) await showNow(file)
+  if (file) schedule.add('now', file)
 }
 </script>
 
@@ -239,6 +240,7 @@ async function upload(e: Event) {
           :panel-options="data.panel.options"
           :portrait="portrait"
           :other-now="schedule.otherNow.value"
+          :replaces-now="schedule.replacesNow.value"
           :problem="schedule.problem.value"
           :error="error"
           :busy="busy"

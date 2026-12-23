@@ -5,8 +5,8 @@ import { valueAt } from '../render-options'
 import { useStore } from '../store'
 
 /*
- * What a panel's page does to the panel: wake it, set the now picture, edit
- * it, install its app. One action at a time (`busy`); each says how it went
+ * What a panel's page does to the panel: wake it, edit it, install its app
+ * (a now picture goes through the entry dialog, useScheduleEditor). One action at a time (`busy`); each says how it went
  * (`notice` or `error`). What it changed comes back over the WebSocket into
  * the store (store.ts), which every view reads.
  */
@@ -41,11 +41,6 @@ export function usePanelActions(id: MaybeRefOrGetter<string>) {
 
   function wake() {
     return run(() => api.wake(panelId.value), 'Waking the panel: magic packets go out until its app asks.')
-  }
-
-  /** A picture shown from the next wake until the next picture entry: the scheduler's now entry, added on its own. */
-  function showNow(file: File) {
-    return run(() => api.addEntry(panelId.value, { type: 'now' }, file), 'Picture set: the panel shows it from its next wake until the next picture entry.')
   }
 
   // ---- Editing the panel: name, address, PIN (empty: keep the stored one),
@@ -111,5 +106,5 @@ export function usePanelActions(id: MaybeRefOrGetter<string>) {
     if (saved) editing.value = false
   }
 
-  return { data, missing, busy, error, notice, run, wake, showNow, editing, form, formLift, edit, save, certsPresent, install }
+  return { data, missing, busy, error, notice, run, wake, editing, form, formLift, edit, save, certsPresent, install }
 }

@@ -170,6 +170,42 @@ The button is greyed out until the certificates are uploaded and the MDC PIN is 
 
 The EM32DX downloads the app, installs and starts it, and shortly after it will show an installed picture. This could take a while.
 
+## Sending a picture from another page
+
+Another page, for example a userscript, can hand a picture to a panel:
+
+1. Open `http://<server>/#/send?panel=<panel id or name>` without `noopener`, or in an iframe.
+2. Once loaded, that page posts `{ type: 'em32dx:ready' }` to its opener or parent.
+3. Answer with `{ type: 'em32dx:picture', data: <Blob>, name: 'picture.jpg' }`.
+
+The picture then opens in the panel's picture dialog, where you can set how it's shown before you send it. Without `panel`, and with more than one panel, the page asks which panel to use. Pictures that aren't PNG or JPEG are converted to PNG in the browser.
+
+A minimal userscript, which adds a button that sends the page's first picture:
+
+```js
+// ==UserScript==
+// @name   Send to display
+// @match  https://example.com/*
+// @grant  none
+// ==/UserScript==
+
+const SERVER = 'http://localhost:37291'
+
+const button = document.createElement('button')
+button.textContent = 'Send to display'
+button.style = 'position: fixed; right: 1em; bottom: 1em; z-index: 99999'
+button.onclick = () => {
+  // Open the tab right in the click, or the popup blocker stops it.
+  const w = window.open(`${SERVER}/#/send`)
+  const picture = fetch(document.querySelector('img').currentSrc).then((r) => r.blob())
+  addEventListener('message', async (e) => {
+    if (e.source === w && e.data?.type === 'em32dx:ready')
+      w.postMessage({ type: 'em32dx:picture', data: await picture, name: 'picture.jpg' }, SERVER)
+  })
+}
+document.body.append(button)
+```
+
 ## When things go wrong
 
 - *"PUBLIC_URL is not set"*: set it in `.env` (or in `docker-compose.yml` under `environment:`) and restart.

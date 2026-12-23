@@ -4,6 +4,8 @@ import { onScreen } from '../panel-showing'
 import { layered } from '../render-options'
 import { draftProblem, entryInput, inOrder, schedulerInput, toDraft, type Draft, type EntryType } from '../scheduler-entries'
 
+type OpenEntry = { id: number | null; draft: Draft; upload?: true }
+
 /*
  * Editing a panel's scheduler right in its list: one entry at a time in a
  * dialog (a new one, or one there is), saved alone (POST/PUT/DELETE of the
@@ -18,14 +20,21 @@ export function useScheduleEditor(
   /** The panel's playlists (usePlaylists): what a playlist entry picks, and its thumbnail. */
   playlists: ComputedRef<Playlist[]>,
 ) {
-  /** The entry open in the dialog: its id (null: a new one) and the draft. */
-  const open = ref<{ id: number | null; draft: Draft } | null>(null) as Ref<{ id: number | null; draft: Draft } | null>
+  /**
+   * The entry open in the dialog: its id (null: a new one) and the draft.
+   * `upload`: a picture uploaded to be shown now, which replaces the now
+   * entry there is (the server does that when a now entry is added).
+   */
+  const open = ref<OpenEntry | null>(null) as Ref<OpenEntry | null>
   /** What the draft is missing before it can be saved. */
   const problem = computed(() => (open.value ? draftProblem(open.value.draft, stored) : null))
   const stored = (fileId: string) => !!data.value?.status.schedulerImages.some((i) => i.fileId === fileId)
   const entries = () => data.value?.status.scheduler.entries ?? []
-  /** There is a now entry other than the one open. */
-  const otherNow = computed(() => entries().some((e) => e.type === 'now' && e.id !== open.value?.id))
+  const hasOtherNow = () => entries().some((e) => e.type === 'now' && e.id !== open.value?.id)
+  /** There is a now entry other than the one open, which this one cannot be beside (an upload replaces it). */
+  const otherNow = computed(() => !open.value?.upload && hasOtherNow())
+  /** The upload open is a now entry and replaces the one there is. */
+  const replacesNow = computed(() => !!open.value?.upload && open.value.draft.type === 'now' && hasOtherNow())
 
   /** The time, a minute at a time: the order moves on as entries come. */
   const minute = ref(Date.now())
@@ -69,8 +78,11 @@ export function useScheduleEditor(
     open.value = { id: entry.id, draft: toDraft(entry) }
   }
 
-  function add(type: EntryType) {
-    open.value = { id: null, draft: toDraft({ type, cron: '0 7 * * *' }) }
+  /** A new entry; with a file, an upload: that picture, to be shown now unless the type is changed. */
+  function add(type: EntryType, file?: File) {
+    const draft = toDraft({ type, cron: '0 7 * * *' })
+    if (file) draft.picture.file = file
+    open.value = file ? { id: null, draft, upload: true } : { id: null, draft }
   }
 
   async function save() {
@@ -79,7 +91,11 @@ export function useScheduleEditor(
     const { entry, file } = entryInput(at.draft)
     const saved = await run(
       () => (at.id === null ? api.addEntry(panelId(), entry, file) : api.updateEntry(panelId(), at.id, entry, file)),
-      at.id === null ? 'Entry added.' : 'Entry saved.',
+      at.id !== null
+        ? 'Entry saved.'
+        : at.draft.type === 'now'
+          ? "Picture set: the panel shows it from its next wake until the next picture entry."
+          : 'Entry added.',
     )
     if (saved) open.value = null
   }
@@ -98,5 +114,5 @@ export function useScheduleEditor(
     )
   }
 
-  return { open, problem, playlists, otherNow, rows, nextId, thumbOf, edit, add, save, remove, setStandby }
+  return { open, problem, playlists, otherNow, replacesNow, rows, nextId, thumbOf, edit, add, save, remove, setStandby }
 }

@@ -8,6 +8,7 @@ import Modal from '../components/brutalist/Modal.vue'
 import Note from '../components/brutalist/Note.vue'
 import PanelCard from '../components/brutalist/PanelCard.vue'
 import InputField from '../components/brutalist/form/InputField.vue'
+import { stashPicture } from '../pending-picture'
 import { batteryLong, clock, dayOf, panelStatus, type PanelStatusKind } from '../panel-status'
 import { layered } from '../render-options'
 import { useStore } from '../store'
@@ -52,8 +53,8 @@ async function add() {
   }
 }
 
-// ---- A card's "Upload image": the picture becomes the scheduler's now entry, as on the panel's page.
-// ("Install app" in its place while the app is not installed.)
+// ---- A card's "Upload image": the picture opens in the panel page's entry dialog as a now entry, to
+// set how it is shown before it is sent. ("Install app" in its place while the app is not installed.)
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploadFor = ref<PanelWithStatus | null>(null)
 const uploading = ref<string | null>(null)
@@ -63,23 +64,14 @@ function pickUpload(p: PanelWithStatus) {
   fileInput.value?.click()
 }
 
-async function upload(e: Event) {
+function upload(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   const p = uploadFor.value
   input.value = ''
   if (!file || !p) return
-  uploading.value = p.panel.id
-  ownError.value = ''
-  notice.value = ''
-  try {
-    await api.addEntry(p.panel.id, { type: 'now' }, file)
-    notice.value = `Picture set on ${p.panel.name}: it shows from the panel's next wake until the next picture entry.`
-  } catch (err) {
-    ownError.value = (err as Error).message
-  } finally {
-    uploading.value = null
-  }
+  stashPicture(file)
+  void router.push({ name: 'panel-entry-new', params: { id: p.panel.id, type: 'now' } })
 }
 
 /** Points the panel's launcher at its app over MDC and starts it, as on the panel's page. */
