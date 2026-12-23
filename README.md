@@ -73,6 +73,7 @@ services:
     ports:
       - "37291:37291"
     environment:
+      DATA_DIR: /data
       # The address the EM32DXs use to reach the server: this machine's IP address, not localhost.
       PUBLIC_URL: http://<server-ip>:37291
       # Time zone the schedulers use (UTC when unset).
