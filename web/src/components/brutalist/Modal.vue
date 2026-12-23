@@ -154,6 +154,7 @@ onUnmounted(() => {
 
 .modal__foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: $space-3;
   padding: $space-3 $space-4;

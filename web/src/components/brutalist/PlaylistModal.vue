@@ -244,6 +244,25 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
   gap: $space-1;
 }
 
+// Narrow: the five buttons leave the name no room beside them (and overflow
+// the dialog): they go on a row of their own under the picture and its name.
+@media (max-width: 560px) {
+  .pl-entry {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: $space-2;
+  }
+
+  .pl-entry__thumb:not(.pl-entry__thumb--portrait) {
+    width: 72px;
+  }
+
+  .pl-entry__moves {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+
 .pl-entries__empty {
   margin: 0;
   padding: $space-3 $space-4;
