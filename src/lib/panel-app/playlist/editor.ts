@@ -3,6 +3,7 @@ import type { PanelEvents } from '../events.js'
 import { checkUrl, intake, optionsOf, type PictureChange } from '../pictures/source.js'
 import type { NewPicture, PictureLibrary } from '../pictures/library.js'
 import { MAX_PLAYLIST_ENTRIES, MAX_PLAYLIST_NAME, MAX_PLAYLISTS, type Playlist, type PlaylistEntry } from './model.js'
+import { shuffleEntries } from './shuffle.js'
 import type { PlaylistRepo } from '../store/playlist-repo.js'
 import type { Transaction } from '../store/transaction.js'
 
@@ -89,6 +90,22 @@ export class PlaylistEditor {
     })
     this.changed(panelId, `the playlist ${name}`)
     return { ...playlist, name, cursor: 0, lastTakenAt: null }
+  }
+
+  /**
+   * The playlist's entries in a new, random order — the server picks it, not
+   * the client — keeping every entry and its id; its rotation starts over,
+   * like a save. The playlist as it is after it.
+   */
+  shuffle(panelId: string, playlistId: number): Playlist {
+    const playlist = this.mustGet(panelId, playlistId)
+    this.transaction(() => {
+      const entries = this.repo.entries(playlistId)
+      if (entries.length > 1) this.repo.reorder(playlistId, shuffleEntries(entries).map((e) => e.id))
+      this.repo.resetRotation(playlistId)
+    })
+    this.changed(panelId, `the playlist ${playlist.name} randomized`)
+    return { ...playlist, cursor: 0, lastTakenAt: null }
   }
 
   /** Adds one entry at the end of the playlist (with its new picture, if it brings one); the entry. */

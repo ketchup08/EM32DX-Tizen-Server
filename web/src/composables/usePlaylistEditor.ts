@@ -2,15 +2,17 @@ import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { api, type PanelWithStatus, type Playlist, type PlaylistInput, type RenderOptions } from '../api'
 import { draftProblem, toDraft, type Draft } from '../scheduler-entries'
 
-/*
+/**
  * Editing a panel's playlists (the Playlists card): a new one by its name, one
  * removed, and one at a time in a dialog, its name and pictures in order,
  * saved as a whole (PUT: the entries replace all there were and its rotation
  * starts over). New pictures go along in the same request. Each change goes
  * through the page's `run`, and the playlists load again (usePlaylists).
- * One picture of it is edited in a dialog of its own, over the playlist's:
- * the scheduler's picture dialog (EntryModal), its draft a scheduler draft;
- * applied, it goes back into the playlist's draft.
+ * Randomize saves the draft and asks the server for a new, random order
+ * (POST .../shuffle), then the draft follows it. One picture of it is edited
+ * in a dialog of its own, over the playlist's: the scheduler's picture dialog
+ * (EntryModal), its draft a scheduler draft; applied, it goes back into the
+ * playlist's draft.
  */
 
 /** One picture of a playlist being edited: a stored one, a new file, or a URL (downloaded anew each time). */
@@ -152,9 +154,14 @@ export function usePlaylistEditor(
     open.value?.entries.splice(i, 1)
   }
 
-  async function save() {
+  /**
+   * Saves the draft (its name and its pictures, new files included) through
+   * the existing flow; the dialog stays open, so another action can follow
+   * (randomize). False when the draft is incomplete or the save failed.
+   */
+  async function persist(notice?: string): Promise<boolean> {
     const d = open.value
-    if (!d || problem.value) return
+    if (!d || problem.value) return false
     const files: File[] = []
     const entries: PlaylistInput['entries'] = d.entries.map((e) => {
       if (e.type === 'url') return { type: 'url', url: e.url.trim(), options: e.options }
@@ -164,12 +171,39 @@ export function usePlaylistEditor(
       }
       return { type: 'image', image: e.image, options: e.options }
     })
-    const saved = await run(async () => {
+    return await run(async () => {
       await api.setPlaylist(panelId(), d.id, { name: d.name.trim(), entries }, files)
       await reload()
-    }, `Playlist ${d.name.trim()} saved: it starts over at its first picture.`)
-    if (saved) open.value = null
+    }, notice)
   }
 
-  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, drop, save }
+  async function save() {
+    const d = open.value
+    if (!(await persist(d ? `Playlist ${d.name.trim()} saved: it starts over at its first picture.` : ''))) return
+    open.value = null
+  }
+
+  /**
+   * The playlist's pictures in a new, random order: the editor's changes are
+   * saved first (so the server shuffles exactly what is shown, new pictures
+   * included), then the server picks the order and the draft follows it. The
+   * rotation starts over, as after a save.
+   */
+  async function shuffle() {
+    const d = open.value
+    if (!d) return
+    if (!(await persist())) return
+    let next: Playlist | undefined
+    const ok = await run(async () => {
+      next = await api.shufflePlaylist(panelId(), d.id)
+      await reload()
+    }, `Playlist ${d.name.trim()} randomized: it starts over at its first picture.`)
+    if (!ok || !next) return
+    const id = next.id
+    const list = playlists.value.find((p) => p.id === id)
+    if (!list) return
+    edit(list)
+  }
+
+  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, shuffle, drop, save }
 }
