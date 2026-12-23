@@ -70,7 +70,11 @@ export const grade = task({
     tint: tone('Tint on greys', -0.1, 0.1, 0.006, "OKLab a shift: against the panel's lean to green"),
     temperature: tone('Temperature on greys', -0.1, 0.1, -0.003, 'OKLab b shift'),
   },
-  apply: (render, values) => gradeForPanel(render.picture.data, values, render.lift),
+  apply: (render, values) => {
+    gradeForPanel(render.picture.data, values, render.lift)
+    // The self board is the picture itself: graded as it is (without the room's lift, which is the picture's own), so the two match.
+    if (render.mat?.colour === 'self' && render.surround) gradeForPanel(render.surround.data, values)
+  },
 })
 
 export function gradeForPanel(data: Float32Array, s: Tone, lift: { amount: number; weight: Float32Array } | null = null): void {

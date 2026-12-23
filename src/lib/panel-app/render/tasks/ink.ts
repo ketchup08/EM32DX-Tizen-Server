@@ -16,15 +16,19 @@ const ERROR_CLAMP = 0.25
  * The mat in the panel's pure inks (Frame's pipeline._finish): its board
  * and bevels dithered here, in the colours the inks really have, which the
  * panel then keeps 1:1, while it dithers the picture itself. Nothing without
- * a mat.
+ * a mat, and nothing for the self board: it is the picture itself, in the
+ * file's range as the picture is, so the panel dithers it as it dithers the
+ * picture and the two match. Dithered here, to the inks' real colours (white
+ * 190, the rest dull), it came out far lighter and more coloured than the
+ * picture; to their device values, its greys came out in red, green and blue.
  */
 export const ink = task({
   name: 'ink',
   targets: ['panel'],
   options: {},
   apply: (render) => {
-    const { surround } = render
-    if (!render.mat || !surround) return
+    const { surround, mat } = render
+    if (!mat || !surround || mat.colour === 'self') return
     const inks = ditherToInks(surround.data, render.width, render.height, outsideWindow(render))
     const device = EM32DX.map((i) => linearOf(i.device))
     for (let p = 0; p < inks.length; p++) if (inks[p] !== NONE) surround.data.set(device[inks[p]!]!, p * 3)
