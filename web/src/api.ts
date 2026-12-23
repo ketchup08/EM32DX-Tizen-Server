@@ -126,6 +126,8 @@ export const api = {
     for (const p of pictures) form.append('pictures', p)
     return request<PlaylistView>('PUT', path, form)
   },
+  /** A playlist's entries in a new, random order (the server picks it, keeping every entry); its rotation starts over. */
+  shufflePlaylist: (id: string, playlistId: number) => request<PlaylistView>('POST', `/api/panels/${id}/playlists/${playlistId}/shuffle`),
   /** A playlist removed with its entries; the scheduler entries that showed it show the panel's first again. */
   removePlaylist: (id: string, playlistId: number) => request<void>('DELETE', `/api/panels/${id}/playlists/${playlistId}`),
   /** One entry added to the end of a playlist, with its new picture if it brings one. */

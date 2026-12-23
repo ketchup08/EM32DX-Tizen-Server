@@ -11,7 +11,8 @@ import InputField from './form/InputField.vue'
 
 /*
  * One playlist in a dialog (usePlaylistEditor): its name, and its pictures in
- * order, each moved up or down or taken out; new pictures added from files at
+ * order, each moved up or down or taken out; Randomize saves the dialog and
+ * asks the server for a new, random order; new pictures added from files at
  * once, or one at a time (a picture from a URL, downloaded anew each time). A
  * picture is edited in the dialog of a scheduler picture (EntryModal), over
  * this one: the picture, its URL and its rendering. Saving is the page's.
@@ -54,9 +55,9 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
             <span id="pl-pictures" class="pl-field__label">Pictures</span>
             <Button
               size="sm"
-              title="Randomize the order"
+              title="Randomize the order (saves first)"
               aria-label="Randomize the order"
-              :disabled="draft.entries.length < 2"
+              :disabled="busy || draft.entries.length < 2 || !!problem"
               @click="emit('shuffle')"
             >Randomize</Button>
           </div>
