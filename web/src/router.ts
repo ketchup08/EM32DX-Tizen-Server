@@ -31,8 +31,15 @@ export const router = createRouter({
         { path: 'settings', name: 'panel-settings', component: dialog },
         { path: 'entries/new/:type(image|url|playlist|wake|now)', name: 'panel-entry-new', component: dialog },
         { path: 'entries/:entryId(\\d+)', name: 'panel-entry', component: dialog },
-        { path: 'playlists/:playlistId(\\d+)', name: 'panel-playlist', component: dialog },
       ],
+    },
+    // The playlists' own view: every playlist, with one panel's rotation. A
+    // playlist in the path is a dialog of the page (usePlaylistEditor's open).
+    {
+      path: '/playlists',
+      component: () => import('./views/PlaylistsView.vue'),
+      meta: { title: 'Playlists' },
+      children: [{ path: ':playlistId(\\d+)', name: 'playlist', component: dialog }],
     },
     // A picture sent from another page (?url=, or handed over with postMessage): it opens in a panel's entry dialog.
     { path: '/send', name: 'send', component: () => import('./views/SendView.vue'), meta: { title: 'Send picture' } },

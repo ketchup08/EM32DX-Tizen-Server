@@ -82,19 +82,18 @@ describe('SchedulerRepo', () => {
 })
 
 describe('PictureRepo', () => {
-  const info = (fileId: string, fileName = `${fileId}.png`): ImageInfo => ({ fileId, fileName, mime: 'image/png', title: '', uploadedAt: '2026-10-28T10:00:00.000Z' })
+  const info = (fileId: string, fileName = `${fileId}.png`): ImageInfo => ({ id: 0, playlistId: null, fileId, fileName, mime: 'image/png', title: '', uploadedAt: '2026-10-28T10:00:00.000Z' })
 
   it('keeps a picture’s row and file together', () => {
     const repo = new PictureRepo(db, dataDir)
     repo.save(panelId, info('a'), Buffer.from('A'))
     repo.save(panelId, info('b'), Buffer.from('B'))
-    expect(repo.get(panelId, 'a')).toEqual(info('a'))
-    expect(repo.byName(panelId, 'b.png')).toEqual(info('b'))
+    expect(repo.get(panelId, 'a')).toMatchObject({ ...info('a'), id: expect.any(Number) })
+    expect(repo.byName(panelId, 'b.png')).toMatchObject({ ...info('b'), id: expect.any(Number) })
     expect(repo.get(panelId, 'c')).toBeNull()
     expect(repo.read(panelId, info('a'))).toEqual(Buffer.from('A'))
-
     repo.delete(panelId, [info('a')])
-    expect(repo.list(panelId)).toEqual([info('b')])
+    expect(repo.list(panelId)).toEqual([expect.objectContaining({ ...info('b'), id: expect.any(Number) })])
     expect(existsSync(join(panelDir(dataDir, panelId), 'scheduler-images', 'a.png'))).toBe(false)
   })
 

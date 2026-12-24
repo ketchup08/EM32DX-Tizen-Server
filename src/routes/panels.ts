@@ -3,9 +3,8 @@ import type { MiddlewareHandler } from 'hono'
 import type { Context } from '../lib/context.js'
 import { removePanelFiles } from '../lib/panel-app/paths.js'
 import type { NewPicture } from '../lib/panel-app/pictures/library.js'
-import { panelWithStatus, playlistView, playlistViews } from '../lib/api-views.js'
+import { panelWithStatus } from '../lib/api-views.js'
 import type { Panel } from '../lib/panels/registry.js'
-import type { Playlist as StoredPlaylist } from '../lib/panel-app/playlist/model.js'
 import {
   AppStatusSchema as AppStatus,
   ImageInfoSchema as ImageInfo,
@@ -16,20 +15,12 @@ import {
   EntryInputSchema as EntryInput,
   SchedulerEntrySchema as SchedulerEntry,
   SchedulerInputSchema as SchedulerInput,
-  PlaylistCreateSchema as PlaylistCreate,
-  PlaylistEntryInputSchema as PlaylistEntryInput,
-  PlaylistEntrySchema as PlaylistEntry,
-  PlaylistInputSchema as PlaylistInput,
-  PlaylistSchema as Playlist,
-  PlaylistStepSchema as PlaylistStep,
 } from '../lib/api-schemas.js'
 import { type RenderOptions, requestOptionsSchema, type Target } from '../lib/panel-app/render/index.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
 
 const Id = z.object({ id: z.string().openapi({ param: { name: 'id', in: 'path' }, example: '3f9a1c0b2e' }) })
 const EntryId = Id.extend({ entryId: z.coerce.number().int().min(1).openapi({ param: { name: 'entryId', in: 'path' }, example: 12 }) })
-const PlaylistId = Id.extend({ playlistId: z.coerce.number().int().min(1).openapi({ param: { name: 'playlistId', in: 'path' }, example: 3 }) })
-const PlaylistEntryId = PlaylistId.extend({ entryId: z.coerce.number().int().min(1).openapi({ param: { name: 'entryId', in: 'path' }, example: 12 }) })
 
 const json = <T extends z.ZodType>(schema: T, description: string) => ({ description, content: { 'application/json': { schema } } })
 
@@ -181,111 +172,6 @@ const removeEntry = createRoute({
   responses: { 204: { description: 'Removed' }, ...errors },
 })
 
-const playlistDescription =
-  "A panel's playlists, each the panel rotates through: a playlist scheduler entry shows the playlist it picks (its id, the panel's first when it picks none), and takes the next picture when that entry comes around (its cron) — not on waking alone — " +
-  'and shows it until the next picture entry comes. Each entry is a stored picture (image) or one downloaded from a URL (url), with its own render options.'
-
-const PlaylistsView = z.object({ playlists: z.array(Playlist) }).openapi('Playlists')
-
-const listPlaylists = createRoute({
-  method: 'get',
-  path: '/{id}/playlists',
-  summary: "The panel's playlists",
-  description: `${playlistDescription} Each playlist: its entries, in order (for editing), the next few pictures (starting at the cursor, wrapping), and where its rotation is.`,
-  tags: playlistTags,
-  request: { params: Id, query: z.object({ count: z.coerce.number().int().min(1).max(24).default(5).openapi({ description: 'How many of the next pictures to show' }) }) },
-  responses: { 200: json(PlaylistsView, "The panel's playlists, with the next few pictures"), ...errors },
-})
-
-const createPlaylist = createRoute({
-  method: 'post',
-  path: '/{id}/playlists',
-  summary: 'Add an empty playlist',
-  description: `${playlistDescription} Its name is unique per panel; add its entries right after.`,
-  tags: playlistTags,
-  request: { params: Id, body: { required: true, content: { 'application/json': { schema: PlaylistCreate } } } },
-  responses: { 201: json(Playlist, 'Added, empty'), ...errors },
-})
-
-const setPlaylist = createRoute({
-  method: 'put',
-  path: '/{id}/playlists/{playlistId}',
-  summary: 'Set a playlist',
-  description:
-    `${playlistDescription} JSON when no entry gets a new picture. Otherwise multipart: the playlist (its name and entries) as JSON in the field \`playlist\`, ` +
-    'and the new pictures (PNG or JPEG) as `pictures` files; an image entry shows one of them with `upload`, its index. The ' +
-    'entries replace all there were (with new ids); the rotation starts over. Everything is checked before anything is stored.',
-  tags: playlistTags,
-  request: { params: PlaylistId, body: withPictures(PlaylistInput, 'playlist', 'The playlist (PlaylistInput)') },
-  responses: { 200: json(Playlist, 'Saved; the panel takes it from its next fresh wake'), ...errors },
-})
-
-const shufflePlaylist = createRoute({
-  method: 'post',
-  path: '/{id}/playlists/{playlistId}/shuffle',
-  summary: 'Randomize a playlist',
-  description: `${playlistDescription} The entries get a new, random order — the server picks it, keeping every entry and its id — and the rotation starts over.`,
-  tags: playlistTags,
-  request: { params: PlaylistId },
-  responses: { 200: json(Playlist, 'Randomized; the panel takes it from its next fresh wake'), ...errors },
-})
-
-const stepPlaylist = createRoute({
-  method: 'post',
-  path: '/{id}/playlists/{playlistId}/step',
-  summary: 'Move a playlist forward or back',
-  description:
-    `${playlistDescription} The playlist shows the picture after (by 1) or before (by -1) the one it shows now, wrapping around; ` +
-    'the panel gets it at its next question, and the rotation goes on from there.',
-  tags: playlistTags,
-  request: { params: PlaylistId, body: { required: true, content: { 'application/json': { schema: PlaylistStep } } } },
-  responses: { 200: json(Playlist, 'Moved; the panel takes it at its next question'), ...errors },
-})
-
-const removePlaylist = createRoute({
-  method: 'delete',
-  path: '/{id}/playlists/{playlistId}',
-  summary: 'Remove a playlist',
-  description: "The playlist and its entries go; the scheduler entries that showed it pick the panel's first again.",
-  tags: playlistTags,
-  request: { params: PlaylistId },
-  responses: { 204: { description: 'Removed' }, ...errors },
-})
-
-const playlistEntryDescription =
-  'JSON, or multipart with the entry as JSON in the field `entry` and its new picture (PNG or JPEG) as a `pictures` file ' +
-  '(the entry shows it with `upload: 0`, or without `image` and `upload`). An image entry needs a stored or new picture, a url ' +
-  'entry its URL.'
-
-const addPlaylistEntry = createRoute({
-  method: 'post',
-  path: '/{id}/playlists/{playlistId}/entries',
-  summary: 'Add one playlist entry, at the end',
-  description: playlistEntryDescription,
-  tags: playlistTags,
-  request: { params: PlaylistId, body: withPictures(PlaylistEntryInput, 'entry', 'The entry (PlaylistEntryInput)') },
-  responses: { 201: json(PlaylistEntry, 'Added'), ...errors },
-})
-
-const updatePlaylistEntry = createRoute({
-  method: 'put',
-  path: '/{id}/playlists/{playlistId}/entries/{entryId}',
-  summary: 'Change one playlist entry, in its place',
-  description: playlistEntryDescription,
-  tags: playlistTags,
-  request: { params: PlaylistEntryId, body: withPictures(PlaylistEntryInput, 'entry', 'The entry (PlaylistEntryInput)') },
-  responses: { 200: json(PlaylistEntry, 'Changed'), ...errors },
-})
-
-const removePlaylistEntry = createRoute({
-  method: 'delete',
-  path: '/{id}/playlists/{playlistId}/entries/{entryId}',
-  summary: 'Remove one playlist entry',
-  tags: playlistTags,
-  request: { params: PlaylistEntryId },
-  responses: { 204: { description: 'Removed' }, ...errors },
-})
-
 const events = createRoute({
   method: 'get',
   path: '/{id}/events',
@@ -390,8 +276,6 @@ export function panelsRoutes(ctx: Context) {
     ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, [panel.options, options], w, target)
   /** The panel as it is now (after a change), with its status. */
   const fresh = (id: string) => withStatus(ctx.panels.get(id)!)
-  /** One of a panel's playlists as the API shows it: its entries, the next few pictures, and where its rotation is. */
-  const viewOf = (list: StoredPlaylist, count?: number) => playlistView(ctx, list, count)
 
   const routes = createRouter<PanelEnv>()
 
@@ -461,53 +345,6 @@ export function panelsRoutes(ctx: Context) {
     })
     .openapi(removeEntry, (c) => {
       ctx.schedulers.remove(c.var.panel.id, c.req.valid('param').entryId)
-      return c.body(null, 204)
-    })
-    .openapi(listPlaylists, (c) => c.json({ playlists: playlistViews(ctx, c.var.panel.id, c.req.valid('query').count) }, 200))
-    .openapi(createPlaylist, async (c) => {
-      const panel = c.var.panel
-      const body = await readBody(c, 'playlist')
-      if ('failed' in body) return c.json(body.failed, body.status)
-      const input = PlaylistCreate.safeParse(body.raw)
-      if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
-      return c.json(viewOf(ctx.playlists.create(panel.id, input.data.name)), 201)
-    })
-    .openapi(setPlaylist, async (c) => {
-      const panel = c.var.panel
-      const { playlistId } = c.req.valid('param')
-      const body = await readBody(c, 'playlist')
-      if ('failed' in body) return c.json(body.failed, body.status)
-      const input = PlaylistInput.safeParse(body.raw)
-      if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
-      return c.json(viewOf(ctx.playlists.replace(panel.id, playlistId, input.data, body.pictures)), 200)
-    })
-    .openapi(shufflePlaylist, (c) => c.json(viewOf(ctx.playlists.shuffle(c.var.panel.id, c.req.valid('param').playlistId)), 200))
-    .openapi(stepPlaylist, (c) => c.json(viewOf(ctx.playlists.step(c.var.panel.id, c.req.valid('param').playlistId, c.req.valid('json').by)), 200))
-    .openapi(removePlaylist, (c) => {
-      ctx.playlists.remove(c.var.panel.id, c.req.valid('param').playlistId)
-      return c.body(null, 204)
-    })
-    .openapi(addPlaylistEntry, async (c) => {
-      const { playlistId } = c.req.valid('param')
-      const body = await readBody(c, 'entry')
-      if ('failed' in body) return c.json(body.failed, body.status)
-      const input = PlaylistEntryInput.safeParse(oneUpload(body.raw, body.pictures))
-      if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
-      const entry = ctx.playlists.addEntry(c.var.panel.id, playlistId, input.data, body.pictures)
-      return c.json(entry, 201)
-    })
-    .openapi(updatePlaylistEntry, async (c) => {
-      const { playlistId, entryId } = c.req.valid('param')
-      const body = await readBody(c, 'entry')
-      if ('failed' in body) return c.json(body.failed, body.status)
-      const input = PlaylistEntryInput.safeParse(oneUpload(body.raw, body.pictures))
-      if (!input.success) return c.json({ error: 'Invalid input', issues: input.error.issues }, 422)
-      const entry = ctx.playlists.changeEntry(c.var.panel.id, playlistId, entryId, input.data, body.pictures)
-      return c.json(entry, 200)
-    })
-    .openapi(removePlaylistEntry, (c) => {
-      const { playlistId, entryId } = c.req.valid('param')
-      ctx.playlists.removeEntry(c.var.panel.id, playlistId, entryId)
       return c.body(null, 204)
     })
     .openapi(events, (c) => c.json(ctx.panelLog.latest(c.var.panel.id, c.req.valid('query').limit), 200))

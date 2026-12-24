@@ -64,9 +64,9 @@ export class AppConversation {
     // The scheduler's url entries' pictures (timeline.ts), and the next one of each playlist a playlist entry shows, when it is a url entry whose picture is due (PlaylistRotation.due).
     const scheduler = schedulers.get(panelId)
     const due = new Map(dueDownloads(scheduler, downloaded, now, fresh, timings.sleep).map((d) => [d.url, d]))
-    const all = playlists.list(panelId)
+    const all = playlists.list()
     const shown = new Set(scheduler.entries.flatMap((e) => (e.type === 'playlist' ? [pickedPlaylist(all, e.playlist)] : [])))
-    for (const id of shown) if (id !== null) for (const d of playlists.due(id, downloaded, now)) due.set(d.url, d)
+    for (const id of shown) if (id !== null) for (const d of playlists.due(panelId, id, downloaded, now)) due.set(d.url, d)
     return urls.fetch(panelId, [...due.values()])
   }
 

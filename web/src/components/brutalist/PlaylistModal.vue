@@ -62,7 +62,7 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
 <template>
   <Modal :title="`Edit playlist · ${draft.name || 'unnamed'}`" @close="emit('close')">
     <form id="playlist-form" class="pl-form" @submit.prevent="emit('save')">
-      <InputField v-model="draft.name" label="Name" required footer="Unique on this panel." />
+      <InputField v-model="draft.name" label="Name" required footer="Unique everywhere." />
 
       <!-- Not a Field: a <label> around these buttons would press the first of them on any click in it. -->
       <div class="pl-field" role="group" aria-labelledby="pl-pictures">

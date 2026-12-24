@@ -1,6 +1,6 @@
 import { and, asc, eq, max } from 'drizzle-orm'
 import type { Db } from '../../db.js'
-import { panelSchedulers, schedulerEntries } from '../../schema.js'
+import { panelPlaylistRotation, panelSchedulers, schedulerEntries } from '../../schema.js'
 import { NoSuchPanel } from '../errors.js'
 import { normalizeScheduler, type Scheduler, type SchedulerEntry } from '../scheduler/model.js'
 
@@ -36,7 +36,7 @@ export class SchedulerRepo {
     return normalizeScheduler({ standby: row.standby, entries: entries.map((e) => ({ ...e, takenAt: null })) })
   }
 
-  /** The standby and the entries, in this order, replacing all there were (the entries get new ids). */
+  /** The standby and the entries, in this order, replacing all there were (the entries get new ids). A playlist entry's rotation row is there before the panel can take from it. */
   replace(panelId: string, scheduler: Scheduler): void {
     this.db.transaction((tx) => {
       tx.insert(panelSchedulers)
@@ -49,15 +49,18 @@ export class SchedulerRepo {
           .values(scheduler.entries.map((e, position) => ({ panelId, position, ...columns(e) })))
           .run()
       }
+      this.ensureRotations(tx, panelId, scheduler.entries)
     })
   }
 
-  /** One entry after the last; its new id. */
+  /** One entry added at the end (with its new id); a playlist entry gets its rotation row. */
   append(panelId: string, entry: SchedulerEntry): number {
     return this.db.transaction((tx) => {
       const last = tx.select({ position: max(schedulerEntries.position) }).from(schedulerEntries).where(eq(schedulerEntries.panelId, panelId)).get()
       const position = (last?.position ?? -1) + 1
-      return tx.insert(schedulerEntries).values({ panelId, position, ...columns(entry) }).returning({ id: schedulerEntries.id }).get().id
+      const id = tx.insert(schedulerEntries).values({ panelId, position, ...columns(entry) }).returning({ id: schedulerEntries.id }).get().id
+      this.ensureRotations(tx, panelId, [entry])
+      return id
     })
   }
 
@@ -69,7 +72,17 @@ export class SchedulerRepo {
         .set(columns(entry))
         .where(and(eq(schedulerEntries.panelId, panelId), eq(schedulerEntries.id, entryId)))
         .run()
+      this.ensureRotations(tx, panelId, [entry])
     })
+  }
+
+  /** A rotation row for every playlist entry in `entries` (the panel's first take needs one). */
+  private ensureRotations(tx: Parameters<Parameters<Db['transaction']>[0]>[0], panelId: string, entries: SchedulerEntry[]): void {
+    for (const e of entries) {
+      if (e.type === 'playlist' && e.playlist != null) {
+        tx.insert(panelPlaylistRotation).values({ panelId, playlistId: e.playlist }).onConflictDoNothing().run()
+      }
+    }
   }
 
   /** Whether there was such an entry to remove. */

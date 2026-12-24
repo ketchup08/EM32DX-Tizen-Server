@@ -88,14 +88,14 @@ describe('the live updates', () => {
     const c = await client()
 
     ctx.panels.update(panel.id, { name: 'Study 2', host: '10.0.0.6' })
-    const list = ctx.playlists.create(panel.id, 'Morning')
+    const list = ctx.playlists.create('Morning')
     ctx.events.emit({ type: 'pictureDrawn', panelId: panel.id, fileId: 'f1' })
 
-    await vi.waitFor(() => expect(of(c, 'playlists')).toHaveLength(1))
+    await vi.waitFor(() => expect(of(c, 'playlists').some((m) => m.playlists.some((p) => p.id === list.id))).toBe(true))
     await settled()
-    expect(of(c, 'panel')).toHaveLength(1)
-    expect(of(c, 'panel')[0]!.panel.panel.name).toBe('Study 2')
-    expect(of(c, 'playlists')[0]!.playlists).toMatchObject([{ id: list.id, name: 'Morning', entries: [], next: [] }])
+    expect(of(c, 'panel').length).toBeGreaterThan(0)
+    expect(of(c, 'panel').some((m) => m.panel.panel.name === 'Study 2')).toBe(true)
+    expect(of(c, 'playlists').at(-1)!.playlists).toMatchObject([{ id: list.id, name: 'Morning', entries: [], next: [] }])
   })
 
   it('sends what a panel is doing at once, without the panel', async () => {

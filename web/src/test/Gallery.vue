@@ -668,7 +668,7 @@ const batteryRows = [
     <!-- One playlist's pictures, in order: opens from its row's pencil button. -->
     <Modal v-if="editedPlaylist" :title="`Edit playlist · ${editedPlaylist.name}`" @close="editingPlaylist = null">
       <form id="playlist-form" class="edit-form" @submit.prevent="editingPlaylist = null">
-        <InputField label="Name" :value="editedPlaylist.name" footer="Unique on this panel." />
+        <InputField label="Name" :value="editedPlaylist.name" footer="Unique everywhere." />
         <Field label="Pictures">
           <div class="pl-entries">
             <div v-for="(entry, i) in editedPlaylist.entries" :key="entry.title" class="edit-row edit-row--playlist">

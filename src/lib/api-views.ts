@@ -23,21 +23,22 @@ export interface PlaylistSources {
   downloads: UrlPictureRepo
 }
 
-/** One of a panel's playlists: its entries, the next `count` pictures, and where its rotation is. */
-export function playlistView(p: PlaylistSources, { id, panelId, name, cursor, lastTakenAt }: Playlist, count = 5): PlaylistView {
-  const entries = p.playlists.entries({ id })
+/** One playlist (global) as the API shows it for one panel: its entries, the next `count` pictures (from that panel's rotation), and where its rotation is. */
+export function playlistView(p: PlaylistSources, list: Playlist, panelId: string, count = 5): PlaylistView {
+  const entries = p.playlists.entries(list.id)
+  const rotation = p.playlists.getRotation(panelId, list.id)
   return {
-    id,
-    name,
+    id: list.id,
+    name: list.name,
     entries,
-    next: p.playlistRotation.upcoming(id, p.downloads.downloaded(panelId), count),
-    active: activePosition({ cursor, lastTakenAt }, entries.length),
-    cursor,
-    lastTakenAt,
+    next: p.playlistRotation.upcoming(panelId, list.id, p.downloads.downloaded(panelId), count),
+    active: activePosition(rotation, entries.length),
+    cursor: rotation.cursor,
+    lastTakenAt: rotation.lastTakenAt,
   }
 }
 
-/** All of a panel's playlists, oldest first. */
+/** Every playlist, oldest first, each as it is for one panel (its rotation, its next pictures). */
 export function playlistViews(p: PlaylistSources, panelId: string, count = 5): PlaylistView[] {
-  return p.playlists.list(panelId).map((list) => playlistView(p, list, count))
+  return p.playlists.list().map((list) => playlistView(p, list, panelId, count))
 }

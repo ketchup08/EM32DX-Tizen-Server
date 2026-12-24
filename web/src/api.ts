@@ -113,32 +113,35 @@ export const api = {
   updateEntry: (id: string, entryId: number, entry: EntryInput, picture?: File) =>
     request<SchedulerEntry>('PUT', `/api/panels/${id}/scheduler/entries/${entryId}`, entryBody(entry, picture)),
   removeEntry: (id: string, entryId: number) => request<void>('DELETE', `/api/panels/${id}/scheduler/entries/${entryId}`),
-  /** The panel's playlists, oldest first: each with its entries in order, the next few pictures (starting at its cursor), and where its rotation is. */
-  playlists: async (id: string, count = 5) => (await request<{ playlists: PlaylistView[] }>('GET', `/api/panels/${id}/playlists?count=${count}`)).playlists,
-  /** A new, empty playlist (its name unique per panel, ignoring case). */
-  createPlaylist: (id: string, name: string) => request<PlaylistView>('POST', `/api/panels/${id}/playlists`, { name }),
-  /** A playlist (its name and entries), with the new pictures its entries show (by `upload`, their index) in the same request; the entries replace all there were, its rotation starts over. */
-  setPlaylist: (id: string, playlistId: number, input: PlaylistInput, pictures: File[] = []) => {
-    const path = `/api/panels/${id}/playlists/${playlistId}`
+  /** Every playlist, global, oldest first: its entries in order and the first pictures next (no panel's rotation without `panelId`). */
+  playlists: async (count = 5) => (await request<{ playlists: PlaylistView[] }>('GET', `/api/playlists?count=${count}`)).playlists,
+  /** Every playlist with one panel's rotation: the picture it shows now, its cursor and its next few (for that panel). */
+  playlistsForPanel: async (id: string, count = 5) => (await request<{ playlists: PlaylistView[] }>('GET', `/api/playlists?panelId=${id}&count=${count}`)).playlists,
+  /** A new, empty playlist (its name unique globally, ignoring case). */
+  createPlaylist: (name: string) => request<PlaylistView>('POST', '/api/playlists', { name }),
+  /** A playlist (its name and entries), with the new pictures its entries show (by `upload`, their index) in the same request; the entries replace all there were, every panel's rotation starts over. */
+  setPlaylist: (playlistId: number, input: PlaylistInput, pictures: File[] = []) => {
+    const path = `/api/playlists/${playlistId}`
     if (!pictures.length) return request<PlaylistView>('PUT', path, input)
     const form = new FormData()
     form.append('playlist', JSON.stringify(input))
     for (const p of pictures) form.append('pictures', p)
     return request<PlaylistView>('PUT', path, form)
   },
-  /** A playlist's entries in a new, random order (the server picks it, keeping every entry); its rotation starts over. */
-  shufflePlaylist: (id: string, playlistId: number) => request<PlaylistView>('POST', `/api/panels/${id}/playlists/${playlistId}/shuffle`),
-  /** A playlist moved one picture forward (1) or back (-1) from the one it shows now, wrapping around. */
-  stepPlaylist: (id: string, playlistId: number, by: 1 | -1) => request<PlaylistView>('POST', `/api/panels/${id}/playlists/${playlistId}/step`, { by }),
-  /** A playlist removed with its entries; the scheduler entries that showed it show the panel's first again. */
-  removePlaylist: (id: string, playlistId: number) => request<void>('DELETE', `/api/panels/${id}/playlists/${playlistId}`),
+  /** A playlist's entries in a new, random order (the server picks it, keeping every entry); every panel's rotation starts over. */
+  shufflePlaylist: (playlistId: number) => request<PlaylistView>('POST', `/api/playlists/${playlistId}/shuffle`),
+  /** A playlist moved one picture forward (1) or back (-1) from the one it shows now, for one panel, wrapping around. */
+  stepPlaylist: (playlistId: number, panelId: string, by: 1 | -1) =>
+    request<PlaylistView>('POST', `/api/playlists/${playlistId}/step`, { panelId, by }),
+  /** A playlist removed with its entries; the scheduler entries that showed it show the first global playlist again. */
+  removePlaylist: (playlistId: number) => request<void>('DELETE', `/api/playlists/${playlistId}`),
   /** One entry added to the end of a playlist, with its new picture if it brings one. */
-  addPlaylistEntry: (id: string, playlistId: number, entry: PlaylistEntryInput, picture?: File) =>
-    request<PlaylistEntryView>('POST', `/api/panels/${id}/playlists/${playlistId}/entries`, entryBody(entry, picture)),
-  updatePlaylistEntry: (id: string, playlistId: number, entryId: number, entry: PlaylistEntryInput, picture?: File) =>
-    request<PlaylistEntryView>('PUT', `/api/panels/${id}/playlists/${playlistId}/entries/${entryId}`, entryBody(entry, picture)),
-  removePlaylistEntry: (id: string, playlistId: number, entryId: number) =>
-    request<void>('DELETE', `/api/panels/${id}/playlists/${playlistId}/entries/${entryId}`),
+  addPlaylistEntry: (playlistId: number, entry: PlaylistEntryInput, picture?: File) =>
+    request<PlaylistEntryView>('POST', `/api/playlists/${playlistId}/entries`, entryBody(entry, picture)),
+  updatePlaylistEntry: (playlistId: number, entryId: number, entry: PlaylistEntryInput, picture?: File) =>
+    request<PlaylistEntryView>('PUT', `/api/playlists/${playlistId}/entries/${entryId}`, entryBody(entry, picture)),
+  removePlaylistEntry: (playlistId: number, entryId: number) =>
+    request<void>('DELETE', `/api/playlists/${playlistId}/entries/${entryId}`),
   events: (id: string) => request<LogEntry[]>('GET', `/api/panels/${id}/events?limit=30`),
   /** A new picture as the screen would show it, not stored: a JPEG. */
   previewOf: async (id: string, file: File, options: RenderOptions, width: number, target: PreviewTarget = 'view') => {

@@ -4,7 +4,6 @@ import type { PanelWithStatus, Playlist } from '../api'
 import { takePicture } from '../pending-picture'
 import type { EntryType } from '../scheduler-entries'
 import type { useScheduleEditor } from './useScheduleEditor'
-import type { usePlaylistEditor } from './usePlaylistEditor'
 
 /*
  * A panel page's dialogs on routes of their own (router.ts): the panel's
@@ -22,7 +21,6 @@ import type { usePlaylistEditor } from './usePlaylistEditor'
  */
 
 type Schedule = ReturnType<typeof useScheduleEditor>
-type Lists = ReturnType<typeof usePlaylistEditor>
 
 /** A draft as text, to tell a changed one: a new file by its name, size and time (it does not stringify). */
 const snapshot = (x: unknown) => JSON.stringify(x, (_k, v: unknown) => (v instanceof File ? `file:${v.name}:${v.size}:${v.lastModified}` : v))
@@ -30,10 +28,8 @@ const snapshot = (x: unknown) => JSON.stringify(x, (_k, v: unknown) => (v instan
 export function usePanelDialogs(
   panelId: () => string,
   data: ComputedRef<PanelWithStatus | null>,
-  playlists: ComputedRef<Playlist[]>,
   settings: { editing: Ref<boolean>; form: object; edit: () => void },
   schedule: Schedule,
-  lists: Lists,
 ) {
   const route = useRoute()
   const router = useRouter()
@@ -49,14 +45,13 @@ export function usePanelDialogs(
       return entry.id === null
         ? { name: 'panel-entry-new', params: { id, type: entry.draft.type } }
         : { name: 'panel-entry', params: { id, entryId: String(entry.id) } }
-    if (lists.open.value) return { name: 'panel-playlist', params: { id, playlistId: String(lists.open.value.id) } }
     return null
   }
 
   /** What the open dialog's draft was when it opened (or when its route came), to tell whether it changed. */
   let opened: string | null = null
   const current = () =>
-    settings.editing.value ? snapshot(settings.form) : schedule.open.value ? snapshot(schedule.open.value) : lists.open.value ? snapshot([lists.open.value, lists.picture.value]) : null
+    settings.editing.value ? snapshot(settings.form) : schedule.open.value ? snapshot(schedule.open.value) : null
   const dirty = () => {
     const now = current()
     return now !== null && now !== opened
@@ -72,8 +67,6 @@ export function usePanelDialogs(
   function closeAll() {
     settings.editing.value = false
     schedule.open.value = null
-    lists.picture.value = null
-    lists.open.value = null
   }
 
   /** The dialog the route names, opened (if it is not open already); a route to an entry or playlist there is not goes to the page. */
@@ -98,27 +91,18 @@ export function usePanelDialogs(
         else return void router.replace(page())
         break
       }
-      case 'panel-playlist': {
-        const id = Number(route.params.playlistId)
-        if (lists.open.value?.id === id) break
-        const list = playlists.value.find((l) => l.id === id)
-        if (list) lists.edit(list)
-        // The playlists load with the panel: one not among them is not there.
-        else return void router.replace(page())
-        break
-      }
       default:
         closeAll()
     }
     opened = current()
   }
 
-  // The route opens its dialog: when it changes, and when the panel or its playlists first come.
-  watch(() => [route.fullPath, !!data.value, playlists.value.length > 0], fromRoute, { immediate: true })
+  // The route opens its dialog: when it changes, and when the panel first comes.
+  watch(() => [route.fullPath, !!data.value], fromRoute, { immediate: true })
 
   // A dialog opened or closed by the page leads to its route, or back to the page.
   watch(
-    () => [settings.editing.value, schedule.open.value?.id, schedule.open.value?.draft.type, lists.open.value?.id],
+    () => [settings.editing.value, schedule.open.value?.id, schedule.open.value?.draft.type],
     () => {
       if (!data.value) return
       const to = routeOfOpen()
