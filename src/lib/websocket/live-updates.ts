@@ -35,8 +35,12 @@ export class LiveUpdates {
     private readonly settleMs = SETTLE_MS,
   ) {}
 
-  /** Something happened to a panel: its activity goes out at once, anything else sends the panel again. */
+  /** Something happened to a panel: its activity goes out at once, anything else sends the panel again. A playlist is global: every panel's view goes out. */
   panelEvent(e: PanelEvent): void {
+    if (e.type === 'playlistChanged') {
+      for (const panel of this.p.panels.list()) this.panelChanged(panel.id)
+      return
+    }
     if (e.type === 'activityChanged') this.hub.broadcast({ type: 'activity', panelId: e.panelId, activity: e.activity })
     else this.panelChanged(e.panelId)
   }

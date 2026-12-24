@@ -108,8 +108,8 @@ export const schedulerEntries = sqliteTable(
     image: text('image'),
     /** Where a url entry downloads its picture from (each time it comes; see url_pictures). */
     url: text('url'),
-    /** The playlist a playlist entry shows (its id, panel_playlists below; the panel's first when null). */
-    playlist: integer('playlist').references(() => panelPlaylists.id, { onDelete: 'set null' }),
+    /** The playlist a playlist entry shows (its id, playlists below; the oldest global when null). */
+    playlist: integer('playlist').references(() => playlists.id, { onDelete: 'set null' }),
     /** How the picture is shown: the entry's render options (render/: those of level `entry`, as overrides of the panel's and the defaults). */
     options: text('render_options', { mode: 'json' }).$type<RenderOptions>().notNull().default(sql`'{}'`),
     /** When a now entry was set. */
@@ -118,20 +118,32 @@ export const schedulerEntries = sqliteTable(
   (t) => [index('scheduler_entries_by_panel').on(t.panelId, t.position)],
 )
 
-/** The pictures of the scheduler's entries (the images themselves are files), kept while an entry uses them. */
+/**
+ * The pictures of the scheduler's entries (the images themselves are files),
+ * kept while an entry uses them. A row is owned by either a panel
+ * (`panelId`, its file in <panel>/scheduler-images/) or a playlist
+ * (`playlistId`, its file in playlists/<playlistId>/), never both; the file
+ * ids are content hashes, so a row's file stays the same file.
+ */
 export const schedulerImages = sqliteTable(
   'scheduler_images',
   {
-    panelId: text('panel_id')
-      .notNull()
-      .references(() => panels.id, { onDelete: 'cascade' }),
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** A panel-owned picture; null for a playlist-owned one. */
+    panelId: text('panel_id'),
+    /** A playlist-owned picture; null for a panel-owned one. */
+    playlistId: integer('playlist_id').references(() => playlists.id, { onDelete: 'no action' }),
     fileId: text('file_id').notNull(),
     fileName: text('file_name').notNull(),
     mime: text('mime').notNull(),
     title: text('title').notNull().default(''),
     uploadedAt: text('uploaded_at').notNull(),
   },
-  (t) => [primaryKey({ columns: [t.panelId, t.fileId] })],
+  (t) => [
+    uniqueIndex('scheduler_images_by_panel').on(t.panelId, t.fileId),
+    uniqueIndex('scheduler_images_by_playlist').on(t.playlistId, t.fileId),
+    check('scheduler_images_one_owner', sql`(${t.panelId} is not null) <> (${t.playlistId} is not null)`),
+  ],
 )
 
 /**
@@ -155,26 +167,44 @@ export const urlPictures = sqliteTable(
 )
 
 /**
- * A panel's playlists, and where each one's rotation is: one row per
- * playlist (playlist_entries below), a name for the web UI and the
- * scheduler's playlist picker. A panel shows the playlist a playlist
- * scheduler entry picks, taking its next picture while that entry is current.
+ * A playlist, global: one row, no panel of its own (playlists below). Its
+ * entries are playlist_entries; where each panel's rotation is is
+ * panel_playlist_rotation (one row per panel and playlist). A playlist
+ * scheduler entry picks one by id, taking its next picture while that entry
+ * is current.
  */
-export const panelPlaylists = sqliteTable(
-  'panel_playlists',
+export const playlists = sqliteTable(
+  'playlists',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
+    /** What the playlist is called (unique globally, ignoring case: playlists_unique_name). */
+    name: text('name').notNull(),
+  },
+  (t) => [uniqueIndex('playlists_unique_name').on(sql`${t.name} COLLATE NOCASE`)],
+)
+
+/**
+ * Where one panel's rotation of one playlist is: the position of the next
+ * picture to take (cursor), and when it last took one (null: none since it
+ * was created or last saved). One row per panel and playlist, no name. The
+ * panel app writes it (PlaylistRotation); the web UI reads it to show where
+ * the playlist is for that panel.
+ */
+export const panelPlaylistRotation = sqliteTable(
+  'panel_playlist_rotation',
+  {
     panelId: text('panel_id')
       .notNull()
       .references(() => panels.id, { onDelete: 'cascade' }),
-    /** What the playlist is called (unique per panel, ignoring case: panel_playlists_unique_name). */
-    name: text('name').notNull(),
+    playlistId: integer('playlist_id')
+      .notNull()
+      .references(() => playlists.id, { onDelete: 'cascade' }),
     /** The position of the next picture to take, wrapping around the playlist. */
     cursor: integer('cursor').notNull().default(0),
-    /** When the playlist last took a picture (null: none since it was created or last saved); a url entry's picture is downloaded anew when it comes around again. */
+    /** When the playlist last took a picture (null: none since it was created or last saved). */
     takenAt: text('taken_at'),
   },
-  (t) => [index('panel_playlists_by_panel').on(t.panelId), uniqueIndex('panel_playlists_unique_name').on(t.panelId, sql`${t.name} COLLATE NOCASE`)],
+  (t) => [primaryKey({ columns: [t.panelId, t.playlistId] })],
 )
 
 /** What a playlist shows, in order: one row per entry, by `position`. Its pictures are the scheduler's scheduler_images. */
@@ -184,7 +214,7 @@ export const playlistEntries = sqliteTable(
     id: integer('id').primaryKey({ autoIncrement: true }),
     playlistId: integer('playlist_id')
       .notNull()
-      .references(() => panelPlaylists.id, { onDelete: 'cascade' }),
+      .references(() => playlists.id, { onDelete: 'cascade' }),
     position: integer('position').notNull(),
     /** Where the picture comes from: a stored one (image), or one downloaded from `url` (as scheduler picture entries'). */
     type: text('type', { enum: PLAYLIST_TYPES }).notNull(),

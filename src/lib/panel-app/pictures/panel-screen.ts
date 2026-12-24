@@ -41,21 +41,20 @@ export class PanelScreen {
    */
   evaluate(panel: Panel, state: AppState, scheduler: Scheduler, now: number, fresh = false): { timeline: Timeline; showing: Showing; take: PlaylistTake | null } {
     const size = this.size(panel, state)
-    const images = new Map(this.pictures.list(panel.id).map((i) => [i.fileId, i]))
     const fallback = this.pictures.defaultFor(size.width < size.height)
-    const imageOf = (pick: Current): ImageInfo => (pick.from === 'default' ? fallback : images.get(pick.fileId)!)
+    const imageOf = (pick: Current): ImageInfo => (pick.from === 'default' ? fallback : this.pictures.getAny(pick.fileId) ?? fallback)
     const shownAs = (pick: Current): RenderOptions => (pick.from === 'default' ? FILL_OPTIONS : pick.entry.options)
     const nameOf = (pick: Current): string => renderName(specOf(panel, imageOf(pick).fileId, shownAs(pick), size))
     const downloads = this.downloads.downloaded(panel.id)
     // Each playlist entry shows the playlist it picked (its `playlist` id), or
-    // the panel's first when it picked none or one that is gone; every
-    // playlist keeps its own cursor, so they go on independently of one another.
-    const playlists = this.playlistRotation.list(panel.id)
+    // the oldest when it picked none or one that is gone; every playlist keeps
+    // its own cursor per panel, so they go on independently of one another.
+    const playlists = this.playlistRotation.list()
     const pickOf = (entry: SchedulerEntry): number | null => pickedPlaylist(playlists, entry.playlist)
     const none = { picture: null, options: {}, take: null }
     const playlistOf = (entry: SchedulerEntry, at: number): { picture: string | null; options: RenderOptions; take: PlaylistTake | null } => {
       const id = pickOf(entry)
-      return (id !== null && this.playlistRotation.pictureFor(id, at, downloads)) || none
+      return (id !== null && this.playlistRotation.pictureFor(panel.id, id, at, downloads)) || none
     }
     const timeline = evaluate({
       scheduler,
@@ -63,7 +62,7 @@ export class PanelScreen {
       fresh,
       shown: state.shown,
       nameOf,
-      hasPicture: (fileId) => images.has(fileId),
+      hasPicture: (fileId) => this.pictures.getAny(fileId) !== null,
       downloads,
       playlistOf,
       sleep: this.timings,

@@ -26,9 +26,9 @@ export interface PictureChange {
  * stored); `picture` resolves an entry's picture to a file id: a stored one
  * (`image`) or a new one (`upload`, its index). `store` keeps the new ones.
  */
-export function intake(pictures: PictureLibrary, panelId: string, newPictures: NewPicture[]) {
+export function intake(pictures: PictureLibrary, owner: string, newPictures: NewPicture[], kind: 'panel' | 'playlist' = 'panel') {
   const checked = newPictures.map((p) => ({ ...p, ...checkImage(p.data) }))
-  const known = new Set(pictures.list(panelId).map((i) => i.fileId))
+  const known = new Set((kind === 'panel' ? pictures.list(owner) : pictures.listPlaylist(Number(owner))).map((i) => i.fileId))
   return {
     picture: (what: string, e: PictureChange): string => {
       if (e.upload === undefined || e.upload === null) {
@@ -41,7 +41,7 @@ export function intake(pictures: PictureLibrary, panelId: string, newPictures: N
       return picture.fileId
     },
     store: () => {
-      for (const picture of checked) pictures.store(panelId, picture)
+      for (const picture of checked) kind === 'panel' ? pictures.store(owner, picture) : pictures.storePlaylist(Number(owner), picture)
     },
   }
 }

@@ -13,8 +13,8 @@ export type PanelEvent =
   | { type: 'activityChanged'; panelId: string; activity: PanelActivityState }
   /** The configured scheduler was edited (`what`: for the log, e.g. "a new scheduler entry"). */
   | { type: 'schedulerChanged'; panelId: string; what: string }
-  /** The playlist was edited (`what`: for the log, e.g. "a new playlist entry"); the rotation itself takes silently. */
-  | { type: 'playlistChanged'; panelId: string; what: string }
+  /** The playlist was edited (`what`: for the log, e.g. "a new playlist entry"); the rotation itself takes silently. Global: the playlist and its pictures, every panel's rotation. */
+  | { type: 'playlistChanged'; playlistId: number; what: string }
   /** The now entry gave way to the next image entry: gone from the configured scheduler too. */
   | { type: 'nowEntryExpired'; panelId: string }
   /** A url entry's picture was downloaded and stored as the url's (the one before is no longer the url's). */
@@ -56,7 +56,7 @@ export class PanelEvents {
    */
   emit<T extends PanelEventType>(e: PanelEventOf<T>): void {
     const run = (fn: (e: PanelEvent) => void | Promise<void>) => {
-      const failed = (err: unknown) => this.log(e.panelId, `after ${e.type}: ${(err as Error).message}`)
+      const failed = (err: unknown) => this.log('panelId' in e ? e.panelId : '', `after ${e.type}: ${(err as Error).message}`)
       try {
         const done = fn(e)
         if (done instanceof Promise) done.catch(failed)

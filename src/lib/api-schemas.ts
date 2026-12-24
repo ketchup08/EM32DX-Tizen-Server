@@ -358,7 +358,7 @@ export const EntryInputSchema = z
       .int()
       .nullable()
       .optional()
-      .openapi({ description: 'The playlist a playlist entry shows (its id); left out or null: the panel\u2019s first' }),
+      .openapi({ description: 'The playlist a playlist entry shows (its id, any global playlist); left out or null: the oldest' }),
     options: EntryOptionsSchema.optional().openapi({ description: "How the picture is shown (EntryOptions); left out: the panel's options and the defaults" }),
   })
   .merge(PictureInputSchema)
@@ -392,7 +392,7 @@ export const PlaylistEntrySchema = z
   .object({
     id: z.number().int().openapi({ description: 'The entry, for changing or removing it alone' }),
     type: z.enum(PLAYLIST_TYPES),
-    image: z.string().nullable().openapi({ description: "An image entry's picture (a file id, see schedulerImages); null for the others" }),
+    image: z.string().nullable().openapi({ description: "An image entry's picture (a file id, this playlist's own); null for the others" }),
     url: z.string().nullable().openapi({ description: "A url entry's URL (see urlPictures); null for the others" }),
     options: EntryOptionsSchema,
   })
@@ -410,9 +410,9 @@ export const PlaylistPreviewSchema = z
 export const PlaylistSchema = z
   .object({
     id: z.number().int().openapi({ description: 'The playlist: what the scheduler entries that show it pick, and the way to edit or remove it' }),
-    name: z.string().openapi({ description: 'What the playlist is called (unique per panel)' }),
+    name: z.string().openapi({ description: 'What the playlist is called (unique globally, ignoring case)' }),
     entries: z.array(PlaylistEntrySchema).openapi({ description: 'The playlist, in order (for editing)' }),
-    next: z.array(PlaylistPreviewSchema).openapi({ description: 'The next few pictures, starting at the cursor and wrapping' }),
+    next: z.array(PlaylistPreviewSchema).openapi({ description: 'The next few pictures for the panel it is shown for, starting at that panel\u2019s cursor and wrapping' }),
     active: z
       .number()
       .int()
@@ -442,14 +442,14 @@ export const PlaylistEntryInputSchema = z
 /** Changing a panel's whole playlist: its name (unique per panel) and its entries replace all there were, and its rotation starts over at `active`. */
 export const PlaylistInputSchema = z
   .object({
-    name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique per panel)', example: 'Kitchen' }),
+    name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique globally)', example: 'Kitchen' }),
     entries: z.array(PlaylistEntryInputSchema),
     active: z
       .number()
       .int()
       .min(0)
       .optional()
-      .openapi({ description: 'The entry the playlist shows from now (its index in entries); left out: the first', example: 0 }),
+      .openapi({ description: 'The entry every panel\u2019s rotation shows from now (its index in entries); left out: the first', example: 0 }),
   })
   .refine((p) => p.active === undefined || p.active === 0 || p.active < p.entries.length, {
     message: 'the active picture must be one of the entries',
@@ -464,10 +464,10 @@ export const PlaylistStepSchema = z
   })
   .openapi('PlaylistStep')
 
-/** A new, empty playlist; add its entries right after (POST /api/panels/{id}/playlists/{playlistId}/entries). */
+/** A new, empty playlist; add its entries right after (POST /api/playlists). */
 export const PlaylistCreateSchema = z
   .object({
-    name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique per panel)', example: 'Kitchen' }),
+    name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique globally)', example: 'Kitchen' }),
   })
   .openapi('PlaylistCreate')
 

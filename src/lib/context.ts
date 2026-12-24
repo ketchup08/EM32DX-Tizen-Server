@@ -2,6 +2,7 @@ import { join, resolve } from 'node:path'
 import { CertificateStore } from './certificates/store.js'
 import { type Clock, systemClock } from './clock.js'
 import { type Db, openDb } from './db.js'
+import { migratePlaylists } from './migrate-playlists.js'
 import { type MdcClientOptions, wakePanel } from './mdc/index.js'
 import { BatteryLog } from './panel-app/battery/log.js'
 import { AppConversation } from './panel-app/conversation/conversation.js'
@@ -127,6 +128,11 @@ export function createContext(options: ContextOptions = {}): Context {
   const env = options.env ?? process.env
   const dataDir = resolve(options.dataDir ?? env.DATA_DIR ?? 'data')
   const db = openDb(options.dbPath ?? join(dataDir, 'em32dx.db'))
+  // The playlists migration: the old per-panel playlists become global ones,
+  // their cursors per-panel rotation, and a playlist's pictures are copied
+  // into its own folder (playlists/<playlistId>/). Only runs when the old
+  // tables exist (a fresh install: nothing).
+  migratePlaylists(db, dataDir)
   const settings = new Settings(env)
   const certs = new CertificateStore(db, dataDir)
   const panels = new PanelRegistry(db)
@@ -205,16 +211,22 @@ export function panelApp(
   events.on('schedulerChanged', (e) => pruner.prune(e.panelId))
   events.on('nowEntryExpired', (e) => pruner.prune(e.panelId))
   events.on('urlPictureStored', (e) => pruner.prune(e.panelId))
-  events.on('playlistChanged', (e) => pruner.prune(e.panelId))
+  events.on('playlistChanged', (e) => pruner.prunePlaylist(e.playlistId))
+  events.on('playlistChanged', () => {
+    for (const panel of panels.list()) void conversation.fetchDue(panel.id)
+  })
+  events.on('playlistChanged', (e) => {
+    void log('', `playlist ${e.playlistId} changed: ${e.what}`)
+  })
   // A changed scheduler: what the panel needs now.
   events.on('schedulerChanged', (e) => void conversation.fetchDue(e.panelId)) // a new url entry's first picture, for the web UI
   events.on('schedulerChanged', async (e) => {
     const panel = panels.get(e.panelId)
     if (panel && (await wol.wakeForChange(panel, e.what))) activity.wake(e.panelId, e.what)
   })
-  // A changed playlist: a new url entry's picture is fetched for the web UI; while a playlist entry
-  // is current the panel takes the playlist's next picture at its next fresh wake, so no wake is sent for an edit.
-  events.on('playlistChanged', (e) => void conversation.fetchDue(e.panelId))
+  events.on('playlistChanged', () => {
+    for (const panel of panels.list()) void conversation.fetchDue(panel.id)
+  })
   // The battery estimate learns what the panel does (battery/model.ts).
   events.on('panelModeChanged', (e) => battery.track(e.panelId, e.at, e.mode, e.onBattery))
   events.on('levelRead', (e) => battery.note(e.panelId, e.at, e.level, e.onBattery))

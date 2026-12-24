@@ -70,11 +70,12 @@ export class RenderSpecs {
     private readonly pictures: PictureLibrary,
   ) {}
 
-  /** The pictures the panel shows — its schedulers' (the configured one and the one it follows) and its playlists' — each with its entry's options; a url entry's is its last download. */
+  /** The pictures the panel shows — its schedulers' (the configured one and the one it follows) and the playlists its entries pick — each with its entry's options; a url entry's is its last download. */
   shown(panelId: string): { fileId: string; options: RenderOptions }[] {
     const downloaded = this.downloads.downloaded(panelId)
     const schedulers = [this.schedulers.get(panelId), this.states.get(panelId).scheduler]
-    const entries = [...schedulers.flatMap((s) => s?.entries ?? []), ...this.playlists.entriesOfPanel(panelId)]
+    const picks = schedulers.flatMap((s) => (s?.entries ?? []).filter((e) => e.type === 'playlist').map((e) => e.playlist))
+    const entries = [...schedulers.flatMap((s) => s?.entries ?? []), ...this.playlists.entriesFor(picks)]
     return entries
       .flatMap((entry) => {
         const fileId = entry.type === 'url' ? (entry.url && downloaded.get(entry.url)?.fileId) || null : entry.image

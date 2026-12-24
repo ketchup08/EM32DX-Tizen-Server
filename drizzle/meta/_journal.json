@@ -1,12 +1,19 @@
 {
-  "version": "7",
+  "version": 7,
   "dialect": "sqlite",
   "entries": [
     {
       "idx": 0,
-      "version": "6",
+      "version": 6,
       "when": 1797815589737,
       "tag": "0000_init",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": 6,
+      "when": 1798079788835,
+      "tag": "0001_playlists_global",
       "breakpoints": true
     }
   ]

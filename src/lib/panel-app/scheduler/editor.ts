@@ -116,7 +116,7 @@ export class SchedulerEditor {
     this.events.emit({ type: 'schedulerChanged', panelId, what })
   }
 
-  /** An entry from its change: a now entry keeps `oldNow`'s set time while its picture and options stay the same; a playlist entry's playlist is one of the panel's (or none: the panel's first). */
+  /** An entry from its change: a now entry keeps `oldNow`'s set time while its picture and options stay the same; a playlist entry's playlist is any global one (or none: the oldest). */
   private entryOf(
     panelId: string,
     what: string,
@@ -137,8 +137,9 @@ export class SchedulerEditor {
     const url = e.type === 'url' ? checkUrl(what, e.url) : null
     let playlist: number | null = null
     if (e.type === 'playlist' && e.playlist != null) {
+      // Global: a playlist of any panel, or none (the oldest global).
       const picked = this.playlists.get(e.playlist)
-      if (!picked || picked.panelId !== panelId) throw new InvalidInput(`${what}: no playlist ${e.playlist} on this panel`)
+      if (!picked) throw new InvalidInput(`${what}: no playlist ${e.playlist}`)
       playlist = e.playlist
     }
     return { id: 0, type: e.type, cron: e.cron, image, url, playlist, setAt: null, takenAt: null, options }

@@ -78,7 +78,7 @@ async function file(name: string): Promise<File> {
   return new File([new Uint8Array(data)], name, { type: 'image/png' })
 }
 
-async function api(method: string, path: string, body?: unknown, field?: string, pictures: File[] = []) {
+async function apiRequest(base: string, method: string, path: string, body?: unknown, field?: string, pictures: File[] = []) {
   let init: RequestInit = { method }
   if (field) {
     const form = new FormData()
@@ -88,21 +88,31 @@ async function api(method: string, path: string, body?: unknown, field?: string,
   } else if (body !== undefined) {
     init = { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
   }
-  const res = await app.request(`/api/panels/${panelId}${path}`, init)
+  const res = await app.request(`${base}${path}`, init)
   expect(res.status, `${method} ${path}: ${await res.clone().text()}`).toBeLessThan(300)
   return res.status === 204 ? null : ((await res.json()) as any)
 }
 
+/** A request for this panel's own endpoints (the panel is in the path). */
+async function api(method: string, path: string, body?: unknown, field?: string, pictures: File[] = []) {
+  return apiRequest(`/api/panels/${panelId}`, method, path, body, field, pictures)
+}
+
+/** A request for the global endpoints (playlists have no panel in the path; their views take `?panelId=`). */
+async function apiGlobal(method: string, path: string, body?: unknown, field?: string, pictures: File[] = []) {
+  return apiRequest(`/api`, method, path, body, field, pictures)
+}
+
 /** A playlist made through the API: its pictures uploaded with it (a title per picture), or url entries. */
 async function playlist(name: string, titles: string[], urls: string[] = []): Promise<number> {
-  const { id } = await api('POST', '/playlists', { name })
+  const { id } = await apiGlobal('POST', '/playlists', { name })
   await setPlaylist(id, name, titles, urls)
   return id
 }
 
 async function setPlaylist(id: number, name: string, titles: string[], urls: string[] = []) {
   const entries = [...titles.map((_, upload) => ({ type: 'image', upload })), ...urls.map((url) => ({ type: 'url', url }))]
-  await api('PUT', `/playlists/${id}`, { name, entries }, 'playlist', await Promise.all(titles.map(file)))
+  await apiGlobal('PUT', `/playlists/${id}`, { name, entries }, 'playlist', await Promise.all(titles.map(file)))
 }
 
 type Entry = Record<string, unknown>
@@ -128,7 +138,7 @@ const dayEntries = (art: number | null, family: number | null): Entry[] => [
 ]
 
 const cursorOf = async (id: number) =>
-  ((await api('GET', '/playlists')) as { playlists: { id: number; cursor: number; lastTakenAt: string | null }[] }).playlists.find((p) => p.id === id)!
+  ((await apiGlobal('GET', `/playlists?panelId=${panelId}`)) as { playlists: { id: number; cursor: number; lastTakenAt: string | null }[] }).playlists.find((p) => p.id === id)!
 
 interface Answer {
   action: 'sleep' | 'stay' | 'wait' | 'reboot'
@@ -560,7 +570,7 @@ describe('an emulated panel while the web UI changes things', { timeout: 120_000
         // Art saved anew (b1 b2 b3) at 10:00: its rotation starts over.
         { at: at('2026-10-28T10:00'), do: () => setPlaylist(art, 'Art', ['b1', 'b2', 'b3']) },
         // Family removed at 16:00: its 15:00 entry shows the panel's first playlist (Art) from then on.
-        { at: at('2026-10-28T16:00'), do: () => api('DELETE', `/playlists/${family}`) },
+        { at: at('2026-10-28T16:00'), do: () => apiGlobal('DELETE', `/playlists/${family}`) },
       ],
     })
     expect(panel.seen).toEqual([
@@ -589,8 +599,8 @@ describe('an emulated panel while the web UI changes things', { timeout: 120_000
         {
           at: at('2026-10-28T10:00'),
           do: async () => {
-            const a1 = ((await api('GET', '/playlists')) as { playlists: { id: number; entries: { id: number }[] }[] }).playlists.find((p) => p.id === art)!.entries[0]!
-            await api('DELETE', `/playlists/${art}/entries/${a1.id}`)
+            const a1 = ((await apiGlobal('GET', `/playlists?panelId=${panelId}`)) as { playlists: { id: number; entries: { id: number }[] }[] }).playlists.find((p) => p.id === art)!.entries[0]!
+            await apiGlobal('DELETE', `/playlists/${art}/entries/${a1.id}`)
           },
         },
       ],
