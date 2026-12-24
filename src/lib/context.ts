@@ -212,9 +212,6 @@ export function panelApp(
   events.on('nowEntryExpired', (e) => pruner.prune(e.panelId))
   events.on('urlPictureStored', (e) => pruner.prune(e.panelId))
   events.on('playlistChanged', (e) => pruner.prunePlaylist(e.playlistId))
-  events.on('playlistChanged', () => {
-    for (const panel of panels.list()) void conversation.fetchDue(panel.id)
-  })
   events.on('playlistChanged', (e) => {
     void log('', `playlist ${e.playlistId} changed: ${e.what}`)
   })
