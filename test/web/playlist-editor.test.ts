@@ -71,7 +71,7 @@ describe('the playlist editor', () => {
 
     mocks.setPlaylist.mockResolvedValue(playlist([1, 3, 2]))
     await editor.save()
-    expect((mocks.setPlaylist.mock.calls[0]![2] as { active: number }).active).toBe(0)
+    expect((mocks.setPlaylist.mock.calls[0]![1] as { active: number }).active).toBe(0)
   })
 
   it('falls back to the first picture when the one shown is taken out', async () => {
@@ -80,7 +80,7 @@ describe('the playlist editor', () => {
     editor.drop(2)
     mocks.setPlaylist.mockResolvedValue(playlist([1, 2]))
     await editor.save()
-    expect((mocks.setPlaylist.mock.calls[0]![2] as { active: number }).active).toBe(0)
+    expect((mocks.setPlaylist.mock.calls[0]![1] as { active: number }).active).toBe(0)
   })
 
   it('keeps the dialog open when the save fails', async () => {
@@ -104,11 +104,11 @@ describe('the playlist editor', () => {
 
     // The editor's own order is what gets saved first.
     expect(mocks.setPlaylist).toHaveBeenCalledTimes(1)
-    const input = mocks.setPlaylist.mock.calls[0]![2] as { name: string; entries: { image: string }[] }
+    const input = mocks.setPlaylist.mock.calls[0]![1] as { name: string; entries: { image: string }[] }
     expect(input.name).toBe('test')
     expect(input.entries.map((e) => e.image)).toEqual(['picture-2', 'picture-1', 'picture-3'])
     // Then the server picks the order, and the draft follows its answer.
-    expect(mocks.shufflePlaylist).toHaveBeenCalledWith('panel', 1)
+    expect(mocks.shufflePlaylist).toHaveBeenCalledWith(1)
     expect(images(editor)).toEqual(['picture-3', 'picture-1', 'picture-2'])
   })
 

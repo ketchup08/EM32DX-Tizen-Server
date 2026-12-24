@@ -117,4 +117,20 @@ defineSlots<{ panels?: unknown; footer?: unknown }>()
     border-color: var(--side-ink);
   }
 }
+
+:slotted(.sidebar__api) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--side-ink);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  text-decoration: none;
+
+  &:hover {
+    color: var(--accent);
+  }
+}
 </style>

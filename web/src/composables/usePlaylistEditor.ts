@@ -3,18 +3,18 @@ import { api, type PanelWithStatus, type Playlist, type PlaylistInput, type Rend
 import { draftProblem, toDraft, type Draft } from '../scheduler-entries'
 
 /**
- * Editing a panel's playlists (the Playlists card): a new one by its name, one
+ * Editing a global playlist (the Playlists page): a new one by its name, one
  * removed, and one at a time in a dialog, its name and pictures in order,
- * saved as a whole (PUT: the entries replace all there were and its rotation
- * starts over). New pictures go along in the same request. Each change goes
- * through the page's `run`; the playlists as changed come back live (usePlaylists).
- * Randomize saves the draft and asks the server for a new, random order
- * (POST .../shuffle), then the draft follows it. One picture of it is edited
- * in a dialog of its own, over the playlist's: the scheduler's picture dialog
- * (EntryModal), its draft a scheduler draft; applied, it goes back into the
- * playlist's draft. The draft marks the picture the playlist shows once saved
- * (the one it shows now, to begin with); on the card, each playlist steps
- * forward or back (POST .../step).
+ * saved as a whole (PUT: the entries replace all there were and every panel's
+ * rotation starts over). New pictures go along in the same request. Each change
+ * goes through the page's `run`; the playlists as changed come back live
+ * (usePlaylists). Randomize saves the draft and asks the server for a new,
+ * random order (POST .../shuffle), then the draft follows it. One picture of it
+ * is edited in a dialog of its own, over the playlist's: the scheduler's
+ * picture dialog (EntryModal), its draft a scheduler draft; applied, it goes
+ * back into the playlist's draft. The draft marks the picture the playlist
+ * shows once saved (the one it shows now, to begin with); on the page, each
+ * playlist steps for one panel (POST .../step, with that panel's id).
  */
 
 /** One picture of a playlist being edited: a stored one, a new file, or a URL (downloaded anew each time). */
@@ -97,7 +97,7 @@ export function usePlaylistEditor(
 
   /** The playlist one picture forward (1) or back (-1) from the one it shows now; the panel gets it at its next question. */
   function step(list: Playlist, by: 1 | -1) {
-    return run(() => api.stepPlaylist(panelId(), list.id, by))
+    return run(() => api.stepPlaylist(list.id, panelId(), by))
   }
 
   /** A new, empty playlist, opened to add its pictures. */
@@ -106,7 +106,7 @@ export function usePlaylistEditor(
     if (!name) return
     let made: Playlist | null = null
     const done = await run(async () => {
-      made = await api.createPlaylist(panelId(), name)
+      made = await api.createPlaylist(name)
     }, `Playlist ${name} added.`)
     if (!done) return
     newName.value = ''
@@ -118,7 +118,7 @@ export function usePlaylistEditor(
     const others = shownBy(list)
     const what = others ? ` The ${others === 1 ? 'entry' : `${others} entries`} showing it show the first playlist instead.` : ''
     if (!confirm(`Remove the playlist ${list.name}?${what}`)) return
-    return run(() => api.removePlaylist(panelId(), list.id), `Playlist ${list.name} removed.`)
+    return run(() => api.removePlaylist(list.id), `Playlist ${list.name} removed.`)
   }
 
   function addPicture(file: File) {
@@ -188,7 +188,7 @@ export function usePlaylistEditor(
     })
     let saved: Playlist | null = null
     const ok = await run(async () => {
-      saved = await api.setPlaylist(panelId(), d.id, { name: d.name.trim(), entries, active: Math.max(activeIndex(d), 0) }, files)
+      saved = await api.setPlaylist(d.id, { name: d.name.trim(), entries, active: Math.max(activeIndex(d), 0) }, files)
     }, notice)
     return ok ? saved : null
   }
@@ -217,7 +217,7 @@ export function usePlaylistEditor(
     if (open.value?.id === saved.id) edit(saved)
     let next: Playlist | null = null
     const ok = await run(async () => {
-      next = await api.shufflePlaylist(panelId(), saved.id)
+      next = await api.shufflePlaylist(saved.id)
     }, `Playlist ${saved.name} randomized: it starts over at its first picture.`)
     if (ok && next && open.value?.id === saved.id) edit(next)
   }

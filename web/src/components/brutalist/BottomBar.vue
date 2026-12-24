@@ -14,6 +14,7 @@ export interface BarPanel {
 }
 
 defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
+defineSlots<{ footer?: unknown }>()
 </script>
 
 <template>
@@ -38,6 +39,7 @@ defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
         <span class="bar__pname">{{ p.name }}</span>
       </component>
     </div>
+    <slot name="footer" />
   </nav>
 </template>
 
@@ -110,6 +112,26 @@ defineProps<{ items: NavItem[]; active?: string; panels?: BarPanel[] }>()
   flex: 0 0 60px;
 
   &:hover:not(.is-on) {
+    border-color: rgba(223, 230, 234, 0.4);
+  }
+}
+
+// The API link in the bottom bar's footer row: the same small, bold rail item.
+:slotted(.bar__api) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 10px;
+  color: var(--side-ink);
+  text-decoration: none;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+
+  &:hover {
     border-color: rgba(223, 230, 234, 0.4);
   }
 }
