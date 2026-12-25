@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { originalUrl, type ImageInfo, type Playlist, type RenderOptions, type UrlPicture } from '../../api'
+import { originalUrl, type ImageInfo, type Playlist, type PlaylistPosition, type RenderOptions, type UrlPicture } from '../../api'
 import type { Area } from '../../crop'
 import { effectiveValue, layered, valueAt, withValue } from '../../render-options'
 import { useStore } from '../../store'
@@ -30,10 +30,13 @@ import SelectField from './form/SelectField.vue'
 const draft = defineModel<Draft>({ required: true })
 const props = defineProps<{
   isNew: boolean
-  panelId: string
+  /** Null for a playlist's picture: of no panel in particular. */
+  panelId: string | null
   images: ImageInfo[]
-  urlPictures: UrlPicture[]
+  urlPictures: Pick<UrlPicture, 'url' | 'fileId' | 'fetchedAt'>[]
   playlists: Playlist[]
+  /** Where the panel is in the playlists: the picture each brings next. */
+  positions: PlaylistPosition[]
   panelOptions: RenderOptions
   portrait: boolean
   /** Another entry is the now entry: a second one cannot be. */
@@ -79,9 +82,9 @@ const preview = computed<{ image: string | null; file: File | null; options: Ren
   if (d.type === 'url' && downloaded.value)
     return { image: downloaded.value.fileId, file: null, options: options.value, caption: `Last downloaded ${new Date(downloaded.value.fetchedAt).toLocaleString()}` }
   if (d.type === 'playlist') {
-    const list = props.playlists.find((l) => l.id === d.playlist) ?? props.playlists[0]
-    const next = list?.next[0]
-    if (next) return { image: next.picture, file: null, options: layered(options.value, next.entry.options), caption: `${list!.name}: its next picture, its own rendering over this` }
+    const list = props.playlists.find((l) => l.id === d.playlist)
+    const next = props.positions.find((l) => l.id === d.playlist)?.next
+    if (list && next) return { image: next.picture, file: null, options: layered(options.value, next.options), caption: `${list.name}: its next picture, its own rendering over this` }
   }
   return null
 })
@@ -128,10 +131,7 @@ async function cropByHand() {
   cropBox.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
-const playlistChoices = computed(() => [
-  { value: '', label: props.playlists[0] ? `The first (${props.playlists[0].name})` : 'The first playlist (none yet)' },
-  ...props.playlists.map((p) => ({ value: String(p.id), label: p.name })),
-])
+const playlistChoices = computed(() => props.playlists.map((p) => ({ value: String(p.id), label: p.name })))
 const playlist = computed({
   get: () => (draft.value.playlist === null ? '' : String(draft.value.playlist)),
   set: (v: string) => (draft.value.playlist = v === '' ? null : Number(v)),
@@ -189,8 +189,11 @@ function asCron(on: boolean) {
         v-model="playlist"
         label="Playlist"
         :options="playlistChoices"
+        :placeholder="playlists.length ? 'Pick a playlist' : 'No playlist yet'"
         footer="Each time the entry comes, the playlist's next picture. The rendering here is under each picture's own (set in the playlist)."
       />
+
+      <Note v-if="draft.type === 'playlist' && !playlists.length">Add a playlist on the <RouterLink to="/playlists">Playlists</RouterLink> page first.</Note>
 
       <Field v-if="!forPlaylist && draft.type !== 'now'" label="When">
         <span v-if="draft.simple" class="entry-form__when">
@@ -233,7 +236,7 @@ function asCron(on: boolean) {
     </form>
     <template v-if="preview" #aside>
       <span class="entry-preview" :class="{ 'entry-preview--portrait': portrait }">
-        <PreviewImage :panel-id="panelId" :image="preview.image" :file="preview.file" :options="preview.options" :width="portrait ? 576 : 1024" />
+        <PreviewImage :panel-id="panelId" :image="preview.image" :file="preview.file" :options="preview.options" :portrait="portrait" :width="portrait ? 576 : 1024" />
       </span>
       <p v-if="preview.caption" class="entry-preview__caption">{{ preview.caption }}</p>
     </template>

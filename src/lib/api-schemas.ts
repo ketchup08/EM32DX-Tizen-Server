@@ -4,7 +4,7 @@ import { ROTATIONS, SETTABLE_ROTATIONS } from './rotation.js'
 import { isCron } from './panel-app/scheduler/cron.js'
 import { entryOptionsSchema, panelOptionsSchema, requestOptionsSchema } from './panel-app/render/index.js'
 import { ENTRY_TYPES, MAX_ENTRIES, STANDBY } from './panel-app/scheduler/model.js'
-import { MAX_PLAYLIST_NAME, PLAYLIST_TYPES } from './panel-app/playlist/model.js'
+import { MAX_PLAYLIST_NAME, ORIENTATIONS, PLAYLIST_TYPES } from './panel-app/playlist/model.js'
 import { certificates, panelPackages, panels, panelState, schedulerEntries, schedulerImages, urlPictures } from './schema.js'
 
 /*
@@ -67,7 +67,7 @@ export const SchedulerEntrySchema = z
     image: entryRow.shape.image.openapi({ description: "An image or now entry's picture (a file id, see schedulerImages); null for the others (a playlist entry shows the playlist's picture)" }),
     url: entryRow.shape.url.openapi({ description: "Where a url entry's picture is downloaded from (see urlPictures); null for the others" }),
     playlist: entryRow.shape.playlist.openapi({
-      description: "The playlist a playlist entry shows (its id, see playlists); null for the others, and for a playlist entry that shows the panel's first",
+      description: "The playlist a playlist entry shows (its id, see playlists); null for the others, and for a playlist entry whose playlist was removed (it shows nothing)",
     }),
     setAt: entryRow.shape.setAt.openapi({ description: 'When a now entry was set' }),
     takenAt: z.string().nullable().openapi({ description: 'When the panel took a now entry (only in the copy the panel follows)' }),
@@ -189,6 +189,35 @@ export const BatteryEstimateSchema = z
   })
   .openapi('BatteryEstimate')
 
+/** One playlist entry as the API shows it: where its picture comes from, how it is shown, and the picture it brings right now. */
+export const PlaylistEntrySchema = z
+  .object({
+    id: z.number().int().openapi({ description: 'The entry, for changing or removing it alone, and to keep it when the whole playlist is saved' }),
+    type: z.enum(PLAYLIST_TYPES),
+    image: z.string().nullable().openapi({ description: "An image entry's picture (a file id); null for the others" }),
+    url: z.string().nullable().openapi({ description: "A url entry's URL; null for the others" }),
+    options: EntryOptionsSchema,
+    picture: z.string().nullable().openapi({
+      description: "The picture it brings right now (a file id): an image entry's own, a url's last download (by the panel in a panel's status, by any panel in the playlists); null when there is none",
+    }),
+  })
+  .openapi('PlaylistEntry')
+
+/** Where a panel is in a playlist: its own, whatever other panels show of it. */
+export const PlaylistPositionSchema = z
+  .object({
+    id: z.number().int().openapi({ description: 'The playlist (see /api/playlists)' }),
+    active: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: 'The entry the panel shows of it (its index in entries): the one taken last, or the cursor\u2019s when none was taken since it was moved by hand; null when empty' }),
+    cursor: z.number().int().openapi({ description: 'The position of the next picture the panel takes, when a playlist entry of its scheduler that shows it comes around' }),
+    lastTakenAt: z.string().nullable().openapi({ description: 'When the panel last took a picture of it; null for none' }),
+    next: PlaylistEntrySchema.nullable().openapi({ description: 'The entry at the cursor; null when empty' }),
+  })
+  .openapi('PlaylistPosition')
+
 export const AppStatusSchema = z
   .object({
     state: AppStateSchema,
@@ -207,6 +236,8 @@ export const AppStatusSchema = z
     package: PackageInfoSchema.nullable(),
     /** The package for the current files, address and certificates is not built yet. */
     packageOutdated: z.boolean(),
+    /** Where the panel is in each playlist, oldest playlist first. */
+    playlists: z.array(PlaylistPositionSchema),
     /** What the panel shows by the scheduler it follows. */
     showing: ShowingSchema,
     /**
@@ -340,8 +371,8 @@ export const PictureInputSchema = z
  * One entry as it is saved. Its picture (image and now entries) is a stored
  * one by its file id, or a new one sent along, by its index among the
  * `pictures` files; a url entry has a URL to download it from; a playlist
- * entry has no picture of its own — it shows one of the panel's playlists
- * (its `playlist`, the panel's first when none is picked).
+ * entry has no picture of its own — it shows one of the playlists (its
+ * `playlist`).
  */
 export const EntryInputSchema = z
   .object({
@@ -358,7 +389,7 @@ export const EntryInputSchema = z
       .int()
       .nullable()
       .optional()
-      .openapi({ description: 'The playlist a playlist entry shows (its id); left out or null: the panel\u2019s first' }),
+      .openapi({ description: 'The playlist a playlist entry shows (its id). Only in a whole scheduler may it be null: an entry whose playlist was removed, which shows nothing' }),
     options: EntryOptionsSchema.optional().openapi({ description: "How the picture is shown (EntryOptions); left out: the panel's options and the defaults" }),
   })
   .merge(PictureInputSchema)
@@ -368,7 +399,7 @@ export const EntryInputSchema = z
   })
   .refine((e) => e.type !== 'url' || !!e.url, { message: 'a url entry needs a URL to download its picture from', path: ['url'] })
   .refine((e) => e.type !== 'playlist' || (!hasPicture(e) && !e.url), {
-    message: "a playlist entry has no picture of its own: it shows the panel's playlist",
+    message: "a playlist entry has no picture of its own: it shows its playlist's",
     path: ['image'],
   })
   .refine((e) => e.type === 'playlist' || e.playlist == null, { message: 'only a playlist entry picks a playlist', path: ['playlist'] })
@@ -387,41 +418,13 @@ export const SchedulerInputSchema = z
   })
   .openapi('SchedulerInput')
 
-/** One playlist entry as the API shows it: where its picture comes from, and how it is shown. */
-export const PlaylistEntrySchema = z
-  .object({
-    id: z.number().int().openapi({ description: 'The entry, for changing or removing it alone' }),
-    type: z.enum(PLAYLIST_TYPES),
-    image: z.string().nullable().openapi({ description: "An image entry's picture (a file id, see schedulerImages); null for the others" }),
-    url: z.string().nullable().openapi({ description: "A url entry's URL (see urlPictures); null for the others" }),
-    options: EntryOptionsSchema,
-  })
-  .openapi('PlaylistEntry')
-
-/** One playlist entry with the picture it brings right now — a stored one, or the url's last download; null when there is none. */
-export const PlaylistPreviewSchema = z
-  .object({
-    entry: PlaylistEntrySchema,
-    picture: z.string().nullable().openapi({ description: 'The picture it brings right now (a file id, see schedulerImages); null when there is none (a url never downloaded)' }),
-  })
-  .openapi('PlaylistPreview')
-
-/** A panel's playlist: what it is called, its entries in order, the next few pictures (the preview strip), and where its rotation is. */
+/** A playlist, shared by all panels: what it is called, and its entries in order. Where a panel is in it is in that panel's status (playlists). */
 export const PlaylistSchema = z
   .object({
     id: z.number().int().openapi({ description: 'The playlist: what the scheduler entries that show it pick, and the way to edit or remove it' }),
-    name: z.string().openapi({ description: 'What the playlist is called (unique per panel)' }),
-    entries: z.array(PlaylistEntrySchema).openapi({ description: 'The playlist, in order (for editing)' }),
-    next: z.array(PlaylistPreviewSchema).openapi({ description: 'The next few pictures, starting at the cursor and wrapping' }),
-    active: z
-      .number()
-      .int()
-      .nullable()
-      .openapi({ description: 'The entry the playlist shows now (its index in entries): the one taken last, or the cursor\u2019s when none was taken since the last save or step; null when empty' }),
-    /** The position of the next picture to take; while a playlist entry that shows it is current, the panel takes it when that entry comes around. */
-    cursor: z.number().int(),
-    /** When the playlist last took a picture; null when it never did since its last save. */
-    lastTakenAt: z.string().nullable(),
+    name: z.string().openapi({ description: 'What the playlist is called (unique)' }),
+    orientation: z.enum(ORIENTATIONS).openapi({ description: 'The screen its pictures are chosen for: how the web UI lays them out. A panel shows them the way up it is' }),
+    entries: z.array(PlaylistEntrySchema).openapi({ description: 'The playlist, in order' }),
   })
   .openapi('Playlist')
 
@@ -439,35 +442,37 @@ export const PlaylistEntryInputSchema = z
   .refine((e) => e.type !== 'url' || !!e.url, { message: 'a url entry needs a URL to download its picture from', path: ['url'] })
   .openapi('PlaylistEntryInput')
 
-/** Changing a panel's whole playlist: its name (unique per panel) and its entries replace all there were, and its rotation starts over at `active`. */
+/** Changing a whole playlist: its name (unique), and its entries, which replace all there were (one with an `id` keeps its place in the panels' rotation). */
 export const PlaylistInputSchema = z
   .object({
-    name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique per panel)', example: 'Kitchen' }),
-    entries: z.array(PlaylistEntryInputSchema),
-    active: z
-      .number()
-      .int()
-      .min(0)
-      .optional()
-      .openapi({ description: 'The entry the playlist shows from now (its index in entries); left out: the first', example: 0 }),
-  })
-  .refine((p) => p.active === undefined || p.active === 0 || p.active < p.entries.length, {
-    message: 'the active picture must be one of the entries',
-    path: ['active'],
+    name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique)', example: 'Kitchen' }),
+    orientation: z.enum(ORIENTATIONS).optional().openapi({ description: 'The screen its pictures are chosen for; left out: as it is' }),
+    entries: z.array(
+      PlaylistEntryInputSchema.and(
+        z.object({
+          id: z
+            .number()
+            .int()
+            .optional()
+            .openapi({ description: 'The entry this one was: a panel showing it stays at it, wherever it is moved. Left out: a new entry' }),
+        }),
+      ),
+    ),
   })
   .openapi('PlaylistInput')
 
-/** Moving a playlist one picture forward (1) or back (-1) from the one it shows now. */
+/** Moving a panel in a playlist one picture forward (1) or back (-1) from the one it shows now. */
 export const PlaylistStepSchema = z
   .object({
     by: z.union([z.literal(1), z.literal(-1)]).openapi({ description: '1: the next picture, -1: the one before (wrapping around)', example: 1 }),
   })
   .openapi('PlaylistStep')
 
-/** A new, empty playlist; add its entries right after (POST /api/panels/{id}/playlists/{playlistId}/entries). */
+/** A new, empty playlist; add its entries right after (POST /api/playlists/{playlistId}/entries). */
 export const PlaylistCreateSchema = z
   .object({
-    name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique per panel)', example: 'Kitchen' }),
+    name: z.string().trim().min(1).max(MAX_PLAYLIST_NAME).openapi({ description: 'What the playlist is called (unique)', example: 'Kitchen' }),
+    orientation: z.enum(ORIENTATIONS).default('landscape').openapi({ description: 'The screen its pictures are chosen for' }),
   })
   .openapi('PlaylistCreate')
 
@@ -490,7 +495,7 @@ export type EntryInput = z.input<typeof EntryInputSchema>
 export type PictureInput = z.input<typeof PictureInputSchema>
 export type PlaylistView = z.infer<typeof PlaylistSchema>
 export type PlaylistEntryView = z.infer<typeof PlaylistEntrySchema>
-export type PlaylistPreview = z.infer<typeof PlaylistPreviewSchema>
+export type PlaylistPosition = z.infer<typeof PlaylistPositionSchema>
 export type PlaylistInput = z.input<typeof PlaylistInputSchema>
 export type PlaylistEntryInput = z.input<typeof PlaylistEntryInputSchema>
 export type PlaylistCreate = z.input<typeof PlaylistCreateSchema>

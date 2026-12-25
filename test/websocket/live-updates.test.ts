@@ -69,17 +69,16 @@ describe('the live updates', () => {
     return { ws, messages: all }
   }
 
-  it('sends a panel added, with its playlists', async () => {
+  it('sends a panel added', async () => {
     const c = await client()
     const panel = ctx.panels.add({ name: 'Hall', host: '10.0.0.5', pin: null })
 
-    await vi.waitFor(() => expect(of(c, 'playlists')).toHaveLength(1))
-    expect(of(c, 'panel')).toHaveLength(1)
+    await vi.waitFor(() => expect(of(c, 'panel')).toHaveLength(1))
     const [pushed] = of(c, 'panel')
     expect(pushed!.panel.panel).toMatchObject({ id: panel.id, name: 'Hall', pinSet: false })
     expect(pushed!.panel.panel).not.toHaveProperty('pin')
     expect(pushed!.panel.status.scheduler).toBeDefined()
-    expect(of(c, 'playlists')[0]).toEqual({ type: 'playlists', panelId: panel.id, playlists: [] })
+    expect(of(c, 'playlists')).toHaveLength(0)
   })
 
   it('sends a panel once for a burst of changes, as it is after the last', async () => {
@@ -88,14 +87,26 @@ describe('the live updates', () => {
     const c = await client()
 
     ctx.panels.update(panel.id, { name: 'Study 2', host: '10.0.0.6' })
-    const list = ctx.playlists.create(panel.id, 'Morning')
     ctx.events.emit({ type: 'pictureDrawn', panelId: panel.id, fileId: 'f1' })
 
-    await vi.waitFor(() => expect(of(c, 'playlists')).toHaveLength(1))
+    await vi.waitFor(() => expect(of(c, 'panel')).toHaveLength(1))
     await settled()
     expect(of(c, 'panel')).toHaveLength(1)
     expect(of(c, 'panel')[0]!.panel.panel.name).toBe('Study 2')
-    expect(of(c, 'playlists')[0]!.playlists).toMatchObject([{ id: list.id, name: 'Morning', entries: [], next: [] }])
+  })
+
+  it('sends the playlists once they changed, and every panel with where it is in them', async () => {
+    await settled()
+    const c = await client()
+    const count = ctx.panels.list().length
+
+    const list = ctx.playlists.create('Morning')
+    ctx.playlists.addEntry(list.id, { type: 'url', url: 'http://127.0.0.1:1/a.jpg' })
+
+    await vi.waitFor(() => expect(of(c, 'panel')).toHaveLength(count))
+    expect(of(c, 'playlists')).toHaveLength(1)
+    expect(of(c, 'playlists')[0]!.playlists).toMatchObject([{ id: list.id, name: 'Morning', entries: [{ type: 'url', picture: null }] }])
+    expect(of(c, 'panel')[0]!.panel.status.playlists).toMatchObject([{ id: list.id, active: 0, cursor: 0, lastTakenAt: null, next: { type: 'url' } }])
   })
 
   it('sends what a panel is doing at once, without the panel', async () => {

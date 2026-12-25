@@ -13,8 +13,6 @@ import PanelScreen from '../components/brutalist/PanelScreen.vue'
 import StatusLed from '../components/brutalist/StatusLed.vue'
 import PendingBox from '../components/brutalist/PendingBox.vue'
 import EntryModal from '../components/brutalist/EntryModal.vue'
-import PlaylistModal from '../components/brutalist/PlaylistModal.vue'
-import PlaylistsCard from '../components/brutalist/PlaylistsCard.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
 import Fieldset from '../components/brutalist/form/Fieldset.vue'
 import InputField from '../components/brutalist/form/InputField.vue'
@@ -24,8 +22,6 @@ import PreviewImage from '../components/PreviewImage.vue'
 import { usePageTitle } from '../composables/usePageTitle'
 import { usePanelActions } from '../composables/usePanelActions'
 import { usePanelDialogs } from '../composables/usePanelDialogs'
-import { usePlaylistEditor } from '../composables/usePlaylistEditor'
-import { usePlaylists } from '../composables/usePlaylists'
 import { useStatusFavicon } from '../composables/useStatusFavicon'
 import { useScheduleEditor } from '../composables/useScheduleEditor'
 import { batteryFigures } from '../panel-battery'
@@ -33,6 +29,7 @@ import { onScreen, roomLuxIn, screenPictures, SHOWN_FROM, showingOptions } from 
 import { panelStatus } from '../panel-status'
 import { TYPE_CHIPS, whenOf } from '../scheduler-entries'
 import { showRaw } from '../render-options'
+import { useStore } from '../store'
 
 /*
  * A panel's page, in the brutalist design: the current image, the scheduler
@@ -44,10 +41,9 @@ import { showRaw } from '../render-options'
 
 const props = defineProps<{ id: string }>()
 const { data, missing, busy, error, notice, run, wake, editing, form, formLift, edit, save, certsPresent, install } = usePanelActions(() => props.id)
-const { playlists } = usePlaylists(() => props.id)
+const { playlists } = useStore()
 const schedule = useScheduleEditor(() => props.id, data, run, playlists)
-const lists = usePlaylistEditor(() => props.id, data, playlists, run)
-usePanelDialogs(() => props.id, data, playlists, { editing, form, edit }, schedule, lists)
+usePanelDialogs(() => props.id, data, { editing, form, edit }, schedule)
 usePageTitle(() => data.value?.panel.name)
 
 const portrait = computed(() => !!data.value && isPortrait(data.value))
@@ -95,7 +91,7 @@ function upload(e: Event) {
 </script>
 
 <template>
-  <div v-if="error && !editing && !schedule.open.value && !lists.open.value" class="callout callout--bad" role="alert">{{ error }}</div>
+  <div v-if="error && !editing && !schedule.open.value" class="callout callout--bad" role="alert">{{ error }}</div>
   <div v-if="notice" class="callout" role="status">{{ notice }}</div>
   <div v-if="missing" class="callout callout--bad" role="alert">No such panel: it was removed, or the link is wrong.</div>
 
@@ -196,7 +192,7 @@ function upload(e: Event) {
             v-for="entry in schedule.rows.value"
             :key="entry.id"
             :time="whenOf(entry).time"
-            :time-sub="whenOf(entry).sub"
+            :time-sub="entry.type === 'playlist' && entry.playlist === null ? `${whenOf(entry).sub} · no playlist picked` : whenOf(entry).sub"
             :chip="TYPE_CHIPS[entry.type]"
             :next="entry.id === schedule.nextId.value"
             :portrait="portrait"
@@ -237,6 +233,7 @@ function upload(e: Event) {
           :images="data.status.schedulerImages"
           :url-pictures="data.status.urlPictures"
           :playlists="playlists"
+          :positions="data.status.playlists"
           :panel-options="data.panel.options"
           :portrait="portrait"
           :other-now="schedule.otherNow.value"
@@ -246,61 +243,6 @@ function upload(e: Event) {
           :busy="busy"
           @save="schedule.save"
           @close="schedule.open.value = null"
-        />
-
-        <PlaylistsCard
-          v-model:new-name="lists.newName.value"
-          :panel-id="props.id"
-          :playlists="playlists"
-          :url-pictures="data.status.urlPictures"
-          :panel-options="data.panel.options"
-          :portrait="portrait"
-          :busy="busy"
-          :shown-by="lists.shownBy"
-          @edit="lists.edit"
-          @remove="lists.remove"
-          @create="lists.create"
-          @step="lists.step"
-        />
-
-        <PlaylistModal
-          v-if="lists.open.value"
-          v-model="lists.open.value"
-          :panel-id="props.id"
-          :url-pictures="data.status.urlPictures"
-          :panel-options="data.panel.options"
-          :portrait="portrait"
-          :problem="lists.problem.value"
-          :error="error"
-          :busy="busy"
-          @save="lists.save"
-          @close="lists.open.value = null"
-          @add-picture="lists.addPicture"
-          @add-url="lists.addUrl"
-          @edit-picture="lists.editPicture"
-          @move="lists.move"
-          @shuffle="lists.shuffle"
-          @drop="lists.drop"
-          @set-active="lists.setActive"
-        />
-
-        <EntryModal
-          v-if="lists.open.value && lists.picture.value"
-          v-model="lists.picture.value.draft"
-          for-playlist
-          :is-new="lists.picture.value.index === null"
-          :panel-id="props.id"
-          :images="[]"
-          :url-pictures="data.status.urlPictures"
-          :playlists="[]"
-          :panel-options="data.panel.options"
-          :portrait="portrait"
-          :other-now="false"
-          :problem="lists.pictureProblem.value"
-          error=""
-          :busy="false"
-          @save="lists.applyPicture"
-          @close="lists.picture.value = null"
         />
       </div>
 

@@ -17,8 +17,8 @@ export function useScheduleEditor(
   panelId: () => string,
   data: ComputedRef<PanelWithStatus | null>,
   run: (what: () => Promise<unknown>, done?: string) => Promise<boolean>,
-  /** The panel's playlists (usePlaylists): what a playlist entry picks, and its thumbnail. */
-  playlists: ComputedRef<Playlist[]>,
+  /** The playlists: what a playlist entry picks. */
+  playlists: Ref<Playlist[]>,
 ) {
   /**
    * The entry open in the dialog: its id (null: a new one) and the draft.
@@ -27,7 +27,7 @@ export function useScheduleEditor(
    */
   const open = ref<OpenEntry | null>(null) as Ref<OpenEntry | null>
   /** What the draft is missing before it can be saved. */
-  const problem = computed(() => (open.value ? draftProblem(open.value.draft, stored) : null))
+  const problem = computed(() => (open.value ? draftProblem(open.value.draft, stored, (id) => playlists.value.some((l) => l.id === id)) : null))
   const stored = (fileId: string) => !!data.value?.status.schedulerImages.some((i) => i.fileId === fileId)
   const entries = () => data.value?.status.scheduler.entries ?? []
   const hasOtherNow = () => entries().some((e) => e.type === 'now' && e.id !== open.value?.id)
@@ -67,9 +67,8 @@ export function useScheduleEditor(
     if (entry.type === 'image' || entry.type === 'now') return over(p.status.schedulerImages.some((i) => i.fileId === entry.image) ? entry.image : null)
     if (entry.type === 'url') return over(p.status.urlPictures.find((u) => u.url === entry.url)?.fileId)
     if (entry.type === 'playlist') {
-      const list = playlists.value.find((l) => l.id === entry.playlist) ?? playlists.value[0]
-      const next = list?.next[0]
-      return next ? over(next.picture, next.entry.options) : null
+      const next = p.status.playlists.find((l) => l.id === entry.playlist)?.next
+      return next ? over(next.picture, next.options) : null
     }
     return null
   }
@@ -114,5 +113,5 @@ export function useScheduleEditor(
     )
   }
 
-  return { open, problem, playlists, otherNow, replacesNow, rows, nextId, thumbOf, edit, add, save, remove, setStandby }
+  return { open, problem, otherNow, replacesNow, rows, nextId, thumbOf, edit, add, save, remove, setStandby }
 }

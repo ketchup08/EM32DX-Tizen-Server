@@ -19,8 +19,8 @@ import { readEntryOptions, type RenderOptions } from '../render/index.js'
  *   so it can be a different one every time. Until the first download it
  *   shows nothing; a download that fails keeps the picture of the one before.
  * - `playlist`: at the times its cron expression names it shows one of the
- *   panel's playlists (`playlist`, its id; the panel's first when null —
- *   playlist/model.ts), taking its next picture when it comes around — not
+ *   playlists (`playlist`, its id; nothing when null: its playlist was
+ *   removed — playlist/model.ts), taking its next picture when it comes around — not
  *   on waking alone — so other entries show in between, and the playlist
  *   goes on where it left off. It has no picture of its own; its render
  *   options say how the playlist's pictures are shown.
@@ -61,7 +61,7 @@ export interface SchedulerEntry {
   image: string | null
   /** Where a url entry downloads its picture from; null for the others. */
   url: string | null
-  /** The playlist a playlist entry shows (its id); null for the others, and for a playlist entry that shows the panel's first. */
+  /** The playlist a playlist entry shows (its id); null for the others, and for a playlist entry whose playlist was removed (it shows nothing). */
   playlist: number | null
   /** When a now entry was set; null for the others. */
   setAt: string | null

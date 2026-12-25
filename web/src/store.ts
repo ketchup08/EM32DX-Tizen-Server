@@ -1,6 +1,6 @@
 /*
  * Everything the web UI shows from the server, in one place: the panels with
- * their status, each panel's playlists, the certificates, the settings and
+ * their status, the playlists, the certificates, the settings and
  * the render options. Provided once at the root (App.vue), read by the views
  * with useStore().
  *
@@ -17,14 +17,13 @@
  * back its 'hello' loads afresh and the polling stops.
  */
 import { computed, type ComputedRef, inject, type InjectionKey, provide, ref, type Ref, watch } from 'vue'
-import { LIVE_PLAYLIST_PREVIEWS } from '../../src/lib/websocket/messages'
 import { api, type Certificates, type PanelWithStatus, type Playlist, type RenderOptionInfo, type Settings } from './api'
 import { connected, type LiveMessage, onLiveMessage } from './live'
 
 export interface Store {
   panels: Ref<PanelWithStatus[]>
-  /** Each panel's playlists, oldest first, by panel id (each with its next picture). */
-  playlists: Ref<Record<string, Playlist[]>>
+  /** The playlists, shared by all panels, oldest first (where a panel is in them: its status). */
+  playlists: Ref<Playlist[]>
   certificates: Ref<Certificates | null>
   /** Set in the server's environment: loaded once. */
   settings: Ref<Settings | null>
@@ -36,8 +35,6 @@ export interface Store {
   error: Ref<string>
   /** One panel, by its id; null while not there (not loaded, or no such panel). */
   panel(id: () => string): ComputedRef<PanelWithStatus | null>
-  /** One panel's playlists; empty while not there. */
-  playlistsOf(id: () => string): ComputedRef<Playlist[]>
 }
 
 export const STORE: InjectionKey<Store> = Symbol('store')
@@ -51,7 +48,7 @@ const POLL_MS = 15_000
 
 export function createStore(): Store {
   const panels = ref<PanelWithStatus[]>([])
-  const playlists = ref<Record<string, Playlist[]>>({})
+  const playlists = ref<Playlist[]>([])
   const certificates = ref<Certificates | null>(null)
   const settings = ref<Settings | null>(null)
   const renderOptions = ref<RenderOptionInfo[]>([])
@@ -70,18 +67,16 @@ export function createStore(): Store {
     waiting = []
     clearTimeout(retry)
     try {
-      const [list, certs, s, options] = await Promise.all([
+      const [list, lists, certs, s, options] = await Promise.all([
         api.panels(),
+        api.playlists(),
         api.certificates(),
         settings.value ?? api.settings(),
         renderOptions.value.length ? renderOptions.value : api.renderOptions(),
       ])
-      const lists = await Promise.all(
-        list.map(async (p) => [p.panel.id, await api.playlists(p.panel.id, LIVE_PLAYLIST_PREVIEWS).catch(() => [])] as const),
-      )
       if (gen !== generation) return
       panels.value = list
-      playlists.value = Object.fromEntries(lists)
+      playlists.value = lists
       certificates.value = certs
       settings.value = s
       renderOptions.value = options
@@ -105,19 +100,16 @@ export function createStore(): Store {
         else panels.value[i] = m.panel
         break
       }
-      case 'panelRemoved': {
+      case 'panelRemoved':
         panels.value = panels.value.filter((p) => p.panel.id !== m.panelId)
-        const { [m.panelId]: _, ...rest } = playlists.value
-        playlists.value = rest
         break
-      }
       case 'activity': {
         const row = panels.value.find((p) => p.panel.id === m.panelId)
         if (row) row.status.activity = m.activity
         break
       }
       case 'playlists':
-        playlists.value = { ...playlists.value, [m.panelId]: m.playlists }
+        playlists.value = m.playlists
         break
       case 'certificates':
         certificates.value = m.certificates
@@ -157,7 +149,6 @@ export function createStore(): Store {
     loaded,
     error,
     panel: (id) => computed(() => panels.value.find((p) => p.panel.id === id()) ?? null),
-    playlistsOf: (id) => computed(() => playlists.value[id()] ?? []),
   }
 }
 

@@ -11,7 +11,7 @@ declare module 'vue-router' {
   }
 }
 
-/** A panel's dialog: a child route of its page that draws nothing itself; the page opens the dialog the route names (usePanelDialogs). */
+/** A page's dialog: a child route of the page that draws nothing itself; the page opens the dialog the route names (useDialogRoutes). */
 const dialog = { render: () => null }
 
 export const router = createRouter({
@@ -31,7 +31,15 @@ export const router = createRouter({
         { path: 'settings', name: 'panel-settings', component: dialog },
         { path: 'entries/new/:type(image|url|playlist|wake|now)', name: 'panel-entry-new', component: dialog },
         { path: 'entries/:entryId(\\d+)', name: 'panel-entry', component: dialog },
-        { path: 'playlists/:playlistId(\\d+)', name: 'panel-playlist', component: dialog },
+      ],
+    },
+    {
+      path: '/playlists',
+      component: () => import('./views/PlaylistsView.vue'),
+      meta: { title: 'Playlists' },
+      children: [
+        { path: '', name: 'playlists', component: dialog },
+        { path: ':playlistId(\\d+)', name: 'playlist', component: dialog },
       ],
     },
     // A picture sent from another page (?url=, or handed over with postMessage): it opens in a panel's entry dialog.

@@ -25,10 +25,11 @@ export interface PictureChange {
  * The new pictures sent with a change, checked at once (before anything is
  * stored); `picture` resolves an entry's picture to a file id: a stored one
  * (`image`) or a new one (`upload`, its index). `store` keeps the new ones.
+ * `owner`: the panel whose pictures these are, or null for the playlists'.
  */
-export function intake(pictures: PictureLibrary, panelId: string, newPictures: NewPicture[]) {
+export function intake(pictures: PictureLibrary, owner: string | null, newPictures: NewPicture[]) {
   const checked = newPictures.map((p) => ({ ...p, ...checkImage(p.data) }))
-  const known = new Set(pictures.list(panelId).map((i) => i.fileId))
+  const known = new Set(pictures.list(owner).map((i) => i.fileId))
   return {
     picture: (what: string, e: PictureChange): string => {
       if (e.upload === undefined || e.upload === null) {
@@ -41,7 +42,7 @@ export function intake(pictures: PictureLibrary, panelId: string, newPictures: N
       return picture.fileId
     },
     store: () => {
-      for (const picture of checked) pictures.store(panelId, picture)
+      for (const picture of checked) pictures.store(owner, picture)
     },
   }
 }

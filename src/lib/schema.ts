@@ -4,7 +4,7 @@ import type { Activity, Reading, Run } from './panel-app/battery/model.js'
 import type { Rotation } from './rotation.js'
 import type { RenderOptions } from './panel-app/render/index.js'
 import { ENTRY_TYPES, type Scheduler, STANDBY } from './panel-app/scheduler/model.js'
-import { PLAYLIST_TYPES } from './panel-app/playlist/model.js'
+import { ORIENTATIONS, PLAYLIST_TYPES } from './panel-app/playlist/model.js'
 
 /*
  * The database schema. After changing it, run `npm run db:generate` to write
@@ -108,8 +108,8 @@ export const schedulerEntries = sqliteTable(
     image: text('image'),
     /** Where a url entry downloads its picture from (each time it comes; see url_pictures). */
     url: text('url'),
-    /** The playlist a playlist entry shows (its id, panel_playlists below; the panel's first when null). */
-    playlist: integer('playlist').references(() => panelPlaylists.id, { onDelete: 'set null' }),
+    /** The playlist a playlist entry shows (its id, playlists below); null: none, its playlist was removed, and it shows nothing. */
+    playlist: integer('playlist').references(() => playlists.id, { onDelete: 'set null' }),
     /** How the picture is shown: the entry's render options (render/: those of level `entry`, as overrides of the panel's and the defaults). */
     options: text('render_options', { mode: 'json' }).$type<RenderOptions>().notNull().default(sql`'{}'`),
     /** When a now entry was set. */
@@ -155,42 +155,64 @@ export const urlPictures = sqliteTable(
 )
 
 /**
- * A panel's playlists, and where each one's rotation is: one row per
- * playlist (playlist_entries below), a name for the web UI and the
- * scheduler's playlist picker. A panel shows the playlist a playlist
- * scheduler entry picks, taking its next picture while that entry is current.
+ * The playlists, shared by all panels (their entries: playlist_entries
+ * below). A panel shows the playlist a playlist scheduler entry picks, taking
+ * its next picture while that entry is current; where each panel is in it is
+ * its own (playlist_cursors).
  */
-export const panelPlaylists = sqliteTable(
-  'panel_playlists',
+export const playlists = sqliteTable(
+  'playlists',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
+    /** What the playlist is called (unique, ignoring case: playlists_unique_name). */
+    name: text('name').notNull(),
+    /** The screen its pictures are chosen for: how the web UI lays them out. A panel shows them on its own. */
+    orientation: text('orientation', { enum: ORIENTATIONS }).notNull().default('landscape'),
+  },
+  (t) => [uniqueIndex('playlists_unique_name').on(sql`${t.name} COLLATE NOCASE`)],
+)
+
+/** Where each panel is in each playlist; no row: at its start, nothing taken. */
+export const playlistCursors = sqliteTable(
+  'playlist_cursors',
+  {
     panelId: text('panel_id')
       .notNull()
       .references(() => panels.id, { onDelete: 'cascade' }),
-    /** What the playlist is called (unique per panel, ignoring case: panel_playlists_unique_name). */
-    name: text('name').notNull(),
-    /** The position of the next picture to take, wrapping around the playlist. */
+    playlistId: integer('playlist_id')
+      .notNull()
+      .references(() => playlists.id, { onDelete: 'cascade' }),
+    /** The position of the next picture the panel takes, wrapping around the playlist. */
     cursor: integer('cursor').notNull().default(0),
-    /** When the playlist last took a picture (null: none since it was created or last saved); a url entry's picture is downloaded anew when it comes around again. */
+    /** When the panel last took a picture of it (null: none yet, or none since it was moved); a url entry's picture is downloaded anew when it comes around again. */
     takenAt: text('taken_at'),
   },
-  (t) => [index('panel_playlists_by_panel').on(t.panelId), uniqueIndex('panel_playlists_unique_name').on(t.panelId, sql`${t.name} COLLATE NOCASE`)],
+  (t) => [primaryKey({ columns: [t.panelId, t.playlistId] })],
 )
 
-/** What a playlist shows, in order: one row per entry, by `position`. Its pictures are the scheduler's scheduler_images. */
+/** The pictures of the playlists' entries (the images themselves are files), kept while an entry uses them. */
+export const playlistImages = sqliteTable('playlist_images', {
+  fileId: text('file_id').primaryKey(),
+  fileName: text('file_name').notNull(),
+  mime: text('mime').notNull(),
+  title: text('title').notNull().default(''),
+  uploadedAt: text('uploaded_at').notNull(),
+})
+
+/** What a playlist shows, in order: one row per entry, by `position`. Its pictures are in playlist_images. */
 export const playlistEntries = sqliteTable(
   'playlist_entries',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     playlistId: integer('playlist_id')
       .notNull()
-      .references(() => panelPlaylists.id, { onDelete: 'cascade' }),
+      .references(() => playlists.id, { onDelete: 'cascade' }),
     position: integer('position').notNull(),
     /** Where the picture comes from: a stored one (image), or one downloaded from `url` (as scheduler picture entries'). */
     type: text('type', { enum: PLAYLIST_TYPES }).notNull(),
-    /** An image entry's picture: a file id in scheduler_images. */
+    /** An image entry's picture: a file id in playlist_images. */
     image: text('image'),
-    /** Where a url entry downloads its picture from (each time it comes around; see url_pictures). */
+    /** Where a url entry downloads its picture from (each time it comes around, for each panel; see url_pictures). */
     url: text('url'),
     /** How the picture is shown: the entry's render options (as a scheduler entry's). */
     options: text('render_options', { mode: 'json' }).$type<RenderOptions>().notNull().default(sql`'{}'`),

@@ -5,11 +5,15 @@ import type { Clock } from '../../clock.js'
 import { toIso } from '../../time.js'
 import { type CheckedImage, dataUrlBytes, fileIdOf } from './image-file.js'
 import type { PictureRepo } from '../store/picture-repo.js'
+import type { PlaylistPictureRepo } from '../store/playlist-picture-repo.js'
 
 /*
  * A panel's pictures as uploaded or downloaded (stored by PictureRepo), and
- * the built-in default pictures, served like the others. Which ones are
- * still in use is the scheduler's to say (prune).
+ * the built-in default pictures, served like the others; and the playlists'
+ * pictures, shared by all panels (PlaylistPictureRepo): their owner is null
+ * here, in a panel's place. A panel finds its own pictures and the
+ * playlists'. Which ones are still in use is the scheduler's, or the
+ * playlists', to say (prune).
  */
 
 /**
@@ -32,6 +36,7 @@ export interface NewPicture {
 export class PictureLibrary {
   constructor(
     private readonly repo: PictureRepo,
+    private readonly playlists: PlaylistPictureRepo,
     private readonly clock: Clock,
   ) {}
 
@@ -40,48 +45,58 @@ export class PictureLibrary {
     return DEFAULTS[portrait ? 'portrait' : 'landscape'].info
   }
 
-  /** The panel's pictures, oldest first. */
-  list(panelId: string): ImageInfo[] {
-    return this.repo.list(panelId)
+  /** The panel's own pictures, or the playlists' (null), oldest first. */
+  list(owner: string | null): ImageInfo[] {
+    return owner === null ? this.playlists.list() : this.repo.list(owner)
   }
 
+  /** A picture the panel can show: its own, or a playlist's. */
   get(panelId: string, fileId: string): ImageInfo | null {
-    return this.repo.get(panelId, fileId)
+    return this.repo.get(panelId, fileId) ?? this.playlists.get(fileId)
   }
 
-  /** A checked picture for an image entry. */
-  store(panelId: string, { data, title = '', fileId, ext, mime }: NewPicture & CheckedImage): ImageInfo {
+  /** A checked picture for an image entry: the panel's, or a playlist's (null). */
+  store(owner: string | null, { data, title = '', fileId, ext, mime }: NewPicture & CheckedImage): ImageInfo {
     const info: ImageInfo = { fileId, fileName: `${fileId}.${ext}`, mime, title: title.trim(), uploadedAt: toIso(this.clock.now()) }
-    this.repo.save(panelId, info, data)
+    if (owner === null) this.playlists.save(info, data)
+    else this.repo.save(owner, info, data)
     return info
   }
 
-  /** One of the panel's pictures (or a default one) by its file name: what the panel downloads and the web UI shows. */
+  /** One of the panel's or playlists' pictures (or a default one) by its file name: what the panel downloads and the web UI shows. */
   file(panelId: string, fileName: string): { data: Buffer; mime: string } | null {
     for (const d of Object.values(DEFAULTS)) if (d.info.fileName === fileName) return { data: d.data, mime: d.info.mime }
-    const info = this.repo.byName(panelId, fileName)
-    const data = info && this.repo.read(panelId, info)
+    const own = this.repo.byName(panelId, fileName)
+    const info = own ?? this.playlists.byName(fileName)
+    const data = own ? this.repo.read(panelId, own) : info && this.playlists.read(info)
     return info && data ? { data, mime: info.mime } : null
   }
 
-  /** One of the panel's pictures as uploaded (or a default one), by its file id. */
-  source(panelId: string, fileId: string): Buffer | null {
-    for (const d of Object.values(DEFAULTS)) if (d.info.fileId === fileId) return d.data
-    const info = this.repo.get(panelId, fileId)
-    return info && this.repo.read(panelId, info)
+  /** A picture as uploaded, by its file id (see original). */
+  source(owner: string | null, fileId: string): Buffer | null {
+    return this.original(owner, fileId)?.data ?? null
   }
 
-  /** One of the panel's pictures as uploaded (or a default one), by its file id, with its type: for the web UI's crop. */
-  original(panelId: string, fileId: string): { data: Buffer; mime: string } | null {
+  /**
+   * A picture as uploaded, by its file id, with its type: the panel's, a
+   * playlist's or a default one. For the playlists (null) also a panel's,
+   * whichever has it: a playlist's url picture is stored with the panels that
+   * downloaded it (a file id is of its content: the same picture everywhere).
+   */
+  original(owner: string | null, fileId: string): { data: Buffer; mime: string } | null {
     for (const d of Object.values(DEFAULTS)) if (d.info.fileId === fileId) return { data: d.data, mime: d.info.mime }
-    const info = this.repo.get(panelId, fileId)
-    const data = info && this.repo.read(panelId, info)
+    const holder = owner ?? this.repo.holderOf(fileId)
+    const own = holder === null ? null : this.repo.get(holder, fileId)
+    const info = own ?? this.playlists.get(fileId)
+    const data = own ? this.repo.read(holder!, own) : info && this.playlists.read(info)
     return info && data ? { data, mime: info.mime } : null
   }
 
-  /** The pictures not in `used` go, rows and files. */
-  prune(panelId: string, used: ReadonlySet<string>): void {
-    this.repo.delete(panelId, this.repo.list(panelId).filter((p) => !used.has(p.fileId)))
+  /** The panel's own pictures, or the playlists' (null), not in `used` go, rows and files. */
+  prune(owner: string | null, used: ReadonlySet<string>): void {
+    const unused = this.list(owner).filter((p) => !used.has(p.fileId))
+    if (owner === null) this.playlists.delete(unused)
+    else this.repo.delete(owner, unused)
   }
 }
 

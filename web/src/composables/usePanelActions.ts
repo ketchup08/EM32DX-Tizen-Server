@@ -3,6 +3,7 @@ import { api, liftForLux, ROTATION_LABELS, SETTABLE_ROTATIONS, type RenderOption
 import { canonical } from '../../../src/lib/canonical'
 import { valueAt } from '../render-options'
 import { useStore } from '../store'
+import { useActions } from './useActions'
 
 /*
  * What a panel's page does to the panel: wake it, edit it, install its app
@@ -18,26 +19,7 @@ export function usePanelActions(id: MaybeRefOrGetter<string>) {
   const data = store.panel(() => panelId.value)
   /** Everything is loaded and there is no such panel (removed, or a wrong link). */
   const missing = computed(() => store.loaded.value && !data.value)
-  const busy = ref(false)
-  const error = ref('')
-  const notice = ref('')
-
-  /** Runs an action and says `done` once it went through. */
-  async function run(what: () => Promise<unknown>, done?: string): Promise<boolean> {
-    busy.value = true
-    error.value = ''
-    notice.value = ''
-    try {
-      await what()
-      if (done) notice.value = done
-      return true
-    } catch (err) {
-      error.value = (err as Error).message
-      return false
-    } finally {
-      busy.value = false
-    }
-  }
+  const { busy, error, notice, run } = useActions()
 
   function wake() {
     return run(() => api.wake(panelId.value), 'Waking the panel: magic packets go out until its app asks.')

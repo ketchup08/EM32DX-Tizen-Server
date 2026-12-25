@@ -7,20 +7,17 @@
 
 import type { CertificatesView, PanelActivity, PanelWithStatus, PlaylistView } from '../api-schemas.js'
 
-/** How many upcoming pictures each pushed playlist carries (its `next`); the web UI shows the first. */
-export const LIVE_PLAYLIST_PREVIEWS = 1
-
 export type LiveMessage =
   /** The first message on each connection: load everything (again). */
   | { type: 'hello'; at: string }
   /** A panel as it is now, with its status: one added, or one that changed in any way. */
   | { type: 'panel'; panel: PanelWithStatus }
-  /** A panel was removed (with its playlists). */
+  /** A panel was removed. */
   | { type: 'panelRemoved'; panelId: string }
   /** What a panel is doing right now changed (sent at once: wakes and downloads move along quickly). */
   | { type: 'activity'; panelId: string; activity: PanelActivity }
-  /** A panel's playlists, all of them, as they are now (each with LIVE_PLAYLIST_PREVIEWS upcoming pictures). */
-  | { type: 'playlists'; panelId: string; playlists: PlaylistView[] }
+  /** The playlists, all of them, as they are now (where each panel is in them: its status). */
+  | { type: 'playlists'; playlists: PlaylistView[] }
   /** The signing certificates as they are now. */
   | { type: 'certificates'; certificates: CertificatesView }
 

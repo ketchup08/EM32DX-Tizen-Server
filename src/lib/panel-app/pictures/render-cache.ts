@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { checkImage } from './image-file.js'
-import { panelDir } from '../paths.js'
+import { panelDir, playlistsDir } from '../paths.js'
 import type { PictureLibrary } from './library.js'
 import { render, type RenderOptions, type Target } from '../render/index.js'
 import { renderName, type RenderSpec, type RenderSpecs, type ScreenSize, valuesOf } from './render-specs.js'
@@ -11,7 +11,9 @@ import { renderName, type RenderSpec, type RenderSpecs, type ScreenSize, valuesO
  * The pictures as laid out for the screen (render/), made the first time
  * they are asked for and kept in <panel>/rendered/ as <name>.jpg: the
  * panel's copy, what it downloads, and the web UI's view (each target's
- * render has a name of its own, render-specs.ts).
+ * render has a name of its own, render-specs.ts). The web UI's previews of
+ * the playlists' pictures, for no panel (null in a panel's place), are in
+ * playlists/rendered/.
  */
 
 /** The widest preview the web UI asks for. */
@@ -42,7 +44,7 @@ export class RenderCache {
    * (`target` panel) as the panel gets it.
    */
   async preview(
-    panelId: string,
+    panelId: string | null,
     size: ScreenSize,
     picture: string | Uint8Array,
     layers: RenderOptions[],
@@ -67,14 +69,14 @@ export class RenderCache {
   }
 
   /** The rendered files not in `keep` (see filesOf) go. */
-  prune(panelId: string, keep: ReadonlySet<string>): void {
+  prune(panelId: string | null, keep: ReadonlySet<string>): void {
     const dir = this.dir(panelId)
     if (!existsSync(dir)) return
     for (const name of readdirSync(dir)) if (!keep.has(name)) rmSync(join(dir, name), { force: true })
   }
 
   /** The render for `target`, from the cache or made now and kept; null when the picture is not the panel's. */
-  private async made(panelId: string, spec: RenderSpec, target: Target): Promise<Buffer | null> {
+  private async made(panelId: string | null, spec: RenderSpec, target: Target): Promise<Buffer | null> {
     const source = this.pictures.source(panelId, spec.fileId)
     if (!source) return null
     const dir = this.dir(panelId)
@@ -87,7 +89,7 @@ export class RenderCache {
     return jpeg
   }
 
-  private dir(panelId: string): string {
-    return join(panelDir(this.dataDir, panelId), 'rendered')
+  private dir(panelId: string | null): string {
+    return join(panelId === null ? playlistsDir(this.dataDir) : panelDir(this.dataDir, panelId), 'rendered')
   }
 }

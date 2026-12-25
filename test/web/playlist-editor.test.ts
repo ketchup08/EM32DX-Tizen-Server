@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed } from 'vue'
-import type { Playlist } from '../../web/src/api.js'
+import { ref } from 'vue'
+import type { PanelWithStatus, Playlist } from '../../web/src/api.js'
 
 const mocks = vi.hoisted(() => ({ setPlaylist: vi.fn(), shufflePlaylist: vi.fn() }))
 
@@ -11,25 +11,20 @@ vi.mock('../../web/src/api.js', async (importOriginal) => {
   return actual
 })
 
-import { activeIndex, usePlaylistEditor } from '../../web/src/composables/usePlaylistEditor.js'
+import { panelsShowing, usePlaylistEditor } from '../../web/src/composables/usePlaylistEditor.js'
 
 /** A playlist of stored pictures picture-<id>, in the given order of ids (1..n by default). */
 const playlist = (order: number[]): Playlist => ({
   id: 1,
   name: 'test',
-  entries: order.map((id) => ({ id, type: 'image' as const, image: `picture-${id}`, url: null, options: {} })),
-  next: [],
-  active: order.length ? 0 : null,
-  cursor: 0,
-  lastTakenAt: null,
+  orientation: 'landscape',
+  entries: order.map((id) => ({ id, type: 'image' as const, image: `picture-${id}`, url: null, options: {}, picture: `picture-${id}` })),
 })
 
 // The store is left as it was on purpose: the editor follows the server's answers, not the live update.
 const makeEditor = () =>
   usePlaylistEditor(
-    () => 'panel',
-    computed(() => null),
-    computed(() => [playlist([1, 2, 3])]),
+    ref([]),
     async (what) => {
       try {
         await what()
@@ -58,29 +53,30 @@ describe('the playlist editor', () => {
     expect(editor.open.value).toBeNull()
   })
 
-  it('marks the picture shown now, keeps it through moves, and saves the one picked', async () => {
+  it('sends the entries there were with their ids, new ones without, so panels stay at their pictures', async () => {
     const editor = makeEditor()
-    editor.edit({ ...playlist([1, 2, 3]), active: 1 })
-    const shown = () => editor.open.value!.entries[activeIndex(editor.open.value!)]!.image
-    expect(shown()).toBe('picture-2')
-
-    editor.move(1, 1) // picture-2 moves down: still the one shown
-    expect(shown()).toBe('picture-2')
-    editor.setActive(0)
-    expect(shown()).toBe('picture-1')
-
-    mocks.setPlaylist.mockResolvedValue(playlist([1, 3, 2]))
+    editor.edit(playlist([1, 2]))
+    editor.move(0, 1)
+    editor.addPicture(new File(['x'], 'new.jpg'))
+    mocks.setPlaylist.mockResolvedValue(playlist([2, 1, 3]))
     await editor.save()
-    expect((mocks.setPlaylist.mock.calls[0]![2] as { active: number }).active).toBe(0)
+    const input = mocks.setPlaylist.mock.calls[0]![1] as { entries: { id?: number }[] }
+    expect(input.entries.map((e) => e.id)).toEqual([2, 1, undefined])
   })
 
-  it('falls back to the first picture when the one shown is taken out', async () => {
+  it('saves the orientation as set in the dialog', async () => {
     const editor = makeEditor()
-    editor.edit({ ...playlist([1, 2, 3]), active: 2 })
-    editor.drop(2)
-    mocks.setPlaylist.mockResolvedValue(playlist([1, 2]))
+    editor.edit(playlist([1]))
+    editor.open.value!.orientation = 'portrait'
+    mocks.setPlaylist.mockResolvedValue(playlist([1]))
     await editor.save()
-    expect((mocks.setPlaylist.mock.calls[0]![2] as { active: number }).active).toBe(0)
+    expect(mocks.setPlaylist.mock.calls[0]![1]).toMatchObject({ orientation: 'portrait' })
+  })
+
+  it('names the panels whose schedule shows a playlist', () => {
+    const panel = (name: string, picked: number | null) =>
+      ({ panel: { name }, status: { scheduler: { entries: [{ type: 'playlist', playlist: picked }] } } }) as unknown as PanelWithStatus
+    expect(panelsShowing({ id: 1 }, [panel('Hall', 1), panel('Kitchen', 2), panel('Attic', null)]).map((p) => p.panel.name)).toEqual(['Hall'])
   })
 
   it('keeps the dialog open when the save fails', async () => {
@@ -104,11 +100,11 @@ describe('the playlist editor', () => {
 
     // The editor's own order is what gets saved first.
     expect(mocks.setPlaylist).toHaveBeenCalledTimes(1)
-    const input = mocks.setPlaylist.mock.calls[0]![2] as { name: string; entries: { image: string }[] }
+    const input = mocks.setPlaylist.mock.calls[0]![1] as { name: string; entries: { id?: number; image: string }[] }
     expect(input.name).toBe('test')
     expect(input.entries.map((e) => e.image)).toEqual(['picture-2', 'picture-1', 'picture-3'])
     // Then the server picks the order, and the draft follows its answer.
-    expect(mocks.shufflePlaylist).toHaveBeenCalledWith('panel', 1)
+    expect(mocks.shufflePlaylist).toHaveBeenCalledWith(1)
     expect(images(editor)).toEqual(['picture-3', 'picture-1', 'picture-2'])
   })
 

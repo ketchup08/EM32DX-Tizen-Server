@@ -16,10 +16,9 @@ import type {
   RenderOptionInfo,
   SchedulerInput,
   SchedulerView,
-  PlaylistEntryInput,
   PlaylistEntryView,
   PlaylistInput,
-  PlaylistPreview,
+  PlaylistPosition,
   PlaylistView,
   Settings,
   Showing,
@@ -54,10 +53,9 @@ export type {
   RenderOptionInfo,
   SchedulerInput,
   SchedulerView,
-  PlaylistEntryInput,
   PlaylistEntryView as PlaylistEntry,
   PlaylistInput,
-  PlaylistPreview,
+  PlaylistPosition,
   PlaylistView as Playlist,
   Settings,
   Showing,
@@ -113,39 +111,31 @@ export const api = {
   updateEntry: (id: string, entryId: number, entry: EntryInput, picture?: File) =>
     request<SchedulerEntry>('PUT', `/api/panels/${id}/scheduler/entries/${entryId}`, entryBody(entry, picture)),
   removeEntry: (id: string, entryId: number) => request<void>('DELETE', `/api/panels/${id}/scheduler/entries/${entryId}`),
-  /** The panel's playlists, oldest first: each with its entries in order, the next few pictures (starting at its cursor), and where its rotation is. */
-  playlists: async (id: string, count = 5) => (await request<{ playlists: PlaylistView[] }>('GET', `/api/panels/${id}/playlists?count=${count}`)).playlists,
-  /** A new, empty playlist (its name unique per panel, ignoring case). */
-  createPlaylist: (id: string, name: string) => request<PlaylistView>('POST', `/api/panels/${id}/playlists`, { name }),
-  /** A playlist (its name and entries), with the new pictures its entries show (by `upload`, their index) in the same request; the entries replace all there were, its rotation starts over. */
-  setPlaylist: (id: string, playlistId: number, input: PlaylistInput, pictures: File[] = []) => {
-    const path = `/api/panels/${id}/playlists/${playlistId}`
+  /** The playlists, shared by all panels, oldest first: each with its entries in order. */
+  playlists: async () => (await request<{ playlists: PlaylistView[] }>('GET', '/api/playlists')).playlists,
+  /** A new, empty playlist (its name unique, ignoring case). */
+  createPlaylist: (name: string, orientation: PlaylistView['orientation']) => request<PlaylistView>('POST', '/api/playlists', { name, orientation }),
+  /** A playlist (its name and entries), with the new pictures its entries show (by `upload`, their index) in the same request; the entries replace all there were, those with an `id` kept. */
+  setPlaylist: (playlistId: number, input: PlaylistInput, pictures: File[] = []) => {
+    const path = `/api/playlists/${playlistId}`
     if (!pictures.length) return request<PlaylistView>('PUT', path, input)
     const form = new FormData()
     form.append('playlist', JSON.stringify(input))
     for (const p of pictures) form.append('pictures', p)
     return request<PlaylistView>('PUT', path, form)
   },
-  /** A playlist's entries in a new, random order (the server picks it, keeping every entry); its rotation starts over. */
-  shufflePlaylist: (id: string, playlistId: number) => request<PlaylistView>('POST', `/api/panels/${id}/playlists/${playlistId}/shuffle`),
-  /** A playlist moved one picture forward (1) or back (-1) from the one it shows now, wrapping around. */
-  stepPlaylist: (id: string, playlistId: number, by: 1 | -1) => request<PlaylistView>('POST', `/api/panels/${id}/playlists/${playlistId}/step`, { by }),
-  /** A playlist removed with its entries; the scheduler entries that showed it show the panel's first again. */
-  removePlaylist: (id: string, playlistId: number) => request<void>('DELETE', `/api/panels/${id}/playlists/${playlistId}`),
-  /** One entry added to the end of a playlist, with its new picture if it brings one. */
-  addPlaylistEntry: (id: string, playlistId: number, entry: PlaylistEntryInput, picture?: File) =>
-    request<PlaylistEntryView>('POST', `/api/panels/${id}/playlists/${playlistId}/entries`, entryBody(entry, picture)),
-  updatePlaylistEntry: (id: string, playlistId: number, entryId: number, entry: PlaylistEntryInput, picture?: File) =>
-    request<PlaylistEntryView>('PUT', `/api/panels/${id}/playlists/${playlistId}/entries/${entryId}`, entryBody(entry, picture)),
-  removePlaylistEntry: (id: string, playlistId: number, entryId: number) =>
-    request<void>('DELETE', `/api/panels/${id}/playlists/${playlistId}/entries/${entryId}`),
+  /** A playlist's entries in a new, random order (the server picks it, keeping every entry). */
+  shufflePlaylist: (playlistId: number) => request<PlaylistView>('POST', `/api/playlists/${playlistId}/shuffle`),
+  /** A playlist removed with its entries; the scheduler entries that showed it pick none. */
+  removePlaylist: (playlistId: number) => request<void>('DELETE', `/api/playlists/${playlistId}`),
   events: (id: string) => request<LogEntry[]>('GET', `/api/panels/${id}/events?limit=30`),
-  /** A new picture as the screen would show it, not stored: a JPEG. */
-  previewOf: async (id: string, file: File, options: RenderOptions, width: number, target: PreviewTarget = 'view') => {
+  /** A new picture as the screen would show it, not stored: a JPEG. For no panel in particular (null), on a screen of `portrait`. */
+  previewOf: async (id: string | null, file: File, options: RenderOptions, width: number, target: PreviewTarget = 'view', portrait = false) => {
     const form = new FormData()
     form.append('file', file)
     for (const [k, v] of Object.entries(previewQuery(options, width, target))) form.append(k, v)
-    const res = await fetch(`/api/panels/${id}/preview`, { method: 'POST', body: form })
+    if (id === null) form.append('orientation', portrait ? 'portrait' : 'landscape')
+    const res = await fetch(`${picturesOf(id)}/preview`, { method: 'POST', body: form })
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string }
       throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`)
@@ -166,7 +156,7 @@ export const api = {
   renderOptions: () => request<RenderOptionInfo[]>('GET', '/api/render-options'),
 }
 
-/** An entry as JSON, or with its picture as multipart (scheduler or playlist entry alike). */
+/** An entry as JSON, or with its picture as multipart. */
 function entryBody<T extends object>(entry: T, picture?: File): T | FormData {
   if (!picture) return entry
   const form = new FormData()
@@ -179,14 +169,22 @@ function previewQuery(options: RenderOptions, width: number, target: PreviewTarg
   return { options: JSON.stringify(options), w: String(Math.round(width)), target }
 }
 
-/** A stored picture (or a default one) as the screen shows it with `options` (over the panel's), `width` pixels wide. */
-export function previewUrl(panelId: string, fileId: string, options: RenderOptions, width: number, target: PreviewTarget = 'view'): string {
-  return `/api/panels/${panelId}/preview/${fileId}?${new URLSearchParams(previewQuery(options, width, target))}`
+/** Where a panel's pictures are served, or the playlists' (null), shown for no panel in particular. */
+const picturesOf = (panelId: string | null) => (panelId === null ? '/api/playlists' : `/api/panels/${panelId}`)
+
+/**
+ * A stored picture (or a default one) as the screen shows it with `options`
+ * (over the panel's), `width` pixels wide. For no panel in particular (null):
+ * a playlist's, on a screen of `portrait` (a panel's own is known).
+ */
+export function previewUrl(panelId: string | null, fileId: string, options: RenderOptions, width: number, target: PreviewTarget = 'view', portrait = false): string {
+  const query = { ...previewQuery(options, width, target), ...(panelId === null && portrait ? { orientation: 'portrait' } : {}) }
+  return `${picturesOf(panelId)}/preview/${fileId}?${new URLSearchParams(query)}`
 }
 
 /** A stored picture (or a default one) as uploaded, by its file id: for the crop by hand. */
-export function originalUrl(panelId: string, fileId: string): string {
-  return `/api/panels/${panelId}/originals/${encodeURIComponent(fileId)}`
+export function originalUrl(panelId: string | null, fileId: string): string {
+  return `${picturesOf(panelId)}/originals/${encodeURIComponent(fileId)}`
 }
 
 /** The light at the panel, as its options say; null: not said. */

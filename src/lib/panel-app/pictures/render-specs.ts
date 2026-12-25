@@ -4,14 +4,16 @@ import type { PictureLibrary } from './library.js'
 import { FILL_OPTIONS, PIPELINE, type RenderOptions, type RenderValues, resolveValues, type Target } from '../render/index.js'
 import { canonical } from '../../canonical.js'
 import { readValues } from '../render/values.js'
+import { pickedPlaylist, type PlaylistEntry } from '../playlist/model.js'
 import type { PanelStateStore } from '../lifecycle/state-store.js'
+import type { SchedulerEntry } from '../scheduler/model.js'
 import type { SchedulerRepo } from '../store/scheduler-repo.js'
 import type { PlaylistRepo } from '../store/playlist-repo.js'
 import type { UrlPictureRepo } from '../store/url-picture-repo.js'
 
 /*
  * What a panel's screen may be given (proposal 14, section 6): each picture
- * its schedulers and its playlist show, with the panel's options under the entry's, at both screen sizes, and the defaults. Each render is named
+ * its schedulers and the playlists they pick show, with the panel's options under the entry's, at both screen sizes, and the defaults. Each render is named
  * by the picture, the size and a hash of the values its target reads, so any
  * change names a new file and the panel draws it again. A name is not parsed:
  * it is looked up among these (RenderCache), and what is not among them is
@@ -70,12 +72,31 @@ export class RenderSpecs {
     private readonly pictures: PictureLibrary,
   ) {}
 
-  /** The pictures the panel shows — its schedulers' (the configured one and the one it follows) and its playlists' — each with its entry's options; a url entry's is its last download. */
+  /** The entries the panel shows: its schedulers' (the configured one and the one it follows), and those of the playlists they pick. */
+  entries(panelId: string): (SchedulerEntry | PlaylistEntry)[] {
+    const own = this.schedulerEntries(panelId)
+    const all = this.playlists.list()
+    const picked = new Set(own.flatMap((e) => (e.type === 'playlist' ? (pickedPlaylist(all, e.playlist) ?? []) : [])))
+    return [...own, ...[...picked].flatMap((id) => this.playlists.entries(id))]
+  }
+
+  /** The entries of the panel's schedulers alone: the configured one and the one it still follows. */
+  private schedulerEntries(panelId: string): SchedulerEntry[] {
+    return [this.schedulers.get(panelId), this.states.get(panelId).scheduler].flatMap((s) => s?.entries ?? [])
+  }
+
+  /** The pictures stored with the panel that it needs: its schedulers' and its url downloads. The playlists' are stored with these. */
+  stored(panelId: string): Set<string> {
+    const images = this.schedulerEntries(panelId).flatMap((e) => (e.type !== 'url' && e.image ? [e.image] : []))
+    const urls = this.entries(panelId).flatMap((e) => (e.type === 'url' && e.url ? [e.url] : []))
+    const downloaded = this.downloads.downloaded(panelId)
+    return new Set([...images, ...urls.flatMap((url) => downloaded.get(url)?.fileId ?? [])])
+  }
+
+  /** The pictures the panel shows (entries), each with its entry's options; a url entry's is its last download. */
   shown(panelId: string): { fileId: string; options: RenderOptions }[] {
     const downloaded = this.downloads.downloaded(panelId)
-    const schedulers = [this.schedulers.get(panelId), this.states.get(panelId).scheduler]
-    const entries = [...schedulers.flatMap((s) => s?.entries ?? []), ...this.playlists.entriesOfPanel(panelId)]
-    return entries
+    return this.entries(panelId)
       .flatMap((entry) => {
         const fileId = entry.type === 'url' ? (entry.url && downloaded.get(entry.url)?.fileId) || null : entry.image
         return fileId ? [{ fileId, options: entry.options }] : []
@@ -91,6 +112,15 @@ export class RenderSpecs {
       ...shown.map((s) => specOf(panel, s.fileId, s.options, size)),
       specOf(panel, this.pictures.defaultFor(size.width < size.height).fileId, FILL_OPTIONS, size),
     ])
+  }
+
+  /** The web UI's previews of the playlists' pictures (for no panel, so without a panel's options), at both screen sizes. */
+  ofPlaylists(): RenderSpec[] {
+    const latest = this.downloads.latest()
+    return this.playlists.allEntries().flatMap((e) => {
+      const fileId = e.type === 'url' ? latest.get(e.url ?? '') : e.image
+      return fileId ? Object.values(SCREEN).map((size) => ({ fileId, size, layers: [e.options] })) : []
+    })
   }
 
   /** The render the panel's copy is named `name`, if it may be given one. */

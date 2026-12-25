@@ -1,26 +1,26 @@
-import { computed, ref, type ComputedRef, type Ref } from 'vue'
-import { api, type PanelWithStatus, type Playlist, type PlaylistInput, type RenderOptions } from '../api'
+import { computed, ref, type Ref } from 'vue'
+import { api, isPortrait, type PanelWithStatus, type Playlist, type PlaylistInput, type RenderOptions } from '../api'
 import { draftProblem, toDraft, type Draft } from '../scheduler-entries'
 
 /**
- * Editing a panel's playlists (the Playlists card): a new one by its name, one
+ * Editing the playlists (the Playlists page): a new one by its name, one
  * removed, and one at a time in a dialog, its name and pictures in order,
- * saved as a whole (PUT: the entries replace all there were and its rotation
- * starts over). New pictures go along in the same request. Each change goes
- * through the page's `run`; the playlists as changed come back live (usePlaylists).
- * Randomize saves the draft and asks the server for a new, random order
- * (POST .../shuffle), then the draft follows it. One picture of it is edited
- * in a dialog of its own, over the playlist's: the scheduler's picture dialog
- * (EntryModal), its draft a scheduler draft; applied, it goes back into the
- * playlist's draft. The draft marks the picture the playlist shows once saved
- * (the one it shows now, to begin with); on the card, each playlist steps
- * forward or back (POST .../step).
+ * saved as a whole (PUT). Pictures there were keep their entry's id, so every
+ * panel stays at the one it shows. New pictures go along in the same request.
+ * Each change goes through the page's `run`; the playlists as changed come
+ * back live (store.ts). Randomize saves the draft and asks the server for a
+ * new, random order (POST .../shuffle), then the draft follows it. One
+ * picture of it is edited in a dialog of its own, over the playlist's: the
+ * scheduler's picture dialog (EntryModal), its draft a scheduler draft;
+ * applied, it goes back into the playlist's draft.
  */
 
 /** One picture of a playlist being edited: a stored one, a new file, or a URL (downloaded anew each time). */
 export interface PlaylistDraftEntry {
   /** For the list's keys: stable while moved around. */
   key: number
+  /** The entry it was; null for a new one. */
+  id: number | null
   type: 'image' | 'url'
   image: string | null
   file: File | null
@@ -31,23 +31,19 @@ export interface PlaylistDraftEntry {
 export interface PlaylistDraft {
   id: number
   name: string
+  orientation: Playlist['orientation']
   entries: PlaylistDraftEntry[]
-  /** The picture the playlist shows once saved (its entry's key); null, or one taken out: the first. */
-  activeKey: number | null
-}
-
-/** The draft's active picture: its place in the entries (the first when none is marked); -1 for an empty draft. */
-export function activeIndex(draft: PlaylistDraft): number {
-  const at = draft.entries.findIndex((e) => e.key === draft.activeKey)
-  return at >= 0 ? at : draft.entries.length ? 0 : -1
 }
 
 let keys = 0
 
+/** The panels with a scheduler entry that shows the playlist. */
+export function panelsShowing(list: Pick<Playlist, 'id'>, panels: PanelWithStatus[]): PanelWithStatus[] {
+  return panels.filter((p) => p.status.scheduler.entries.some((e) => e.type === 'playlist' && e.playlist === list.id))
+}
+
 export function usePlaylistEditor(
-  panelId: () => string,
-  data: ComputedRef<PanelWithStatus | null>,
-  playlists: ComputedRef<Playlist[]>,
+  panels: Ref<PanelWithStatus[]>,
   run: (what: () => Promise<unknown>, done?: string) => Promise<boolean>,
 ) {
   const open = ref<PlaylistDraft | null>(null) as Ref<PlaylistDraft | null>
@@ -66,47 +62,27 @@ export function usePlaylistEditor(
     return null
   })
 
-  /** How many scheduler entries show the playlist: those that pick it, and for the first also those that pick none (or one that is gone). */
-  function shownBy(list: Playlist): number {
-    const ids = new Set(playlists.value.map((p) => p.id))
-    const first = playlists.value[0]?.id
-    return (data.value?.status.scheduler.entries ?? []).filter(
-      (e) => e.type === 'playlist' && (e.playlist === list.id || (list.id === first && (e.playlist === null || !ids.has(e.playlist)))),
-    ).length
-  }
-
   function edit(list: Playlist) {
     picture.value = null
     const entries = list.entries.map((e) => ({
       key: ++keys,
+      id: e.id,
       type: e.type,
       image: e.image,
       file: null,
       url: e.url ?? '',
       options: JSON.parse(JSON.stringify(e.options)) as RenderOptions,
     }))
-    open.value = { id: list.id, name: list.name, entries, activeKey: list.active === null ? null : (entries[list.active]?.key ?? null) }
+    open.value = { id: list.id, name: list.name, orientation: list.orientation, entries }
   }
 
-  /** The draft's picture at `i` marked as the one the playlist shows once saved. */
-  function setActive(i: number) {
-    const d = open.value
-    const e = d?.entries[i]
-    if (d && e) d.activeKey = e.key
-  }
-
-  /** The playlist one picture forward (1) or back (-1) from the one it shows now; the panel gets it at its next question. */
-  function step(list: Playlist, by: 1 | -1) {
-    return run(() => api.stepPlaylist(panelId(), list.id, by))
-  }
-
-  /** A new, empty playlist, opened to add its pictures. */
+  /** A new, empty playlist, opened to add its pictures: upright when every panel is (its dialog changes it). */
   async function create() {
     const name = newName.value.trim()
     if (!name) return
     let made: Playlist | null = null
     const done = await run(async () => {
-      made = await api.createPlaylist(panelId(), name)
+      made = await api.createPlaylist(name, panels.value.length && panels.value.every(isPortrait) ? 'portrait' : 'landscape')
     }, `Playlist ${name} added.`)
     if (!done) return
     newName.value = ''
@@ -115,14 +91,14 @@ export function usePlaylistEditor(
   }
 
   function remove(list: Playlist) {
-    const others = shownBy(list)
-    const what = others ? ` The ${others === 1 ? 'entry' : `${others} entries`} showing it show the first playlist instead.` : ''
+    const names = panelsShowing(list, panels.value).map((p) => p.panel.name)
+    const what = names.length ? ` The schedule of ${names.join(', ')} shows it: those entries show nothing until you pick another playlist.` : ''
     if (!confirm(`Remove the playlist ${list.name}?${what}`)) return
-    return run(() => api.removePlaylist(panelId(), list.id), `Playlist ${list.name} removed.`)
+    return run(() => api.removePlaylist(list.id), `Playlist ${list.name} removed.`)
   }
 
   function addPicture(file: File) {
-    open.value?.entries.push({ key: ++keys, type: 'image', image: null, file, url: '', options: {} })
+    open.value?.entries.push({ key: ++keys, id: null, type: 'image', image: null, file, url: '', options: {} })
   }
 
   /** A new picture from a URL: its dialog opened, it is added when applied. */
@@ -154,7 +130,7 @@ export function usePlaylistEditor(
     } as const
     const there = at.index === null ? undefined : entries[at.index]
     if (there) Object.assign(there, changes)
-    else entries.push({ key: ++keys, ...changes })
+    else entries.push({ key: ++keys, id: null, ...changes })
     picture.value = null
   }
 
@@ -179,16 +155,17 @@ export function usePlaylistEditor(
     if (!d || problem.value) return null
     const files: File[] = []
     const entries: PlaylistInput['entries'] = d.entries.map((e) => {
-      if (e.type === 'url') return { type: 'url', url: e.url.trim(), options: e.options }
+      const id = e.id ?? undefined
+      if (e.type === 'url') return { id, type: 'url', url: e.url.trim(), options: e.options }
       if (e.file) {
         files.push(e.file)
-        return { type: 'image', upload: files.length - 1, options: e.options }
+        return { id, type: 'image', upload: files.length - 1, options: e.options }
       }
-      return { type: 'image', image: e.image, options: e.options }
+      return { id, type: 'image', image: e.image, options: e.options }
     })
     let saved: Playlist | null = null
     const ok = await run(async () => {
-      saved = await api.setPlaylist(panelId(), d.id, { name: d.name.trim(), entries, active: Math.max(activeIndex(d), 0) }, files)
+      saved = await api.setPlaylist(d.id, { name: d.name.trim(), orientation: d.orientation, entries }, files)
     }, notice)
     return ok ? saved : null
   }
@@ -196,16 +173,15 @@ export function usePlaylistEditor(
   async function save() {
     const d = open.value
     if (!d) return
-    const at = activeIndex(d)
-    if (await persist(`Playlist ${d.name.trim()} saved${at >= 0 ? `: it shows picture ${at + 1} of ${d.entries.length}` : ''}.`)) open.value = null
+    if (await persist(`Playlist ${d.name.trim()} saved.`)) open.value = null
   }
 
   /**
    * The playlist's pictures in a new, random order: the editor's changes are
    * saved first (so the server shuffles exactly what is shown, new pictures
    * included), then the server picks the order and the draft follows it. The
-   * rotation starts over, as after a save. The server's answers are used, not
-   * the store: the live update may not have arrived yet.
+   * server's answers are used, not the store: the live update may not have
+   * arrived yet.
    */
   async function shuffle() {
     const d = open.value
@@ -217,10 +193,10 @@ export function usePlaylistEditor(
     if (open.value?.id === saved.id) edit(saved)
     let next: Playlist | null = null
     const ok = await run(async () => {
-      next = await api.shufflePlaylist(panelId(), saved.id)
-    }, `Playlist ${saved.name} randomized: it starts over at its first picture.`)
+      next = await api.shufflePlaylist(saved.id)
+    }, `Playlist ${saved.name} randomized.`)
     if (ok && next && open.value?.id === saved.id) edit(next)
   }
 
-  return { open, newName, problem, picture, pictureProblem, shownBy, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, shuffle, drop, save, setActive, step }
+  return { open, newName, problem, picture, pictureProblem, edit, create, remove, addPicture, addUrl, editPicture, applyPicture, move, shuffle, drop, save }
 }

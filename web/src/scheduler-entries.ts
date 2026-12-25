@@ -44,7 +44,7 @@ export interface Draft {
   picture: Picture
   /** A url entry's URL. */
   url: string
-  /** The playlist a playlist entry picks (its id); null: the panel's first. */
+  /** The playlist a playlist entry picks (its id); null: none yet, or its playlist was removed. */
   playlist: number | null
   /** Edited as a time and weekdays (false: as cron text). */
   simple: boolean
@@ -78,10 +78,11 @@ export function cronOf(draft: Draft): string {
 }
 
 /** What a draft is missing before it can be saved; null when it is complete. */
-export function draftProblem(draft: Draft, hasStored: (fileId: string) => boolean): string | null {
+export function draftProblem(draft: Draft, hasStored: (fileId: string) => boolean, hasPlaylist: (id: number) => boolean = () => true): string | null {
   if ((draft.type === 'image' || draft.type === 'now') && !draft.picture.file && !(draft.picture.image && hasStored(draft.picture.image)))
     return 'Choose a picture.'
   if (draft.type === 'url' && !draft.url.trim()) return 'Give the URL to download the picture from.'
+  if (draft.type === 'playlist' && (draft.playlist === null || !hasPlaylist(draft.playlist))) return 'Pick a playlist.'
   if (draft.type !== 'now' && draft.simple && !draft.days.length) return 'Pick at least one day.'
   if (draft.type !== 'now' && !draft.simple && !draft.cron.trim()) return 'Give the cron expression.'
   return null

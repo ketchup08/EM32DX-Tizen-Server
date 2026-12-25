@@ -8,6 +8,27 @@
       "when": 1797815589737,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798110540458,
+      "tag": "0001_global_playlists",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798110542367,
+      "tag": "0002_drop_panel_playlists",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798111596693,
+      "tag": "0003_playlist_orientation",
+      "breakpoints": true
     }
   ]
 }

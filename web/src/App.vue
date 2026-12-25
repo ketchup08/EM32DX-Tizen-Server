@@ -19,12 +19,15 @@ const router = useRouter()
 // Sidebar renders plain <a href>, so the app's links carry the hash router's '#'.
 const navItems: NavItem[] = [
   { key: 'home', label: 'Home', icon: 'home', href: '#/' },
+  { key: 'playlists', label: 'Playlists', short: 'Lists', icon: 'playlist', href: '#/playlists' },
   { key: 'certificates', label: 'Certificates', short: 'Cert', icon: 'shield', href: '#/certificates' },
-  { key: 'api', label: 'API', icon: 'code', href: '/docs' },
 ]
 
 /** Only the page itself: on a panel's page the panel row is highlighted instead. */
-const activeNav = computed(() => (route.name === 'home' || route.name === 'certificates' ? route.name : undefined))
+const activeNav = computed(() => {
+  if (route.name === 'playlist') return 'playlists'
+  return route.name === 'home' || route.name === 'playlists' || route.name === 'certificates' ? route.name : undefined
+})
 
 const panelId = computed(() => (route.meta.panel ? String(route.params.id) : null))
 
@@ -34,6 +37,9 @@ const crumb = computed(() => {
     return `Home / ${p?.panel.name ?? '…'}`
   }
   switch (route.name) {
+    case 'playlists':
+    case 'playlist':
+      return 'Playlists'
     case 'certificates':
       return 'Certificates'
     case 'about':
@@ -69,6 +75,7 @@ const barPanels = computed(() =>
         <a class="sidebar__gh" href="https://github.com/lolamtisch/EM32DX-Tizen-Server" target="_blank" rel="noopener" aria-label="GitHub">
           <Icon name="github" :size="18" />
         </a>
+        <a class="sidebar__api" href="/docs"><Icon name="code" :size="15" />API</a>
       </template>
     </Sidebar>
 

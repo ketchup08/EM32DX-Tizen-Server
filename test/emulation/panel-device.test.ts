@@ -88,7 +88,7 @@ async function api(method: string, path: string, body?: unknown, field?: string,
   } else if (body !== undefined) {
     init = { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
   }
-  const res = await app.request(`/api/panels/${panelId}${path}`, init)
+  const res = await app.request(path.startsWith('/playlists') ? `/api${path}` : `/api/panels/${panelId}${path}`, init)
   expect(res.status, `${method} ${path}: ${await res.clone().text()}`).toBeLessThan(300)
   return res.status === 204 ? null : ((await res.json()) as any)
 }
@@ -128,7 +128,7 @@ const dayEntries = (art: number | null, family: number | null): Entry[] => [
 ]
 
 const cursorOf = async (id: number) =>
-  ((await api('GET', '/playlists')) as { playlists: { id: number; cursor: number; lastTakenAt: string | null }[] }).playlists.find((p) => p.id === id)!
+  ((await api('GET', '')) as { status: { playlists: { id: number; cursor: number; lastTakenAt: string | null }[] } }).status.playlists.find((p) => p.id === id)!
 
 interface Answer {
   action: 'sleep' | 'stay' | 'wait' | 'reboot'
@@ -500,21 +500,22 @@ describe('an emulated panel on the charger', { timeout: 120_000 }, () => {
 })
 
 describe('an emulated panel while the web UI changes things', { timeout: 120_000 }, () => {
-  it('a scheduler entry that picks no playlist shows the panel\'s first; an empty playlist does not count', async () => {
+  it('an empty playlist does not count, nor does an entry that picks none', async () => {
     const art = await playlist('Art', ['a1', 'a2'])
     const empty = await playlist('Empty', [])
     await scheduler(
       'wifi',
       [
         { type: 'image', cron: '0 7 * * *', upload: 0 },
-        { type: 'playlist', cron: '0 9 * * *' },
+        { type: 'playlist', cron: '0 9 * * *', playlist: art },
+        { type: 'playlist', cron: '0 10 * * *' },
         { type: 'playlist', cron: '0 12 * * *', playlist: empty },
       ],
       ['morning'],
     )
     const panel = new EmulatedPanel()
     await panel.run(at('2026-10-28T13:00'))
-    expect(panel.seen).toEqual(['Wed 06:00 start a1', 'Wed 07:00 wake morning', 'Wed 09:00 wake a2', 'Wed 12:00 wake a2'])
+    expect(panel.seen).toEqual(['Wed 06:00 start a1', 'Wed 07:00 wake morning', 'Wed 09:00 wake a2', 'Wed 10:00 wake a2', 'Wed 12:00 wake a2'])
     expect((await cursorOf(art)).cursor).toBe(0)
   })
 
@@ -552,14 +553,14 @@ describe('an emulated panel while the web UI changes things', { timeout: 120_000
     expect((await cursorOf(art)).cursor).toBe(2)
   })
 
-  it('a playlist saved anew starts over; a removed entry keeps the next one next; a removed playlist gives way to the first', async () => {
+  it('a playlist saved anew starts over; a removed entry keeps the next one next; the entry of a removed playlist shows nothing', async () => {
     const { art, family } = await theDay()
     const panel = new EmulatedPanel()
     await panel.run(END, {
       happenings: [
-        // Art saved anew (b1 b2 b3) at 10:00: its rotation starts over.
+        // Art saved with other pictures (b1 b2 b3) at 10:00, none of those there were: its rotation starts over.
         { at: at('2026-10-28T10:00'), do: () => setPlaylist(art, 'Art', ['b1', 'b2', 'b3']) },
-        // Family removed at 16:00: its 15:00 entry shows the panel's first playlist (Art) from then on.
+        // Family removed at 16:00: its 15:00 entry shows nothing from then on.
         { at: at('2026-10-28T16:00'), do: () => api('DELETE', `/playlists/${family}`) },
       ],
     })
@@ -575,9 +576,10 @@ describe('an emulated panel while the web UI changes things', { timeout: 120_000
       'Thu 07:00 wake morning',
       'Thu 09:00 wake b2',
       'Thu 12:00 wake noon',
-      'Thu 15:00 wake b3',
-      'Thu 18:00 wake b1',
-      'Thu 20:30 wake b1',
+      // Family's entry: nothing of its own to show, so noon's stays and Art is not moved on.
+      'Thu 15:00 wake noon',
+      'Thu 18:00 wake b3',
+      'Thu 20:30 wake b3',
     ])
   })
 

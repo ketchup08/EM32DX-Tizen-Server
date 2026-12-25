@@ -1,32 +1,27 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { RenderOptions, UrlPicture } from '../../api'
-import { activeIndex, type PlaylistDraft } from '../../composables/usePlaylistEditor'
-import { layered } from '../../render-options'
+import type { RenderOptions } from '../../api'
+import type { PlaylistDraft } from '../../composables/usePlaylistEditor'
 import PreviewImage from '../PreviewImage.vue'
 import Button from './Button.vue'
-import Chip from './Chip.vue'
 import Modal from './Modal.vue'
 import Note from './Note.vue'
 import InputField from './form/InputField.vue'
+import SelectField from './form/SelectField.vue'
 
 /*
- * One playlist in a dialog (usePlaylistEditor): its name, and its pictures in
+ * One playlist in a dialog (usePlaylistEditor): its name, its orientation, and its pictures in
  * order, each moved up or down or taken out; Randomize saves the dialog and
  * asks the server for a new, random order; new pictures added from files at
  * once, or one at a time (a picture from a URL, downloaded anew each time). A
  * picture is edited in the dialog of a scheduler picture (EntryModal), over
- * this one: the picture, its URL and its rendering. One picture is marked as
- * the one the playlist shows (the one it shows now, to begin with); another
- * is picked with its Show button, and shown once saved. Saving is the page's.
+ * this one: the picture, its URL and its rendering. Saving is the page's.
  */
 
 const draft = defineModel<PlaylistDraft>({ required: true })
 const props = defineProps<{
-  panelId: string
-  urlPictures: UrlPicture[]
-  panelOptions: RenderOptions
-  portrait: boolean
+  /** The last download of each url. */
+  downloads: ReadonlyMap<string, string>
   problem: string | null
   error: string
   busy: boolean
@@ -40,11 +35,13 @@ const emit = defineEmits<{
   move: [number, -1 | 1]
   shuffle: []
   drop: [number]
-  setActive: [number]
 }>()
 
-/** The picture the playlist shows once saved: its place in the draft. */
-const active = computed(() => activeIndex(draft.value))
+const portrait = computed(() => draft.value.orientation === 'portrait')
+const ORIENTATIONS = [
+  { value: 'landscape', label: 'Landscape' },
+  { value: 'portrait', label: 'Portrait' },
+]
 
 const fileInput = ref<HTMLInputElement | null>(null)
 function pick(e: Event) {
@@ -54,7 +51,7 @@ function pick(e: Event) {
 }
 
 /** A url entry's last download, if there is one. */
-const downloaded = (url: string) => props.urlPictures.find((u) => u.url === url.trim())?.fileId ?? null
+const downloaded = (url: string) => props.downloads.get(url.trim()) ?? null
 
 const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
 </script>
@@ -62,7 +59,14 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
 <template>
   <Modal :title="`Edit playlist · ${draft.name || 'unnamed'}`" @close="emit('close')">
     <form id="playlist-form" class="pl-form" @submit.prevent="emit('save')">
-      <InputField v-model="draft.name" label="Name" required footer="Unique on this panel." />
+      <InputField v-model="draft.name" label="Name" required footer="Unique." />
+      <SelectField
+        :model-value="draft.orientation"
+        label="Orientation"
+        :options="ORIENTATIONS"
+        footer="How the pictures are previewed and cropped here. A panel always shows them the way up it is."
+        @update:model-value="draft.orientation = $event === 'portrait' ? 'portrait' : 'landscape'"
+      />
 
       <!-- Not a Field: a <label> around these buttons would press the first of them on any click in it. -->
       <div class="pl-field" role="group" aria-labelledby="pl-pictures">
@@ -77,7 +81,7 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
               @click="emit('shuffle')"
             >Randomize</Button>
           </div>
-          <div v-for="(entry, i) in draft.entries" :key="entry.key" class="pl-entry" :class="{ 'pl-entry--active': i === active }">
+          <div v-for="(entry, i) in draft.entries" :key="entry.key" class="pl-entry">
             <button
               type="button"
               class="pl-entry__thumb"
@@ -88,10 +92,11 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
             >
               <PreviewImage
                 v-if="entry.file || entry.image || downloaded(entry.url)"
-                :panel-id="panelId"
+                :panel-id="null"
                 :image="entry.file ? null : entry.type === 'url' ? downloaded(entry.url) : entry.image"
                 :file="entry.file"
-                :options="layered(panelOptions, entry.options)"
+                :options="entry.options"
+                :portrait="portrait"
                 :width="portrait ? 68 : 180"
                 local-files
               />
@@ -99,7 +104,6 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
             <span class="pl-entry__fields">
               <span class="pl-entry__name">
                 {{ entry.type === 'url' ? entry.url || 'No URL yet' : entry.file ? entry.file.name : 'Picture' }}
-                <Chip v-if="i === active" thin>shown</Chip>
               </span>
               <span class="pl-entry__sub">
                 {{ entry.type === 'url' ? 'From URL, downloaded anew each time' : entry.file ? 'Stored when the playlist is saved' : 'Picture' }}
@@ -108,13 +112,6 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
               </span>
             </span>
             <span class="pl-entry__moves">
-              <Button
-                size="sm"
-                title="Show this picture now (once saved)"
-                :aria-label="i === active ? 'Shown now' : 'Show this picture now'"
-                :aria-pressed="i === active"
-                @click="emit('setActive', i)"
-              >Show</Button>
               <Button size="sm" icon="pencil" title="Edit picture" aria-label="Edit picture" @click="emit('editPicture', i)" />
               <Button size="sm" title="Move up" aria-label="Move up" :disabled="i === 0" @click="emit('move', i, -1)">↑</Button>
               <Button size="sm" title="Move down" aria-label="Move down" :disabled="i === draft.entries.length - 1" @click="emit('move', i, 1)">↓</Button>
@@ -130,7 +127,7 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
         </div>
       </div>
 
-      <Note>Each picture's rendering goes over the panel's and over that of the scheduler entry showing the playlist. Saving starts the rotation at the picture marked shown; the panel gets it at its next question. New pictures are stored with the playlist.</Note>
+      <Note>The playlist is shared by all panels. Each picture's rendering goes over the panel's and over that of the scheduler entry showing the playlist, so it can look different there. After saving, every panel stays at the picture it shows and goes on from there. New pictures are stored with the playlist.</Note>
       <p v-if="error" class="pl-form__error" role="alert">{{ error }}</p>
     </form>
     <template #footer>
@@ -183,16 +180,6 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
   align-items: center;
   padding: $space-2 $space-3;
   border-bottom: $border solid var(--line);
-
-  // The picture the playlist shows: highlighted across the row, as the scheduler's next entry.
-  &--active {
-    background: var(--accent);
-    color: var(--accent-ink);
-
-    .pl-entry__sub {
-      color: var(--accent-soft);
-    }
-  }
 }
 
 .pl-entry__thumb {
@@ -244,7 +231,7 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
   gap: $space-1;
 }
 
-// Narrow: the five buttons leave the name no room beside them (and overflow
+// Narrow: the buttons leave the name no room beside them (and overflow
 // the dialog): they go on a row of their own under the picture and its name.
 @media (max-width: 560px) {
   .pl-entry {

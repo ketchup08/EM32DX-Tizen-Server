@@ -3,10 +3,11 @@ import type { RenderOptions } from '../render/index.js'
 import type { Downloads } from '../scheduler/timeline.js'
 import type { PlaylistRepo } from '../store/playlist-repo.js'
 import type { PictureLibrary } from '../pictures/library.js'
-import { activePosition, playlistNext, type Playlist, type PlaylistEntry } from './model.js'
+import { activePosition, playlistNext, type Playlist, type PlaylistCursor, type PlaylistEntry } from './model.js'
 
 /*
- * One of a panel's playlists as the panel shows it: a playlist entry in the
+ * A playlist as a panel shows it, from where that panel is in it (its cursor:
+ * other panels showing the playlist have their own): a playlist entry in the
  * scheduler picks a playlist — it advances when that entry itself comes
  * around (its cron), on the next question whether that is a wake or a poll,
  * and other entries show in between, so the playlist pauses and picks up
@@ -22,9 +23,15 @@ export class PlaylistRotation {
     private readonly clock: Clock,
   ) {}
 
-  /** The panel's playlists, oldest first (what the screen resolves a playlist entry's pick to). */
-  list(panelId: string): Playlist[] {
-    return this.repo.list(panelId)
+  /** The playlists, oldest first (what the screen resolves a playlist entry's pick to). */
+  list(): Playlist[] {
+    return this.repo.list()
+  }
+
+  /** Where the panel is in a playlist: its cursor, and the entry it shows (its position; null when empty). */
+  position(panelId: string, playlistId: number): PlaylistCursor & { active: number | null } {
+    const at = this.repo.cursor(panelId, playlistId)
+    return { ...at, active: activePosition(at, this.repo.entries(playlistId).length) }
   }
 
   /** The picture an entry brings right now: a stored one (image), or the url's last download; null when there is none. */
@@ -41,28 +48,18 @@ export class PlaylistRotation {
    * with its entry's options (over the scheduler entry's). Null for an empty
    * playlist, or when its picture is not there.
    */
-  peek(playlistId: number, downloads: Downloads): { picture: string; options: RenderOptions } | null {
-    const playlist = this.repo.get(playlistId)
-    if (!playlist) return null
+  peek(panelId: string, playlistId: number, downloads: Downloads): { picture: string; options: RenderOptions } | null {
     const entries = this.repo.entries(playlistId)
     if (entries.length === 0) return null
-    const entry = entries[activePosition(playlist, entries.length)!]!
-    const picture = this.pictureOf(playlist.panelId, entry, downloads)
+    const entry = entries[activePosition(this.repo.cursor(panelId, playlistId), entries.length)!]!
+    const picture = this.pictureOf(panelId, entry, downloads)
     return picture === null ? null : { picture, options: entry.options }
   }
 
-  /** The next few pictures of the playlist, starting at the cursor and wrapping (what the web UI's playlist row shows). */
-  upcoming(playlistId: number, downloads: Downloads, count: number): { entry: PlaylistEntry; picture: string | null }[] {
-    const playlist = this.repo.get(playlistId)
-    if (!playlist) return []
-    const entries = this.repo.entries(playlistId)
-    if (entries.length === 0) return []
-    const out: { entry: PlaylistEntry; picture: string | null }[] = []
-    for (let i = 0; i < Math.min(count, entries.length); i++) {
-      const entry = entries[(playlist.cursor + i) % entries.length]!
-      out.push({ entry, picture: this.pictureOf(playlist.panelId, entry, downloads) })
-    }
-    return out
+  /** The entry at the panel's cursor, with the picture it brings right now (what the web UI shows of a playlist entry); null when empty. */
+  upcoming(panelId: string, playlistId: number, downloads: Downloads): (PlaylistEntry & { picture: string | null }) | null {
+    const next = playlistNext(this.repo.entries(playlistId), this.repo.cursor(panelId, playlistId).cursor)
+    return next && { ...next.entry, picture: this.pictureOf(panelId, next.entry, downloads) }
   }
 
   /**
@@ -76,16 +73,14 @@ export class PlaylistRotation {
    * (AppConversation.fetchDue runs before every answer). A download that
    * failed leaves the entry without a picture: next() skips it.
    */
-  due(playlistId: number, downloads: Downloads, now: number): { url: string; forAt: number }[] {
-    const playlist = this.repo.get(playlistId)
-    if (!playlist) return []
-    const entries = this.repo.entries(playlistId)
-    const next = playlistNext(entries, playlist.cursor)
+  due(panelId: string, playlistId: number, downloads: Downloads, now: number): { url: string; forAt: number }[] {
+    const { cursor, lastTakenAt } = this.repo.cursor(panelId, playlistId)
+    const next = playlistNext(this.repo.entries(playlistId), cursor)
     if (!next || next.entry.type !== 'url' || !next.entry.url) return []
     const url = next.entry.url
     const have = downloads.get(url)
     if (!have) return [{ url, forAt: now }]
-    if (playlist.lastTakenAt && have.forAt < Date.parse(playlist.lastTakenAt)) return [{ url, forAt: now }]
+    if (lastTakenAt && have.forAt < Date.parse(lastTakenAt)) return [{ url, forAt: now }]
     return []
   }
 
@@ -98,15 +93,13 @@ export class PlaylistRotation {
    * will get. `take`: what store() keeps when the panel's question shows it
    * (null when the occurrence was taken already).
    */
-  pictureFor(playlistId: number, at: number, downloads: Downloads): { picture: string; options: RenderOptions; take: PlaylistTake | null } | null {
-    const playlist = this.repo.get(playlistId)
-    if (!playlist) return null
-    if (taken(playlist, at)) {
-      const shown = this.peek(playlistId, downloads)
+  pictureFor(panelId: string, playlistId: number, at: number, downloads: Downloads): { picture: string; options: RenderOptions; take: PlaylistTake | null } | null {
+    if (taken(this.repo.cursor(panelId, playlistId), at)) {
+      const shown = this.peek(panelId, playlistId, downloads)
       return shown && { ...shown, take: null }
     }
-    const next = this.next(playlistId, downloads)
-    return next && { picture: next.picture, options: next.entry.options, take: { playlistId, at, cursor: next.cursor } }
+    const next = this.next(panelId, playlistId, downloads)
+    return next && { picture: next.picture, options: next.entry.options, take: { panelId, playlistId, at, cursor: next.cursor } }
   }
 
   /**
@@ -117,9 +110,8 @@ export class PlaylistRotation {
    * occurrence taken already (a second question at once) changes nothing.
    */
   store(take: PlaylistTake): boolean {
-    const playlist = this.repo.get(take.playlistId)
-    if (!playlist || taken(playlist, take.at)) return false
-    this.repo.advance(take.playlistId, take.cursor, take.at)
+    if (!this.repo.get(take.playlistId) || taken(this.repo.cursor(take.panelId, take.playlistId), take.at)) return false
+    this.repo.advance(take.panelId, take.playlistId, take.cursor, take.at)
     return true
   }
 
@@ -128,9 +120,9 @@ export class PlaylistRotation {
    * and store in one): the picture, or null when the playlist has no picture
    * at all or that occurrence was taken already.
    */
-  take(playlistId: number, downloads: Downloads, at = this.clock.now()): { entry: PlaylistEntry; picture: string } | null {
-    const next = this.next(playlistId, downloads)
-    if (!next || !this.store({ playlistId, at, cursor: next.cursor })) return null
+  take(panelId: string, playlistId: number, downloads: Downloads, at = this.clock.now()): { entry: PlaylistEntry; picture: string } | null {
+    const next = this.next(panelId, playlistId, downloads)
+    if (!next || !this.store({ panelId, playlistId, at, cursor: next.cursor })) return null
     return { entry: next.entry, picture: next.picture }
   }
 
@@ -140,21 +132,21 @@ export class PlaylistRotation {
    * whose picture is gone (a stored one deleted, a url not downloaded) is
    * skipped, and its place comes around again.
    */
-  private next(playlistId: number, downloads: Downloads): { entry: PlaylistEntry; picture: string; cursor: number } | null {
-    const playlist = this.repo.get(playlistId)
-    if (!playlist) return null
+  private next(panelId: string, playlistId: number, downloads: Downloads): { entry: PlaylistEntry; picture: string; cursor: number } | null {
+    const { cursor } = this.repo.cursor(panelId, playlistId)
     const entries = this.repo.entries(playlistId)
     for (let i = 0; i < entries.length; i++) {
-      const position = (playlist.cursor + i) % entries.length
-      const picture = this.pictureOf(playlist.panelId, entries[position]!, downloads)
+      const position = (cursor + i) % entries.length
+      const picture = this.pictureOf(panelId, entries[position]!, downloads)
       if (picture !== null) return { entry: entries[position]!, picture, cursor: (position + 1) % entries.length }
     }
     return null
   }
 }
 
-/** A move of a playlist's rotation, for one occurrence of a playlist entry: where its cursor goes. */
+/** A panel's move in a playlist, for one occurrence of a playlist entry: where its cursor goes. */
 export interface PlaylistTake {
+  panelId: string
   playlistId: number
   /** The occurrence it is for (the take's stamp). */
   at: number
@@ -162,6 +154,6 @@ export interface PlaylistTake {
 }
 
 /** Whether the occurrence at `at` was taken already: at or before the last take (none since the last save: not). */
-function taken(playlist: { lastTakenAt: string | null }, at: number): boolean {
-  return playlist.lastTakenAt !== null && at <= Date.parse(playlist.lastTakenAt)
+function taken({ lastTakenAt }: PlaylistCursor, at: number): boolean {
+  return lastTakenAt !== null && at <= Date.parse(lastTakenAt)
 }

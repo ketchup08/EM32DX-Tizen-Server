@@ -1,39 +1,35 @@
-import { and, asc, count, eq, max } from 'drizzle-orm'
+import { and, asc, eq, notInArray } from 'drizzle-orm'
 import type { Db } from '../../db.js'
-import { panelPlaylists, playlistEntries, schedulerEntries } from '../../schema.js'
+import { playlistCursors, playlistEntries, playlists, schedulerEntries } from '../../schema.js'
 import { toIso } from '../../time.js'
-import { type Playlist, type PlaylistEntry, normalizePlaylistEntry } from '../playlist/model.js'
+import { moveCursor, normalizePlaylistEntry, type Orientation, type Playlist, type PlaylistCursor, type PlaylistEntry } from '../playlist/model.js'
 
 /*
- * A panel's playlists, as stored (schema.ts): the playlists themselves
- * (their name, and where each one's rotation is), and their entries in
- * order. The scheduler's playlist entries pick one by id; while such an
- * entry is current the panel takes that playlist's next picture
- * (PlaylistRotation.take). A playlist is removed with its entries, and the
- * scheduler entries that showed it pick none again (set null).
+ * The playlists, as stored (schema.ts): shared by all panels, with their
+ * entries in order, and where each panel is in each of them (its cursor). The
+ * scheduler's playlist entries pick one by id; while such an entry is current
+ * the panel takes that playlist's next picture (PlaylistRotation). A playlist
+ * is removed with its entries and cursors, and the scheduler entries that
+ * showed it pick none (set null). Whatever changes a playlist's entries moves
+ * every panel's cursor with them (moveCursor), so each stays at its picture.
  */
 
-/** A playlist's columns, as a Playlist. */
-const playlistColumns = { id: panelPlaylists.id, panelId: panelPlaylists.panelId, name: panelPlaylists.name, cursor: panelPlaylists.cursor, lastTakenAt: panelPlaylists.takenAt }
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
+
 /** An entry's columns, as a PlaylistEntry (before normalizePlaylistEntry). */
 const entryColumns = { id: playlistEntries.id, type: playlistEntries.type, image: playlistEntries.image, url: playlistEntries.url, options: playlistEntries.options }
 
 export class PlaylistRepo {
   constructor(private readonly db: Db) {}
 
-  /** A panel's playlists, oldest first: the first is what a playlist entry shows when it picks none. */
-  list(panelId: string): Playlist[] {
-    return this.db
-      .select(playlistColumns)
-      .from(panelPlaylists)
-      .where(eq(panelPlaylists.panelId, panelId))
-      .orderBy(asc(panelPlaylists.id))
-      .all()
+  /** The playlists, oldest first. */
+  list(): Playlist[] {
+    return this.db.select().from(playlists).orderBy(asc(playlists.id)).all()
   }
 
   /** One playlist, or null when it is not there. */
   get(playlistId: number): Playlist | null {
-    return this.db.select(playlistColumns).from(panelPlaylists).where(eq(panelPlaylists.id, playlistId)).get() ?? null
+    return this.db.select().from(playlists).where(eq(playlists.id, playlistId)).get() ?? null
   }
 
   /** A playlist's entries, in order. */
@@ -47,56 +43,77 @@ export class PlaylistRepo {
       .map(normalizePlaylistEntry)
   }
 
-  /** Every entry of the panel's playlists, in order (what the pruner and render specs count as in play). */
-  entriesOfPanel(panelId: string): PlaylistEntry[] {
+  /** Every entry of every playlist. */
+  allEntries(): PlaylistEntry[] {
+    return this.db.select(entryColumns).from(playlistEntries).orderBy(asc(playlistEntries.playlistId), asc(playlistEntries.position)).all().map(normalizePlaylistEntry)
+  }
+
+  /** A new, empty playlist. */
+  create(name: string, orientation: Orientation): Playlist {
+    return this.db.insert(playlists).values({ name, orientation }).returning().get()
+  }
+
+  /** The playlist's name and orientation. */
+  describe(playlistId: number, { name, orientation }: Omit<Playlist, 'id'>): void {
+    this.db.update(playlists).set({ name, orientation }).where(eq(playlists.id, playlistId)).run()
+  }
+
+  /** The panels with a scheduler entry that picks the playlist. */
+  pickedBy(playlistId: number): string[] {
     return this.db
-      .select(entryColumns)
-      .from(playlistEntries)
-      .innerJoin(panelPlaylists, eq(playlistEntries.playlistId, panelPlaylists.id))
-      .where(eq(panelPlaylists.panelId, panelId))
-      .orderBy(asc(playlistEntries.playlistId), asc(playlistEntries.position))
+      .selectDistinct({ panelId: schedulerEntries.panelId })
+      .from(schedulerEntries)
+      .where(eq(schedulerEntries.playlist, playlistId))
       .all()
-      .map(normalizePlaylistEntry)
+      .map((e) => e.panelId)
   }
 
-  /** A new, empty playlist: its row (cursor 0, never taken). */
-  create(panelId: string, name: string): Playlist {
-    const { id } = this.db.insert(panelPlaylists).values({ panelId, name }).returning({ id: panelPlaylists.id }).get()
-    return { id, panelId, name, cursor: 0, lastTakenAt: null }
-  }
-
-  rename(playlistId: number, name: string): boolean {
-    return this.db.update(panelPlaylists).set({ name }).where(eq(panelPlaylists.id, playlistId)).run().changes > 0
-  }
-
-  /** How many scheduler entries pick the playlist (its removal sets them back to the panel's first). */
-  pickedBy(playlistId: number): number {
-    return this.db.select({ n: count() }).from(schedulerEntries).where(eq(schedulerEntries.playlist, playlistId)).get()?.n ?? 0
-  }
-
-  /** A playlist and its entries go together (the entries' FK cascades). */
+  /** A playlist, its entries and cursors go together (their FKs cascade). */
   remove(playlistId: number): boolean {
-    return this.db.delete(panelPlaylists).where(eq(panelPlaylists.id, playlistId)).run().changes > 0
+    return this.db.delete(playlists).where(eq(playlists.id, playlistId)).run().changes > 0
   }
 
-  /** Replace a playlist's entries, and reset its rotation: saving the whole playlist (as the old per-panel save did). */
+  /** Where the panel is in the playlist: at its start, with nothing taken, until it takes a picture. */
+  cursor(panelId: string, playlistId: number): PlaylistCursor {
+    return (
+      this.db
+        .select({ cursor: playlistCursors.cursor, lastTakenAt: playlistCursors.takenAt })
+        .from(playlistCursors)
+        .where(and(eq(playlistCursors.panelId, panelId), eq(playlistCursors.playlistId, playlistId)))
+        .get() ?? { cursor: 0, lastTakenAt: null }
+    )
+  }
+
+  /** The panel set to show the entry at `position` now, with nothing taken: its next occurrence takes it before moving on. */
+  showFrom(panelId: string, playlistId: number, position: number): void {
+    this.setCursor(panelId, playlistId, position, null)
+  }
+
+  /** Where the panel is after it took a picture (`cursor`), and when (PlaylistRotation.store). */
+  advance(panelId: string, playlistId: number, cursor: number, at: number): void {
+    this.setCursor(panelId, playlistId, cursor, toIso(at))
+  }
+
+  /** A playlist's entries as given, in this order: one with the id of an entry it has changes that one, the others are new, and those not among them go. */
   replace(playlistId: number, entries: PlaylistEntry[]): void {
-    this.db.transaction((tx) => {
-      tx.delete(playlistEntries).where(eq(playlistEntries.playlistId, playlistId)).run()
-      if (entries.length) {
-        tx.insert(playlistEntries).values(entries.map((e, position) => ({ playlistId, position, ...columns(e) }))).run()
-      }
-      tx.update(panelPlaylists).set({ cursor: 0, takenAt: null }).where(eq(panelPlaylists.id, playlistId)).run()
+    this.edit(playlistId, (tx, ids) => {
+      const kept = new Set<number>()
+      const rows = entries.map((e) => {
+        const known = ids.includes(e.id) && !kept.has(e.id)
+        if (known) kept.add(e.id)
+        return { e, known }
+      })
+      tx.delete(playlistEntries).where(and(eq(playlistEntries.playlistId, playlistId), notInArray(playlistEntries.id, [...kept]))).run()
+      rows.forEach(({ e, known }, position) => {
+        if (known) tx.update(playlistEntries).set({ position, ...columns(e) }).where(eq(playlistEntries.id, e.id)).run()
+        else tx.insert(playlistEntries).values({ playlistId, position, ...columns(e) }).run()
+      })
     })
   }
 
-  /**
-   * Puts the entries in the given order (their ids, every one of them once);
-   * only their positions change, so their ids and pictures stay. The caller
-   * must pass every entry of the playlist exactly once.
-   */
+  /** Puts the entries in the given order: their ids, every one of them once. */
   reorder(playlistId: number, ids: number[]): void {
-    this.db.transaction((tx) => {
+    this.edit(playlistId, (tx) => {
       ids.forEach((id, position) => {
         tx.update(playlistEntries)
           .set({ position })
@@ -106,25 +123,12 @@ export class PlaylistRepo {
     })
   }
 
-  /** The rotation starts over: the first entry next, and no picture taken since the save. */
-  resetRotation(playlistId: number): void {
-    this.showFrom(playlistId, 0)
-  }
-
-  /**
-   * The rotation set to show the entry at `position` now: it is the cursor's,
-   * with nothing taken (so the panel shows it, and its next occurrence takes
-   * it again before moving on, as after a save).
-   */
-  showFrom(playlistId: number, position: number): void {
-    this.db.update(panelPlaylists).set({ cursor: position, takenAt: null }).where(eq(panelPlaylists.id, playlistId)).run()
-  }
-
   /** One entry at the end of the playlist: its id. */
   append(playlistId: number, entry: PlaylistEntry): number {
-    return this.db.transaction((tx) => {
-      const last = tx.select({ position: max(playlistEntries.position) }).from(playlistEntries).where(eq(playlistEntries.playlistId, playlistId)).get()
-      const position = (last?.position ?? -1) + 1
+    return this.edit(playlistId, (tx) => {
+      // The positions may have gaps (removed entries): after the last one there is.
+      const last = tx.select({ position: playlistEntries.position }).from(playlistEntries).where(eq(playlistEntries.playlistId, playlistId)).all()
+      const position = Math.max(-1, ...last.map((e) => e.position)) + 1
       return tx.insert(playlistEntries).values({ playlistId, position, ...columns(entry) }).returning({ id: playlistEntries.id }).get().id
     })
   }
@@ -137,35 +141,45 @@ export class PlaylistRepo {
       .run()
   }
 
-  /**
-   * One entry removed. The cursor is an index into the entries in order, so
-   * an entry removed before it moves it back one: the next picture stays the
-   * next picture.
-   */
+  /** One entry removed; false when there was none such. */
   removeEntry(playlistId: number, entryId: number): boolean {
+    return this.edit(
+      playlistId,
+      (tx) => tx.delete(playlistEntries).where(and(eq(playlistEntries.playlistId, playlistId), eq(playlistEntries.id, entryId))).run().changes > 0,
+    )
+  }
+
+  /** A change to the playlist's entries, in one step with every panel's cursor moved along (moveCursor). `change` gets the ids there were. */
+  private edit<T>(playlistId: number, change: (tx: Tx, ids: number[]) => T): T {
     return this.db.transaction((tx) => {
-      const ids = tx
-        .select({ id: playlistEntries.id })
-        .from(playlistEntries)
-        .where(eq(playlistEntries.playlistId, playlistId))
-        .orderBy(asc(playlistEntries.position))
-        .all()
-        .map((e) => e.id)
-      const index = ids.indexOf(entryId)
-      if (index < 0) return false
-      tx.delete(playlistEntries).where(and(eq(playlistEntries.playlistId, playlistId), eq(playlistEntries.id, entryId))).run()
-      const cursor = tx.select({ cursor: panelPlaylists.cursor }).from(panelPlaylists).where(eq(panelPlaylists.id, playlistId)).get()?.cursor ?? 0
-      if (index < cursor) tx.update(panelPlaylists).set({ cursor: cursor - 1 }).where(eq(panelPlaylists.id, playlistId)).run()
-      return true
+      const ids = () =>
+        tx
+          .select({ id: playlistEntries.id })
+          .from(playlistEntries)
+          .where(eq(playlistEntries.playlistId, playlistId))
+          .orderBy(asc(playlistEntries.position))
+          .all()
+          .map((e) => e.id)
+      const before = ids()
+      const done = change(tx, before)
+      const after = ids()
+      for (const row of tx.select().from(playlistCursors).where(eq(playlistCursors.playlistId, playlistId)).all()) {
+        const { cursor, lastTakenAt } = moveCursor(before, after, { cursor: row.cursor, lastTakenAt: row.takenAt })
+        tx.update(playlistCursors)
+          .set({ cursor, takenAt: lastTakenAt })
+          .where(and(eq(playlistCursors.panelId, row.panelId), eq(playlistCursors.playlistId, playlistId)))
+          .run()
+      }
+      return done
     })
   }
 
-  /**
-   * Where a playlist's rotation is after it took a picture (`cursor`), and
-   * when (PlaylistRotation.take, once it has a picture to show).
-   */
-  advance(playlistId: number, cursor: number, at: number): void {
-    this.db.update(panelPlaylists).set({ cursor, takenAt: toIso(at) }).where(eq(panelPlaylists.id, playlistId)).run()
+  private setCursor(panelId: string, playlistId: number, cursor: number, takenAt: string | null): void {
+    this.db
+      .insert(playlistCursors)
+      .values({ panelId, playlistId, cursor, takenAt })
+      .onConflictDoUpdate({ target: [playlistCursors.panelId, playlistCursors.playlistId], set: { cursor, takenAt } })
+      .run()
   }
 }
 

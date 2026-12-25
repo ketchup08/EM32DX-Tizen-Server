@@ -1,10 +1,11 @@
-import type { AppStatus } from '../api-schemas.js'
+import type { AppStatus, PlaylistPosition } from '../api-schemas.js'
 import type { Clock } from '../clock.js'
 import type { Panel } from '../panels/registry.js'
 import { toIso } from '../time.js'
 import type { PanelActivity } from './lifecycle/activity.js'
 import type { BatteryLog } from './battery/log.js'
 import { CODE_VERSION, type AppPackages } from './package/packages.js'
+import type { PlaylistRotation } from './playlist/rotation.js'
 import type { PanelScreen } from './pictures/panel-screen.js'
 import type { PictureLibrary } from './pictures/library.js'
 import { pictureOfName, type RenderSpecs } from './pictures/render-specs.js'
@@ -19,6 +20,8 @@ export interface StatusParts {
   states: PanelStateStore
   schedulers: SchedulerRepo
   screen: PanelScreen
+  /** Where the panel is in each playlist. */
+  playlists: PlaylistRotation
   pictures: PictureLibrary
   /** To find the picture behind the render the panel reports as shown. */
   renderSpecs: RenderSpecs
@@ -47,6 +50,7 @@ export class PanelStatus {
     const scheduler = schedulers.get(panel.id)
     const { timeline, showing } = this.p.screen.evaluate(panel, state, state.scheduler ?? scheduler, now)
     const pending = state.scheduler !== null && !sameScheduler(state.scheduler, scheduler)
+    const downloads = this.p.downloads.downloaded(panel.id)
     const next = pending ? this.p.screen.evaluate(panel, state, scheduler, now).showing : null
     return {
       state,
@@ -58,6 +62,7 @@ export class PanelStatus {
       nextEntryId: nextOccurrence(scheduler, now, now + MAX_AHEAD_MS, PICTURE_TYPES)?.entry.id ?? null,
       schedulerImages: this.p.pictures.list(panel.id),
       urlPictures: this.p.downloads.list(panel.id),
+      playlists: this.p.playlists.list().map(({ id }) => this.playlist(panel.id, id, downloads)),
       showing,
       screen: this.screenOf(panel, state.shown),
       pendingShowing: next && next.file !== showing.file ? next : null,
@@ -66,6 +71,11 @@ export class PanelStatus {
       appUrl,
       code: CODE_VERSION,
     }
+  }
+
+  /** Where the panel is in a playlist, and what it takes of it next. */
+  playlist(panelId: string, id: number, downloads = this.p.downloads.downloaded(panelId)): PlaylistPosition {
+    return { id, ...this.p.playlists.position(panelId, id), next: this.p.playlists.upcoming(panelId, id, downloads) }
   }
 
   /**

@@ -23,6 +23,7 @@ import { PanelLog } from './panel-app/store/panel-log.js'
 import { PanelStateRepo } from './panel-app/store/panel-state-repo.js'
 import { PictureRepo } from './panel-app/store/picture-repo.js'
 import { SchedulerRepo } from './panel-app/store/scheduler-repo.js'
+import { PlaylistPictureRepo } from './panel-app/store/playlist-picture-repo.js'
 import { PlaylistRepo } from './panel-app/store/playlist-repo.js'
 import { transactionOf } from './panel-app/store/transaction.js'
 import { UrlPictureRepo } from './panel-app/store/url-picture-repo.js'
@@ -61,13 +62,13 @@ export interface PanelApp {
   events: PanelEvents
   /** The configured scheduler as the web UI edits it. */
   schedulers: SchedulerEditor
-  /** The panel's playlist as the web UI edits it; while a playlist entry is current the panel takes its next picture at every fresh wake (playlist/). */
+  /** The playlists, shared by all panels, as the web UI edits them (playlist/). */
   playlists: PlaylistEditor
-  /** The panel's playlist as the panel shows it: the picture its current playlist entry shows, advancing when that entry comes around (playlist/rotation.ts). */
+  /** A playlist as a panel shows it, from where that panel is in it: the picture its current playlist entry shows, advancing when that entry comes around (playlist/rotation.ts). */
   playlistRotation: PlaylistRotation
   /** The url entries' downloads going on (what they gave: PanelStatus, the screen). */
   urls: UrlPictureFetcher
-  /** The url pictures as stored: each panel's downloads by URL (the playlist's previews, the pruner). */
+  /** The url pictures as stored: each panel's downloads by URL (the playlists' previews, the pruner). */
   downloads: UrlPictureRepo
   /** What the panel shows and when, and its screen size. */
   screen: PanelScreen
@@ -161,7 +162,9 @@ export function panelApp(
   const panelLog = new PanelLog(db, clock)
   const states = new PanelStateStore(new PanelStateRepo(db), timings.wake)
   const transaction = transactionOf(db)
-  const pictures = new PictureLibrary(new PictureRepo(db, dataDir), clock)
+  const playlistPictures = new PlaylistPictureRepo(db, dataDir)
+  playlistPictures.adopt() // before anything is pruned
+  const pictures = new PictureLibrary(new PictureRepo(db, dataDir), playlistPictures, clock)
   const schedulerRepo = new SchedulerRepo(db)
   const playlistRepo = new PlaylistRepo(db)
   const downloads = new UrlPictureRepo(db)
@@ -171,7 +174,7 @@ export function panelApp(
   const playlists = new PlaylistEditor(playlistRepo, transaction, pictures, events)
   const playlistRotation = new PlaylistRotation(playlistRepo, pictures, clock)
   const urls = new UrlPictureFetcher(downloads, transaction, pictures, panelLog, clock, timings.fetch, log, events, { download: options.download })
-  const pruner = new PicturePruner(schedulerRepo, playlistRepo, states, downloads, pictures, renderSpecs, renders)
+  const pruner = new PicturePruner(playlistRepo, downloads, pictures, renderSpecs, renders)
   const screen = new PanelScreen(pictures, downloads, playlistRotation, timings.sleep)
   const wol = new WakeOnLan(
     options.wake ?? wakePanel,
@@ -195,26 +198,33 @@ export function panelApp(
   )
   const device = new PanelDevice(panels, packages, wol, clock, timings, activity, log, options.mdc)
   const conversation = new AppConversation({ transaction, packages, states, schedulers: schedulerRepo, playlists: playlistRotation, screen, urls, downloads, device, events, panelLog, clock, timings, log, activity })
-  const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, pictures, renderSpecs, downloads, battery, clock, activity })
+  const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, playlists: playlistRotation, pictures, renderSpecs, downloads, battery, clock, activity })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log, activity })
   const websocket = new WebSocketHub()
-  const live = new LiveUpdates(websocket, { panels, status, certs, playlists, playlistRotation, downloads }, log)
+  const live = new LiveUpdates(websocket, { panels, status, certs, playlists, downloads }, log)
 
   // What follows what (in this order).
   // A picture no entry, download or panel uses any more goes (PicturePruner).
   events.on('schedulerChanged', (e) => pruner.prune(e.panelId))
   events.on('nowEntryExpired', (e) => pruner.prune(e.panelId))
   events.on('urlPictureStored', (e) => pruner.prune(e.panelId))
-  events.on('playlistChanged', (e) => pruner.prune(e.panelId))
+  events.on('urlPictureStored', () => pruner.prunePlaylists())
+  events.on('playlistChanged', () => {
+    for (const panel of panels.list()) pruner.prune(panel.id)
+    pruner.prunePlaylists()
+  })
   // A changed scheduler: what the panel needs now.
   events.on('schedulerChanged', (e) => void conversation.fetchDue(e.panelId)) // a new url entry's first picture, for the web UI
   events.on('schedulerChanged', async (e) => {
     const panel = panels.get(e.panelId)
     if (panel && (await wol.wakeForChange(panel, e.what))) activity.wake(e.panelId, e.what)
   })
-  // A changed playlist: a new url entry's picture is fetched for the web UI; while a playlist entry
-  // is current the panel takes the playlist's next picture at its next fresh wake, so no wake is sent for an edit.
-  events.on('playlistChanged', (e) => void conversation.fetchDue(e.panelId))
+  // A changed playlist: a url entry's picture that comes next is fetched for each panel showing it;
+  // the panels take what changed at their next question, so no wake is sent for an edit.
+  events.on('playlistChanged', () => {
+    for (const panel of panels.list()) void conversation.fetchDue(panel.id)
+  })
+  events.on('playlistStepped', (e) => void conversation.fetchDue(e.panelId))
   // The battery estimate learns what the panel does (battery/model.ts).
   events.on('panelModeChanged', (e) => battery.track(e.panelId, e.at, e.mode, e.onBattery))
   events.on('levelRead', (e) => battery.note(e.panelId, e.at, e.level, e.onBattery))

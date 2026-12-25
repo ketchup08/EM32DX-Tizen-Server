@@ -37,6 +37,11 @@ export class PictureRepo {
     return this.db.select(INFO).from(schedulerImages).where(and(eq(schedulerImages.panelId, panelId), eq(schedulerImages.fileId, fileId))).get() ?? null
   }
 
+  /** A panel that has the picture; null when none has. */
+  holderOf(fileId: string): string | null {
+    return this.db.select({ panelId: schedulerImages.panelId }).from(schedulerImages).where(eq(schedulerImages.fileId, fileId)).get()?.panelId ?? null
+  }
+
   byName(panelId: string, fileName: string): ImageInfo | null {
     return this.db.select(INFO).from(schedulerImages).where(and(eq(schedulerImages.panelId, panelId), eq(schedulerImages.fileName, fileName))).get() ?? null
   }

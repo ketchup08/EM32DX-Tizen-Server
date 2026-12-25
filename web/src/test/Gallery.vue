@@ -36,8 +36,8 @@ import { panelStatus, type PanelStatus, type PanelStatusKind } from '../panel-st
 // The app's navigation, as the mocks show it (the real links come with the views).
 const navItems: NavItem[] = [
   { key: 'home', label: 'Home', icon: 'home', href: '#' },
+  { key: 'playlists', label: 'Playlists', short: 'Lists', icon: 'playlist', href: '#' },
   { key: 'certificates', label: 'Certificates', short: 'Cert', icon: 'shield', href: '#' },
-  { key: 'api', label: 'API', icon: 'code', href: '#' },
 ]
 
 // The theme is shared with the Topbar's switcher (useTheme).
@@ -56,7 +56,7 @@ const editorRows = ref([
   { time: '12:00', timeSub: 'weekends', chip: 'Wake' },
 ])
 
-/** The panel's playlists (oldest first: the first is what a playlist entry that picks none shows); the table edits this list. */
+/** The playlists, oldest first; the table edits this list. */
 interface DemoPlaylist {
   name: string
   entries: { title: string; thumb: string; url?: string }[]
@@ -588,7 +588,6 @@ const batteryRows = [
               <tr v-for="(playlist, i) in playlists" :key="playlist.name">
                 <td class="pl-table__name">
                   {{ playlist.name }}
-                  <Chip v-if="i === 0" thin>first</Chip>
                 </td>
                 <td>
                   <span class="pl-strip">
@@ -606,7 +605,7 @@ const batteryRows = [
                   </span>
                 </td>
                 <td class="edit-row__sub">
-                  {{ playlist.pickedBy ? `${playlist.pickedBy} ${playlist.pickedBy === 1 ? 'entry' : 'entries'}` : 'no entry' }}{{ i === 0 ? ' + entries that pick none' : '' }}
+                  {{ playlist.pickedBy ? `${playlist.pickedBy} ${playlist.pickedBy === 1 ? 'entry' : 'entries'}` : 'no entry' }}
                 </td>
                 <td class="edit-row__sub">{{ playlist.lastTaken ?? '—' }}</td>
                 <td class="pl-table__acts">
@@ -628,8 +627,8 @@ const batteryRows = [
       </div>
 
       <Note>
-        Each playlist entry in the scheduler picks a playlist (the first when it picks none) and takes its next picture when it comes around, starting
-        over at the end. Each playlist keeps its own place. Removing a playlist sends its entries to the first.
+        Each playlist entry in the scheduler picks a playlist and takes its next picture when it comes around, starting
+        over at the end. Each panel keeps its own place in a playlist. Entries of a removed playlist show nothing.
       </Note>
     </section>
 
@@ -668,7 +667,7 @@ const batteryRows = [
     <!-- One playlist's pictures, in order: opens from its row's pencil button. -->
     <Modal v-if="editedPlaylist" :title="`Edit playlist · ${editedPlaylist.name}`" @close="editingPlaylist = null">
       <form id="playlist-form" class="edit-form" @submit.prevent="editingPlaylist = null">
-        <InputField label="Name" :value="editedPlaylist.name" footer="Unique on this panel." />
+        <InputField label="Name" :value="editedPlaylist.name" footer="Unique." />
         <Field label="Pictures">
           <div class="pl-entries">
             <div v-for="(entry, i) in editedPlaylist.entries" :key="entry.title" class="edit-row edit-row--playlist">
