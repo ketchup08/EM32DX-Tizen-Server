@@ -29,6 +29,13 @@
       "when": 1798111596693,
       "tag": "0003_playlist_orientation",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798324066320,
+      "tag": "0004_playlist_skips",
+      "breakpoints": true
     }
   ]
 }

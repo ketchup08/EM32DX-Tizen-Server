@@ -46,6 +46,8 @@ const props = defineProps<{
   busy: boolean
   /** A picture of a playlist, not a scheduler entry. */
   forPlaylist?: boolean
+  /** The picture of a playlist is saved right away, not applied to the playlist's draft. */
+  savesNow?: boolean
   /** An uploaded picture to be shown now, replacing the now entry there is. */
   replacesNow?: boolean
 }>()
@@ -172,7 +174,7 @@ function asCron(on: boolean) {
         <span class="entry-form__picture">
           <span class="entry-form__name">
             {{ draft.picture.file ? draft.picture.file.name : stored ? stored.title || 'Picture' : 'No picture yet' }}
-            <small v-if="draft.picture.file">stored when the {{ forPlaylist ? 'playlist' : 'entry' }} is saved</small>
+            <small v-if="draft.picture.file">stored when the {{ savesNow ? 'picture' : forPlaylist ? 'playlist' : 'entry' }} is saved</small>
           </span>
           <Button v-if="draft.picture.file || stored" size="sm" icon="crop" title="Fill the screen, with the crop chosen by hand" @click="cropByHand">Crop</Button>
           <Button size="sm" icon="upload" @click="fileInput?.click()">{{ draft.picture.file || stored ? 'Another' : 'Choose' }}</Button>
@@ -232,6 +234,7 @@ function asCron(on: boolean) {
         <CropEditor v-model="area" :src="cropSrc" :screen="screen" />
       </div>
 
+      <slot />
       <p v-if="error" class="entry-form__error" role="alert">{{ error }}</p>
     </form>
     <template v-if="preview" #aside>
@@ -242,7 +245,7 @@ function asCron(on: boolean) {
     </template>
     <template #footer>
       <Button variant="primary" type="submit" form="entry-form" :disabled="busy || !!problem" :title="problem ?? undefined">
-        {{ forPlaylist ? (isNew ? 'Add picture' : 'Apply') : isNew ? (draft.type === 'now' ? 'Send' : 'Add entry') : 'Save entry' }}
+        {{ forPlaylist ? (isNew ? 'Add picture' : savesNow ? 'Save picture' : 'Apply') : isNew ? (draft.type === 'now' ? 'Send' : 'Add entry') : 'Save entry' }}
       </Button>
       <Button @click="emit('close')">Cancel</Button>
       <span v-if="problem" class="entry-form__problem">{{ problem }}</span>

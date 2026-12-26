@@ -37,6 +37,8 @@ export interface PlaylistCursor {
   cursor: number
   /** When the panel last took a picture; null: none yet, or none since it was moved (a step, or its picture removed). */
   lastTakenAt: string | null
+  /** The entries (ids) left out the next time the panel comes to them. */
+  skipped?: number[]
 }
 
 /** One entry of the playlist: where its picture comes from, and how it is shown. */
@@ -58,12 +60,30 @@ export function normalizePlaylistEntry(e: StoredPlaylistEntry): PlaylistEntry {
 }
 
 /**
- * The picture the rotation takes next: the entry at `cursor` (wrapping
- * around), and where the cursor goes after it. Null for an empty playlist.
+ * The position the playlist goes on at: the first from `cursor` on (wrapping
+ * around) that is not skipped, or the cursor's when all are.
  */
-export function playlistNext(entries: PlaylistEntry[], cursor: number): { entry: PlaylistEntry; cursor: number } | null {
+export function nextPosition(ids: readonly number[], cursor: number, skipped: readonly number[] = []): number {
+  const from = ((cursor % ids.length) + ids.length) % ids.length
+  const order = ids.map((_, i) => (from + i) % ids.length)
+  return order.find((position) => !skipped.includes(ids[position]!)) ?? from
+}
+
+/** The skips left once a take moved the cursor from `from` to `to`: those it came past are done with. */
+export function skipsLeft(ids: readonly number[], skipped: readonly number[], from: number, to: number): number[] {
+  const after = (position: number) => (position - from + ids.length) % ids.length
+  // A take that ends where it began went all the way around.
+  return skipped.filter((id) => after(ids.indexOf(id)) >= (after(to) || ids.length))
+}
+
+/**
+ * The picture the rotation takes next: the entry at `cursor` (wrapping
+ * around, past the skipped ones), and where the cursor goes after it. Null
+ * for an empty playlist.
+ */
+export function playlistNext(entries: PlaylistEntry[], cursor: number, skipped?: readonly number[]): { entry: PlaylistEntry; cursor: number } | null {
   if (entries.length === 0) return null
-  const position = ((cursor % entries.length) + entries.length) % entries.length
+  const position = nextPosition(entries.map((e) => e.id), cursor, skipped)
   return { entry: entries[position]!, cursor: (position + 1) % entries.length }
 }
 
@@ -72,10 +92,9 @@ export function playlistNext(entries: PlaylistEntry[], cursor: number): { entry:
  * (PlaylistRotation.peek): the one taken last, or the cursor's when none was
  * taken. Null for an empty playlist.
  */
-export function activePosition({ cursor, lastTakenAt }: PlaylistCursor, length: number): number | null {
-  if (length === 0) return null
-  const at = lastTakenAt === null ? cursor : cursor - 1
-  return ((at % length) + length) % length
+export function activePosition({ cursor, lastTakenAt, skipped }: PlaylistCursor, ids: readonly number[]): number | null {
+  if (ids.length === 0) return null
+  return lastTakenAt === null ? nextPosition(ids, cursor, skipped) : nextPosition(ids, cursor - 1)
 }
 
 /**
@@ -86,7 +105,7 @@ export function activePosition({ cursor, lastTakenAt }: PlaylistCursor, length: 
  * the panel moves on. With none left of those there were, it starts over.
  */
 export function moveCursor(before: readonly number[], after: readonly number[], at: PlaylistCursor): PlaylistCursor {
-  const active = activePosition(at, before.length)
+  const active = activePosition(at, before)
   if (active === null || after.length === 0) return { cursor: 0, lastTakenAt: null }
   const shown = after.indexOf(before[active]!)
   if (shown >= 0) return at.lastTakenAt === null ? { cursor: shown, lastTakenAt: null } : { cursor: (shown + 1) % after.length, lastTakenAt: at.lastTakenAt }

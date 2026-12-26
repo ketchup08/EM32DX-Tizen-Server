@@ -29,9 +29,9 @@ export class PlaylistRotation {
   }
 
   /** Where the panel is in a playlist: its cursor, and the entry it shows (its position; null when empty). */
-  position(panelId: string, playlistId: number): PlaylistCursor & { active: number | null } {
+  position(panelId: string, playlistId: number): Required<PlaylistCursor> & { active: number | null } {
     const at = this.repo.cursor(panelId, playlistId)
-    return { ...at, active: activePosition(at, this.repo.entries(playlistId).length) }
+    return { ...at, active: activePosition(at, this.repo.entries(playlistId).map((e) => e.id)) }
   }
 
   /** The picture an entry brings right now: a stored one (image), or the url's last download; null when there is none. */
@@ -51,14 +51,15 @@ export class PlaylistRotation {
   peek(panelId: string, playlistId: number, downloads: Downloads): { picture: string; options: RenderOptions } | null {
     const entries = this.repo.entries(playlistId)
     if (entries.length === 0) return null
-    const entry = entries[activePosition(this.repo.cursor(panelId, playlistId), entries.length)!]!
+    const entry = entries[activePosition(this.repo.cursor(panelId, playlistId), entries.map((e) => e.id))!]!
     const picture = this.pictureOf(panelId, entry, downloads)
     return picture === null ? null : { picture, options: entry.options }
   }
 
-  /** The entry at the panel's cursor, with the picture it brings right now (what the web UI shows of a playlist entry); null when empty. */
+  /** The entry the panel takes next, with the picture it brings right now (what the web UI shows of a playlist entry); null when empty. */
   upcoming(panelId: string, playlistId: number, downloads: Downloads): (PlaylistEntry & { picture: string | null }) | null {
-    const next = playlistNext(this.repo.entries(playlistId), this.repo.cursor(panelId, playlistId).cursor)
+    const { cursor, skipped } = this.repo.cursor(panelId, playlistId)
+    const next = playlistNext(this.repo.entries(playlistId), cursor, skipped)
     return next && { ...next.entry, picture: this.pictureOf(panelId, next.entry, downloads) }
   }
 
@@ -74,8 +75,8 @@ export class PlaylistRotation {
    * failed leaves the entry without a picture: next() skips it.
    */
   due(panelId: string, playlistId: number, downloads: Downloads, now: number): { url: string; forAt: number }[] {
-    const { cursor, lastTakenAt } = this.repo.cursor(panelId, playlistId)
-    const next = playlistNext(this.repo.entries(playlistId), cursor)
+    const { cursor, lastTakenAt, skipped } = this.repo.cursor(panelId, playlistId)
+    const next = playlistNext(this.repo.entries(playlistId), cursor, skipped)
     if (!next || next.entry.type !== 'url' || !next.entry.url) return []
     const url = next.entry.url
     const have = downloads.get(url)
@@ -130,17 +131,19 @@ export class PlaylistRotation {
    * The picture the next take gives, and where the cursor goes after it: the
    * entry at the cursor, or the first after it with a picture — an entry
    * whose picture is gone (a stored one deleted, a url not downloaded) is
-   * skipped, and its place comes around again.
+   * passed over, and its place comes around again. Those skipped by hand are
+   * left out, unless no other has a picture.
    */
-  private next(panelId: string, playlistId: number, downloads: Downloads): { entry: PlaylistEntry; picture: string; cursor: number } | null {
-    const { cursor } = this.repo.cursor(panelId, playlistId)
+  private next(panelId: string, playlistId: number, downloads: Downloads, leaveOut = true): { entry: PlaylistEntry; picture: string; cursor: number } | null {
+    const { cursor, skipped } = this.repo.cursor(panelId, playlistId)
     const entries = this.repo.entries(playlistId)
     for (let i = 0; i < entries.length; i++) {
       const position = (cursor + i) % entries.length
+      if (leaveOut && skipped.includes(entries[position]!.id)) continue
       const picture = this.pictureOf(panelId, entries[position]!, downloads)
       if (picture !== null) return { entry: entries[position]!, picture, cursor: (position + 1) % entries.length }
     }
-    return null
+    return leaveOut && skipped.length ? this.next(panelId, playlistId, downloads, false) : null
   }
 }
 

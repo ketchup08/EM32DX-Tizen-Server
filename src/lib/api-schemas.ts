@@ -212,9 +212,10 @@ export const PlaylistPositionSchema = z
       .int()
       .nullable()
       .openapi({ description: 'The entry the panel shows of it (its index in entries): the one taken last, or the cursor\u2019s when none was taken since it was moved by hand; null when empty' }),
-    cursor: z.number().int().openapi({ description: 'The position of the next picture the panel takes, when a playlist entry of its scheduler that shows it comes around' }),
+    cursor: z.number().int().openapi({ description: 'Where the panel goes on when a playlist entry of its scheduler that shows it comes around: at the first entry from this position that is not skipped (next)' }),
+    skipped: z.array(z.number().int()).openapi({ description: 'The entries (ids) left out the next time the panel comes to them' }),
     lastTakenAt: z.string().nullable().openapi({ description: 'When the panel last took a picture of it; null for none' }),
-    next: PlaylistEntrySchema.nullable().openapi({ description: 'The entry at the cursor; null when empty' }),
+    next: PlaylistEntrySchema.nullable().openapi({ description: 'The entry the panel takes next; null when empty' }),
   })
   .openapi('PlaylistPosition')
 
@@ -467,6 +468,14 @@ export const PlaylistStepSchema = z
     by: z.union([z.literal(1), z.literal(-1)]).openapi({ description: '1: the next picture, -1: the one before (wrapping around)', example: 1 }),
   })
   .openapi('PlaylistStep')
+
+/** Leaving out a picture once, or not after all. */
+export const PlaylistSkipSchema = z
+  .object({
+    entry: z.number().int().openapi({ description: 'The playlist entry (its id)', example: 12 }),
+    skip: z.boolean().default(true).openapi({ description: 'false: it is not skipped after all' }),
+  })
+  .openapi('PlaylistSkip')
 
 /** A new, empty playlist; add its entries right after (POST /api/playlists/{playlistId}/entries). */
 export const PlaylistCreateSchema = z

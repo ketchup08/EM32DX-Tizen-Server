@@ -1,0 +1,1 @@
+ALTER TABLE `playlist_cursors` ADD `skipped` text DEFAULT '[]' NOT NULL;

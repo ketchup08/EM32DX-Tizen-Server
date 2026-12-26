@@ -3,18 +3,20 @@ import type { PanelWithStatus } from '../api'
 import { takePicture } from '../pending-picture'
 import type { EntryType } from '../scheduler-entries'
 import { useDialogRoutes } from './useDialogRoutes'
+import type { usePlaylistPicture } from './usePlaylistPicture'
 import type { useScheduleEditor } from './useScheduleEditor'
 
 /*
  * A panel page's dialogs on routes of their own (useDialogRoutes): the
- * panel's settings (…/settings) and a scheduler entry (…/entries/{id}, a new
- * one …/entries/new/{type}).
+ * panel's settings (…/settings), a scheduler entry (…/entries/{id}, a new
+ * one …/entries/new/{type}) and a playlist's picture (…/pictures/{id}).
  */
 export function usePanelDialogs(
   panelId: () => string,
   data: ComputedRef<PanelWithStatus | null>,
   settings: { editing: Ref<boolean>; form: object; edit: () => void },
   schedule: ReturnType<typeof useScheduleEditor>,
+  picture: ReturnType<typeof usePlaylistPicture>,
 ) {
   useDialogRoutes({
     page: () => ({ name: 'panel', params: { id: panelId() } }),
@@ -22,13 +24,14 @@ export function usePanelDialogs(
     routeOfOpen: () => {
       const id = panelId()
       if (settings.editing.value) return { name: 'panel-settings', params: { id } }
+      if (picture.open.value) return { name: 'panel-picture', params: { id, entryId: String(picture.open.value.entryId) } }
       const entry = schedule.open.value
       if (!entry) return null
       return entry.id === null
         ? { name: 'panel-entry-new', params: { id, type: entry.draft.type } }
         : { name: 'panel-entry', params: { id, entryId: String(entry.id) } }
     },
-    draft: () => (settings.editing.value ? settings.form : schedule.open.value),
+    draft: () => (settings.editing.value ? settings.form : (picture.open.value ?? schedule.open.value)),
     open: (route) => {
       switch (route.name) {
         case 'panel-settings':
@@ -48,8 +51,13 @@ export function usePanelDialogs(
           if (entry) schedule.edit(entry)
           return !!entry
         }
+        case 'panel-picture': {
+          const id = Number(route.params.entryId)
+          return picture.open.value?.entryId === id || picture.edit(id)
+        }
         default:
           settings.editing.value = false
+          picture.open.value = null
           schedule.open.value = null
           return true
       }

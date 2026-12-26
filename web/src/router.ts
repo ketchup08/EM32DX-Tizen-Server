@@ -31,6 +31,7 @@ export const router = createRouter({
         { path: 'settings', name: 'panel-settings', component: dialog },
         { path: 'entries/new/:type(image|url|playlist|wake|now)', name: 'panel-entry-new', component: dialog },
         { path: 'entries/:entryId(\\d+)', name: 'panel-entry', component: dialog },
+        { path: 'pictures/:entryId(\\d+)', name: 'panel-picture', component: dialog },
       ],
     },
     {

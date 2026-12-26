@@ -15,6 +15,7 @@ import {
   SchedulerEntrySchema as SchedulerEntry,
   SchedulerInputSchema as SchedulerInput,
   PlaylistPositionSchema as PlaylistPosition,
+  PlaylistSkipSchema as PlaylistSkip,
   PlaylistStepSchema as PlaylistStep,
 } from '../lib/api-schemas.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
@@ -171,6 +172,18 @@ const stepPlaylist = createRoute({
   responses: { 200: json(PlaylistPosition, 'Moved: where the panel is now'), ...errors },
 })
 
+const skipPicture = createRoute({
+  method: 'post',
+  path: '/{id}/playlists/{playlistId}/skip',
+  summary: 'Skip one picture of a playlist once',
+  description:
+    'The picture is left out the next time the panel comes to it, and the ones after it come earlier; the time after, it is back. `skip: false` ' +
+    'takes that back. What the panel shows now stays, and other panels showing the playlist are not affected.',
+  tags: playlistTags,
+  request: { params: PlaylistId, body: { required: true, content: { 'application/json': { schema: PlaylistSkip } } } },
+  responses: { 200: json(PlaylistPosition, 'Set: where the panel is now'), ...errors },
+})
+
 const events = createRoute({
   method: 'get',
   path: '/{id}/events',
@@ -301,6 +314,13 @@ export function panelsRoutes(ctx: Context) {
       const { playlistId } = c.req.valid('param')
       const { id } = c.var.panel
       ctx.playlists.step(id, playlistId, c.req.valid('json').by)
+      return c.json(ctx.status.playlist(id, playlistId), 200)
+    })
+    .openapi(skipPicture, (c) => {
+      const { playlistId } = c.req.valid('param')
+      const { id } = c.var.panel
+      const { entry, skip } = c.req.valid('json')
+      ctx.playlists.skip(id, playlistId, entry, skip)
       return c.json(ctx.status.playlist(id, playlistId), 200)
     })
     .openapi(events, (c) => c.json(ctx.panelLog.latest(c.var.panel.id, c.req.valid('query').limit), 200))

@@ -186,6 +186,8 @@ export const playlistCursors = sqliteTable(
     cursor: integer('cursor').notNull().default(0),
     /** When the panel last took a picture of it (null: none yet, or none since it was moved); a url entry's picture is downloaded anew when it comes around again. */
     takenAt: text('taken_at'),
+    /** The entries (ids) left out the next time the panel comes to them. */
+    skipped: text('skipped', { mode: 'json' }).$type<number[]>().notNull().default([]),
   },
   (t) => [primaryKey({ columns: [t.panelId, t.playlistId] })],
 )

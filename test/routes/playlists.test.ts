@@ -101,7 +101,7 @@ describe('/api/playlists', () => {
   it('moves one panel forward and back, wrapping around, and no other', async () => {
     const other = ctx.panels.add({ name: 'Hall', host: '127.0.0.2', pin: null })
     const { id } = await create('Kitchen')
-    expect(await positionOf(id)).toEqual({ id, active: null, cursor: 0, lastTakenAt: null, next: null })
+    expect(await positionOf(id)).toEqual({ id, active: null, cursor: 0, lastTakenAt: null, skipped: [], next: null })
     await send('PUT', `/api/playlists/${id}`, { name: 'Kitchen', entries: [1, 2, 3].map(url) })
     const path = `/api/panels/${panel.id}/playlists/${id}/step`
     const step = (by: number) => read(send('POST', path, { by }))
@@ -111,6 +111,15 @@ describe('/api/playlists', () => {
     expect(await step(-1)).toMatchObject({ active: 2 })
     expect(await positionOf(id)).toMatchObject({ active: 2 })
     expect(await positionOf(id, other)).toMatchObject({ active: 0 })
+    const { playlists } = await read<{ playlists: PlaylistView[] }>(app.request('/api/playlists'))
+    const ids = playlists[0]!.entries.map((e) => e.id)
+    const skip = (entry: number, on?: boolean) => send('POST', path.replace(/step$/, 'skip'), { entry, skip: on })
+    expect(await read(skip(ids[2]!))).toMatchObject({ skipped: [ids[2]], next: url(1) })
+    expect(await read(skip(ids[0]!))).toMatchObject({ skipped: [ids[2], ids[0]], next: url(2) })
+    expect((await skip(ids[1]!)).status).toBe(400) // the last one left
+    expect(await read(skip(ids[2]!, false))).toMatchObject({ skipped: [ids[0]], next: url(3) })
+    expect(await positionOf(id, other)).toMatchObject({ active: 0 })
+    expect((await skip(999)).status).toBe(404)
     expect((await send('POST', path, { by: 2 })).status).toBe(422)
     expect((await send('POST', `/api/panels/${panel.id}/playlists/999/step`, { by: 1 })).status).toBe(404)
     expect((await send('POST', `/api/panels/nope/playlists/${id}/step`, { by: 1 })).status).toBe(404)

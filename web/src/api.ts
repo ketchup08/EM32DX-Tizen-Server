@@ -124,10 +124,15 @@ export const api = {
     for (const p of pictures) form.append('pictures', p)
     return request<PlaylistView>('PUT', path, form)
   },
+  /** One entry of a playlist changed, with its new picture if it brings one. */
+  updatePlaylistEntry: (playlistId: number, entryId: number, entry: PlaylistInput['entries'][number], picture?: File) =>
+    request<PlaylistEntryView>('PUT', `/api/playlists/${playlistId}/entries/${entryId}`, entryBody(entry, picture)),
   /** A playlist's entries in a new, random order (the server picks it, keeping every entry). */
   shufflePlaylist: (playlistId: number) => request<PlaylistView>('POST', `/api/playlists/${playlistId}/shuffle`),
   /** A playlist removed with its entries; the scheduler entries that showed it pick none. */
   removePlaylist: (playlistId: number) => request<void>('DELETE', `/api/playlists/${playlistId}`),
+  /** An entry left out the next time the panel comes to it (or not after all); other panels are not affected. */
+  skipPicture: (id: string, playlistId: number, entry: number, skip: boolean) => request<PlaylistPosition>('POST', `/api/panels/${id}/playlists/${playlistId}/skip`, { entry, skip }),
   events: (id: string) => request<LogEntry[]>('GET', `/api/panels/${id}/events?limit=30`),
   /** A new picture as the screen would show it, not stored: a JPEG. For no panel in particular (null), on a screen of `portrait`. */
   previewOf: async (id: string | null, file: File, options: RenderOptions, width: number, target: PreviewTarget = 'view', portrait = false) => {

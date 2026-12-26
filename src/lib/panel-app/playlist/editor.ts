@@ -104,12 +104,29 @@ export class PlaylistEditor {
    */
   step(panelId: string, playlistId: number, by: -1 | 1): void {
     const playlist = this.get(playlistId)
-    const length = this.repo.entries(playlistId).length
-    const active = activePosition(this.repo.cursor(panelId, playlistId), length)
+    const ids = this.repo.entries(playlistId).map((e) => e.id)
+    const active = activePosition(this.repo.cursor(panelId, playlistId), ids)
     if (active === null) return
-    const position = (active + by + length) % length
+    const position = (active + by + ids.length) % ids.length
     this.repo.showFrom(panelId, playlistId, position)
     this.events.emit({ type: 'playlistStepped', panelId, what: `the playlist ${playlist.name} ${by > 0 ? 'forward' : 'back'} to picture ${position + 1}` })
+  }
+
+  /**
+   * An entry left out the next time the panel comes to it, or not after all
+   * (`skip` false). It keeps its place: the pictures after it come earlier,
+   * and it is back the time after. What the panel shows now stays, and other
+   * panels are not affected. The last one left cannot be skipped.
+   */
+  skip(panelId: string, playlistId: number, entryId: number, skip: boolean): void {
+    const playlist = this.get(playlistId)
+    const ids = this.repo.entries(playlistId).map((e) => e.id)
+    if (!ids.includes(entryId)) throw new NoSuchEntry(`no playlist entry ${entryId}`)
+    const { cursor, lastTakenAt, skipped } = this.repo.cursor(panelId, playlistId)
+    const others = skipped.filter((id) => id !== entryId)
+    if (skip && others.length >= ids.length - 1) throw new InvalidInput('one picture of the playlist has to be left to show')
+    this.repo.setCursor(panelId, playlistId, cursor, lastTakenAt, skip ? [...others, entryId] : others)
+    this.events.emit({ type: 'playlistStepped', panelId, what: `the playlist ${playlist.name}: picture ${ids.indexOf(entryId) + 1} ${skip ? 'skipped once' : 'not skipped after all'}` })
   }
 
   /**

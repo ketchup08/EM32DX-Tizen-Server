@@ -2,7 +2,7 @@ import { and, asc, eq, notInArray } from 'drizzle-orm'
 import type { Db } from '../../db.js'
 import { playlistCursors, playlistEntries, playlists, schedulerEntries } from '../../schema.js'
 import { toIso } from '../../time.js'
-import { moveCursor, normalizePlaylistEntry, type Orientation, type Playlist, type PlaylistCursor, type PlaylistEntry } from '../playlist/model.js'
+import { moveCursor, normalizePlaylistEntry, type Orientation, type Playlist, type PlaylistCursor, type PlaylistEntry, skipsLeft } from '../playlist/model.js'
 
 /*
  * The playlists, as stored (schema.ts): shared by all panels, with their
@@ -74,24 +74,26 @@ export class PlaylistRepo {
   }
 
   /** Where the panel is in the playlist: at its start, with nothing taken, until it takes a picture. */
-  cursor(panelId: string, playlistId: number): PlaylistCursor {
+  cursor(panelId: string, playlistId: number): Required<PlaylistCursor> {
     return (
       this.db
-        .select({ cursor: playlistCursors.cursor, lastTakenAt: playlistCursors.takenAt })
+        .select({ cursor: playlistCursors.cursor, lastTakenAt: playlistCursors.takenAt, skipped: playlistCursors.skipped })
         .from(playlistCursors)
         .where(and(eq(playlistCursors.panelId, panelId), eq(playlistCursors.playlistId, playlistId)))
-        .get() ?? { cursor: 0, lastTakenAt: null }
+        .get() ?? { cursor: 0, lastTakenAt: null, skipped: [] }
     )
   }
 
-  /** The panel set to show the entry at `position` now, with nothing taken: its next occurrence takes it before moving on. */
+  /** The panel set to show the entry at `position` now, with nothing taken or skipped: its next occurrence takes it before moving on. */
   showFrom(panelId: string, playlistId: number, position: number): void {
     this.setCursor(panelId, playlistId, position, null)
   }
 
-  /** Where the panel is after it took a picture (`cursor`), and when (PlaylistRotation.store). */
+  /** Where the panel is after it took a picture (`cursor`), and when (PlaylistRotation.store); the skips it came past are done with. */
   advance(panelId: string, playlistId: number, cursor: number, at: number): void {
-    this.setCursor(panelId, playlistId, cursor, toIso(at))
+    const before = this.cursor(panelId, playlistId)
+    const ids = this.entries(playlistId).map((e) => e.id)
+    this.setCursor(panelId, playlistId, cursor, toIso(at), skipsLeft(ids, before.skipped, before.cursor, cursor))
   }
 
   /** A playlist's entries as given, in this order: one with the id of an entry it has changes that one, the others are new, and those not among them go. */
@@ -164,9 +166,9 @@ export class PlaylistRepo {
       const done = change(tx, before)
       const after = ids()
       for (const row of tx.select().from(playlistCursors).where(eq(playlistCursors.playlistId, playlistId)).all()) {
-        const { cursor, lastTakenAt } = moveCursor(before, after, { cursor: row.cursor, lastTakenAt: row.takenAt })
+        const { cursor, lastTakenAt } = moveCursor(before, after, { cursor: row.cursor, lastTakenAt: row.takenAt, skipped: row.skipped })
         tx.update(playlistCursors)
-          .set({ cursor, takenAt: lastTakenAt })
+          .set({ cursor, takenAt: lastTakenAt, skipped: row.skipped.filter((id) => after.includes(id)) })
           .where(and(eq(playlistCursors.panelId, row.panelId), eq(playlistCursors.playlistId, playlistId)))
           .run()
       }
@@ -174,11 +176,11 @@ export class PlaylistRepo {
     })
   }
 
-  private setCursor(panelId: string, playlistId: number, cursor: number, takenAt: string | null): void {
+  setCursor(panelId: string, playlistId: number, cursor: number, takenAt: string | null, skipped: number[] = []): void {
     this.db
       .insert(playlistCursors)
-      .values({ panelId, playlistId, cursor, takenAt })
-      .onConflictDoUpdate({ target: [playlistCursors.panelId, playlistCursors.playlistId], set: { cursor, takenAt } })
+      .values({ panelId, playlistId, cursor, takenAt, skipped })
+      .onConflictDoUpdate({ target: [playlistCursors.panelId, playlistCursors.playlistId], set: { cursor, takenAt, skipped } })
       .run()
   }
 }

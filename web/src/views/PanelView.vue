@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { describeOptions, isPortrait, LIFT_GONE, ROTATION_LABELS, SETTABLE_ROTATIONS, type SettableRotation, when } from '../api'
+import { describeOptions, isPortrait, LIFT_GONE, ROTATION_LABELS, SETTABLE_ROTATIONS, type SchedulerEntry, type SettableRotation, when } from '../api'
 import BatteryCard from '../components/brutalist/BatteryCard.vue'
 import Button from '../components/brutalist/Button.vue'
 import UploadButton from '../components/brutalist/UploadButton.vue'
@@ -12,6 +12,7 @@ import Note from '../components/brutalist/Note.vue'
 import PanelScreen from '../components/brutalist/PanelScreen.vue'
 import StatusLed from '../components/brutalist/StatusLed.vue'
 import PendingBox from '../components/brutalist/PendingBox.vue'
+import PlaylistStrip from '../components/brutalist/PlaylistStrip.vue'
 import EntryModal from '../components/brutalist/EntryModal.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
 import Fieldset from '../components/brutalist/form/Fieldset.vue'
@@ -22,9 +23,11 @@ import PreviewImage from '../components/PreviewImage.vue'
 import { usePageTitle } from '../composables/usePageTitle'
 import { usePanelActions } from '../composables/usePanelActions'
 import { usePanelDialogs } from '../composables/usePanelDialogs'
+import { usePlaylistPicture } from '../composables/usePlaylistPicture'
 import { useStatusFavicon } from '../composables/useStatusFavicon'
 import { useScheduleEditor } from '../composables/useScheduleEditor'
 import { batteryFigures } from '../panel-battery'
+import { panelPlaylists } from '../panel-playlists'
 import { onScreen, roomLuxIn, screenPictures, SHOWN_FROM, showingOptions } from '../panel-showing'
 import { panelStatus } from '../panel-status'
 import { TYPE_CHIPS, whenOf } from '../scheduler-entries'
@@ -41,9 +44,20 @@ import { useStore } from '../store'
 
 const props = defineProps<{ id: string }>()
 const { data, missing, busy, error, notice, run, wake, editing, form, formLift, edit, save, certsPresent, install } = usePanelActions(() => props.id)
-const { playlists } = useStore()
+const { panels, playlists } = useStore()
 const schedule = useScheduleEditor(() => props.id, data, run, playlists)
-usePanelDialogs(() => props.id, data, { editing, form, edit }, schedule)
+const picture = usePlaylistPicture(() => props.id, panels, playlists, run)
+usePanelDialogs(() => props.id, data, { editing, form, edit }, schedule, picture)
+/** The playlists its schedule shows, with the pictures to come on this panel. */
+const shownPlaylists = computed(() => (data.value ? panelPlaylists(data.value, playlists.value, schedule.minute.value) : []))
+/** Under a row's time: its days, and the playlist it shows. */
+function subOf(entry: SchedulerEntry) {
+  const { sub } = whenOf(entry)
+  if (entry.type !== 'playlist') return sub
+  return `${sub} · ${playlists.value.find((l) => l.id === entry.playlist)?.name ?? 'no playlist picked'}`
+}
+/** The options under the open picture's own, as this panel shows it. */
+const pictureBelow = computed(() => shownPlaylists.value.find((l) => l.id === picture.open.value?.playlistId)?.below ?? data.value?.panel.options ?? {})
 usePageTitle(() => data.value?.panel.name)
 
 const portrait = computed(() => !!data.value && isPortrait(data.value))
@@ -91,7 +105,7 @@ function upload(e: Event) {
 </script>
 
 <template>
-  <div v-if="error && !editing && !schedule.open.value" class="callout callout--bad" role="alert">{{ error }}</div>
+  <div v-if="error && !editing && !schedule.open.value && !picture.open.value" class="callout callout--bad" role="alert">{{ error }}</div>
   <div v-if="notice" class="callout" role="status">{{ notice }}</div>
   <div v-if="missing" class="callout callout--bad" role="alert">No such panel: it was removed, or the link is wrong.</div>
 
@@ -192,7 +206,7 @@ function upload(e: Event) {
             v-for="entry in schedule.rows.value"
             :key="entry.id"
             :time="whenOf(entry).time"
-            :time-sub="entry.type === 'playlist' && entry.playlist === null ? `${whenOf(entry).sub} · no playlist picked` : whenOf(entry).sub"
+            :time-sub="subOf(entry)"
             :chip="TYPE_CHIPS[entry.type]"
             :next="entry.id === schedule.nextId.value"
             :portrait="portrait"
@@ -225,6 +239,31 @@ function upload(e: Event) {
           </div>
         </Card>
 
+        <Card v-if="shownPlaylists.length" flush>
+          <template #header>
+            <h2 class="card-title">Playlists</h2>
+            <Hint>click a picture to edit it</Hint>
+          </template>
+          <section v-for="list in shownPlaylists" :key="list.id" class="playing">
+            <div class="playing__head">
+              <RouterLink class="playing__name" :to="{ name: 'playlist', params: { playlistId: String(list.id) } }" title="Edit the playlist">{{ list.name }}</RouterLink>
+              <Hint>{{ list.times }}</Hint>
+            </div>
+            <PlaylistStrip
+              v-if="list.coming.length"
+              :key="props.id"
+              :panel-id="props.id"
+              :coming="list.coming"
+              :more="list.more"
+              :portrait="portrait"
+              :disabled="busy"
+              @edit="picture.edit"
+              @skip="(entryId, on) => picture.skip(list.id, entryId, on)"
+            />
+            <p v-else class="playing__empty">No pictures yet: click the name to add some.</p>
+          </section>
+        </Card>
+
         <EntryModal
           v-if="schedule.open.value"
           v-model="schedule.open.value.draft"
@@ -244,6 +283,29 @@ function upload(e: Event) {
           @save="schedule.save"
           @close="schedule.open.value = null"
         />
+
+        <EntryModal
+          v-if="picture.open.value"
+          v-model="picture.open.value.draft"
+          for-playlist
+          saves-now
+          :is-new="false"
+          :panel-id="props.id"
+          :images="[]"
+          :url-pictures="data.status.urlPictures"
+          :playlists="[]"
+          :positions="[]"
+          :panel-options="pictureBelow"
+          :portrait="portrait"
+          :other-now="false"
+          :problem="picture.problem.value"
+          :error="error"
+          :busy="busy"
+          @save="picture.save"
+          @close="picture.open.value = null"
+        >
+          <Note v-if="picture.others.value.length">The playlist is shared: this changes the picture on {{ picture.others.value.join(', ') }} too.</Note>
+        </EntryModal>
       </div>
 
       <BatteryCard v-if="battery && figures" :value="figures.value" :days="figures.days" :rows="figures.rows" :note="figures.note">
@@ -346,6 +408,40 @@ function upload(e: Event) {
   gap: $space-2;
   padding: $space-3 $space-4;
   border-top: $border solid var(--line);
+}
+
+// One playlist: its name and times, and its pictures to come.
+.playing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: $space-2;
+  padding: $space-3 $space-4;
+
+  & + & {
+    border-top: $border solid var(--line);
+  }
+}
+
+.playing__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: $space-1 $space-3;
+}
+
+.playing__name {
+  font-size: $fs-emphasis;
+  font-weight: 900;
+  text-transform: uppercase;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.playing__empty {
+  margin: 0;
+  font-size: $fs-body;
+  font-weight: 700;
+  color: var(--muted);
 }
 
 .scheduled__empty {

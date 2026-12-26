@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context } from '../../../src/lib/context.js'
 import { NoSuchEntry } from '../../../src/lib/panel-app/errors.js'
-import { moveCursor, playlistNext, type PlaylistEntry } from '../../../src/lib/panel-app/playlist/model.js'
+import { activePosition, moveCursor, nextPosition, playlistNext, skipsLeft, type PlaylistEntry } from '../../../src/lib/panel-app/playlist/model.js'
 import { toIso } from '../../../src/lib/time.js'
 import { type Panel } from '../../../src/lib/panels/registry.js'
 import { BATTERY, JPEG, picture, pictureIn, PNG, setup } from '../../helpers/panel-app.js'
@@ -260,6 +260,57 @@ describe('the playlists', () => {
     // The playlist removed: its picture is pruned at once, the other playlist's stays.
     ctx.playlists.remove(one.id)
     expect(ctx.pictures.list(null).map((i) => i.title)).toEqual(['b'])
+  })
+
+  it('goes past the skipped entries, and is done with those it came past (nextPosition, skipsLeft)', () => {
+    const ids = [1, 2, 3, 4]
+    const taken = '2026-12-20T08:00:00.000Z'
+    expect(nextPosition(ids, 1, [2, 3])).toBe(3)
+    expect(nextPosition(ids, 3, [4])).toBe(0)
+    expect(nextPosition(ids, 2, ids)).toBe(2)
+    // What the panel shows stays; with nothing taken yet it is at the next one.
+    expect(activePosition({ cursor: 1, lastTakenAt: taken, skipped: [2] }, ids)).toBe(0)
+    expect(activePosition({ cursor: 1, lastTakenAt: null, skipped: [2] }, ids)).toBe(2)
+    expect(skipsLeft(ids, [2, 4], 1, 3)).toEqual([4])
+    expect(skipsLeft(ids, [4, 2], 3, 1)).toEqual([2])
+    expect(skipsLeft(ids, [2, 4], 2, 2)).toEqual([]) // all the way around
+  })
+
+  it('skips a picture once, on one panel, unless taken back; the one shown stays', async () => {
+    const list = ctx.playlists.create('Skip')
+    ctx.playlists.replace(list.id, { name: 'Skip', entries: [0, 1, 2, 3].map((upload) => ({ type: 'image' as const, upload })) }, [
+      { data: await picture(64, 32, '#3a6') },
+      { data: await picture(64, 32, '#a36') },
+      { data: await picture(64, 32, '#63a') },
+      { data: await picture(64, 32, '#6a3') },
+    ])
+    const entries = ctx.playlists.entries(list)
+    const other = ctx.panels.add({ name: 'Other', host: '127.0.0.2', pin: null })
+    const rotation = ctx.playlistRotation
+    let at = 0
+    const next = (of = panel) => {
+      const taken = rotation.take(of.id, list.id, new Map(), (at += 60_000))
+      return entries.findIndex((e) => e.id === taken?.entry.id)
+    }
+    const skip = (i: number, on = true) => ctx.playlists.skip(panel.id, list.id, entries[i]!.id, on)
+
+    expect(next()).toBe(0)
+    skip(1)
+    skip(2)
+    skip(3)
+    skip(3, false)
+    expect(rotation.peek(panel.id, list.id, new Map())?.picture).toBe(entries[0]!.image)
+    expect(rotation.position(panel.id, list.id).skipped).toEqual([entries[1]!.id, entries[2]!.id])
+    expect([next(), next(), next(), next(), next()]).toEqual([3, 0, 1, 2, 3]) // skipped once only
+    expect([next(other), next(other)]).toEqual([0, 1])
+
+    // The last one left stays; a removed entry's skip goes with it.
+    skip(0)
+    skip(1)
+    skip(2)
+    expect(() => skip(3)).toThrow('one picture of the playlist has to be left to show')
+    ctx.playlists.removeEntry(list.id, entries[1]!.id)
+    expect(rotation.position(panel.id, list.id).skipped).toEqual([entries[0]!.id, entries[2]!.id])
   })
 
   it('keeps a panel at the picture it shows when the entries change (moveCursor)', () => {

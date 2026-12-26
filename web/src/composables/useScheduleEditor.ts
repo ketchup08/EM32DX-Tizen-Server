@@ -113,5 +113,5 @@ export function useScheduleEditor(
     )
   }
 
-  return { open, problem, otherNow, replacesNow, rows, nextId, thumbOf, edit, add, save, remove, setStandby }
+  return { open, problem, otherNow, replacesNow, minute, rows, nextId, thumbOf, edit, add, save, remove, setStandby }
 }
