@@ -78,9 +78,9 @@ defineEmits<{ upload: []; install: []; changed: [] }>()
   flex-direction: column;
   background: var(--card);
   border: $border solid var(--ink);
-  border-top-color: var(--head-bg); // lit from above
+  border-top-color: #fff; // lit from above: a bright edge against the page and the stage
   box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.7), // the lit edge
+    inset 0 2px 0 rgba(255, 255, 255, 0.9), // the lit edge, inside the card
     $shadow $shadow 0 var(--ink);
   transition:
     transform 0.08s,
@@ -103,6 +103,8 @@ defineEmits<{ upload: []; install: []; changed: [] }>()
 .panel-card__stage {
   flex: 0 0 auto;
   max-height: none;
+  // The shadow side of the lit edge: a dark line right under the bright top border.
+  border-top: 1px solid var(--ink);
   border-bottom: $border solid var(--ink);
 }
 
