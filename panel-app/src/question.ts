@@ -53,6 +53,7 @@ function hello(reason: HelloReason, gapMs: number): string {
     code: CODE,
     screen: window.innerWidth + "x" + window.innerHeight + "@" + (window.devicePixelRatio || 1),
     orientation: orientation(),
+    name: window.FRAME_PANEL_NAME,
     shown: shown || "",
     now: Date.now(),
     gap: reason === "resume" || reason === "wake" ? Math.round(gapMs / 1000) : undefined,

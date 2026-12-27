@@ -36,6 +36,8 @@ export const HelloSchema = z
     battery: int,
     charging: flag,
     shown: z.string().max(80).optional(),
+    /** The panel's own name, sent with the question (the app loads it from the server; a rename keeps the old one resolvable). */
+    name: z.string().max(80).optional(),
     now: int,
     gap: int,
   })
@@ -59,6 +61,8 @@ export type Hello = {
   charging?: boolean
   /** file_id on the screen, "" for none. */
   shown?: string
+  /** The panel's own name, as the app loaded it (a rename keeps the old one resolvable). */
+  name?: string
   /** The panel's own clock, ms since 1970. */
   now?: number
   /** At a wake or resume: how long the panel was down before it, in seconds (the app's heartbeat gap). */

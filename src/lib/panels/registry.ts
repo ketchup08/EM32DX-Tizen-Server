@@ -7,7 +7,7 @@ import { nowIso } from '../time.js'
 import { panelOptionsSchema, readPanelOptions, type RenderOptions } from '../panel-app/render/index.js'
 import { defaultScheduler } from '../panel-app/scheduler/model.js'
 import { SchedulerRepo } from '../panel-app/store/scheduler-repo.js'
-import { panels, panelState } from '../schema.js'
+import { panels, panelNameAliases, panelState } from '../schema.js'
 
 /** A panel as stored, PIN included: never send this to a client (see `PanelView`). */
 export type Panel = typeof panels.$inferSelect
@@ -41,8 +41,51 @@ export class PanelRegistry {
     return row ? read(row) : null
   }
 
+  /**
+   * The panel called this (ignoring case), or null. A live name wins over an
+   * older one; a panel's older names are the aliases kept when it was renamed.
+   */
+  getByName(name: string): Panel | null {
+    const trimmed = name.trim()
+    if (!trimmed) return null
+    const live = this.db.select().from(panels).where(sql`${panels.name} = ${trimmed} COLLATE NOCASE`).get()
+    if (live) return read(live)
+    const alias = this.db
+      .select({ panelId: panelNameAliases.panelId })
+      .from(panelNameAliases)
+      .where(sql`${panelNameAliases.name} = ${trimmed} COLLATE NOCASE`)
+      .orderBy(asc(panelNameAliases.id))
+      .get()
+    return alias ? this.get(alias.panelId) : null
+  }
+
+  /** A panel by its id or by its name (an older name included); the id wins when both match. */
+  resolve(ref: string): Panel | null {
+    const trimmed = ref.trim()
+    if (!trimmed) return null
+    return this.get(trimmed) ?? this.getByName(trimmed)
+  }
+
+  /** Refuses a name another panel uses, live or kept as its older name. */
+  private assertNameAvailable(name: string, exceptPanelId: string | null): void {
+    const taken = this.db.select({ id: panels.id }).from(panels).where(sql`${panels.name} = ${name} COLLATE NOCASE`).all()
+    const live = taken.find((row) => row.id !== exceptPanelId)
+    if (live) throw new PanelError(`a panel is already named "${name}"`)
+    const alias = this.db
+      .select({ panelId: panelNameAliases.panelId })
+      .from(panelNameAliases)
+      .where(sql`${panelNameAliases.name} = ${name} COLLATE NOCASE`)
+      .all()
+    const kept = alias.find((row) => row.panelId !== exceptPanelId)
+    if (kept) {
+      const owner = this.get(kept.panelId)
+      throw new PanelError(`"${name}" is kept as an older name of another panel${owner ? ` ("${owner.name}")` : ''}`)
+    }
+  }
+
   add(input: PanelInput): Panel {
     const panel: Panel = { id: newId(), createdAt: nowIso(), mac: null, rotation: null, ...clean(input, null) }
+    this.assertNameAvailable(panel.name, null)
     this.db.transaction((tx) => {
       tx.insert(panels).values(panel).run()
       tx.insert(panelState).values({ panelId: panel.id }).run()
@@ -56,8 +99,21 @@ export class PanelRegistry {
   update(id: string, input: PanelInput): Panel {
     const old = this.get(id)
     if (!old) throw new PanelError(`no panel ${id}`)
-    const { createdAt: _, id: __, ...changes } = { ...old, ...clean(input, old) }
-    const updated = read(this.db.update(panels).set(changes).where(eq(panels.id, id)).returning().get()!)
+    const changes = clean(input, old)
+    const renamed = changes.name !== old.name
+    if (renamed) this.assertNameAvailable(changes.name, id)
+    const updated = read(
+      this.db.transaction((tx) => {
+        if (renamed) {
+          // The old name stays resolvable for devices and links built on it.
+          tx.insert(panelNameAliases)
+            .values({ panelId: id, name: old.name, createdAt: nowIso() })
+            .onConflictDoNothing()
+            .run()
+        }
+        return tx.update(panels).set(changes).where(eq(panels.id, id)).returning().get()!
+      }),
+    )
     this.changed(id)
     return updated
   }

@@ -8,7 +8,7 @@ import { createRouter } from './lib/router.js'
 import { SettingsError } from './lib/settings.js'
 import { certificatesRoutes } from './routes/certificates.js'
 import { panelRoutes } from './routes/panel.js'
-import { panelsRoutes } from './routes/panels.js'
+import { panelByNameRoutes, panelsRoutes } from './routes/panels.js'
 import { playlistsRoutes } from './routes/playlists.js'
 import { renderOptionsRoutes } from './routes/render-options.js'
 import { settingsRoutes } from './routes/settings.js'
@@ -17,12 +17,14 @@ export function createApp(ctx: Context) {
   const app = createRouter()
 
   app.route('/api/settings', settingsRoutes(ctx))
+  // Looking a panel up by name: its own path, ahead of the /{id} routes.
+  app.route('/api/panels/by-name', panelByNameRoutes(ctx))
   app.route('/api/panels', panelsRoutes(ctx))
   app.route('/api/playlists', playlistsRoutes(ctx))
   app.route('/api/render-options', renderOptionsRoutes())
   app.route('/api/certificates', certificatesRoutes(ctx))
   // What each panel's app and launcher call
-  app.route('/p/:panelId/panel', panelRoutes(ctx))
+  app.route('/p/:panel/panel', panelRoutes(ctx))
 
   app.onError((err, c) => {
     const status = errorStatus(err)
