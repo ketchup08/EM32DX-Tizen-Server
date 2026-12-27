@@ -38,6 +38,10 @@
   // JS runs up to ~130 s after goToSleep() and an alarm due before the
   // panel is really down is lost (E16), so keep a margin of 4 minutes.
   var MIN_AHEAD_MS = 4 * 60000;
+  // The spare for the change after the next: a day past the wake, so a lost
+  // alarm still brings the frame back by itself (2026-12-21). The server's
+  // backup_ms, when it sends one, is the exact change and wins.
+  var DAY_MS = 24 * 60 * 60 * 1000;
   // A plan older than this when the app may finally sleep (it waited for the
   // refresh to settle, up to 150 s after a start): ask once more first. A
   // change time added meanwhile was missed (2026-11-06 21:14, 21:30 added a
@@ -461,8 +465,27 @@
       return;
     }
     // On the charger: spare alarms, so that unplugged (it sleeps at once,
-    // without the Wi-Fi) the frame wakes by itself (panel_app.py).
-    if (answer.action === "stay" && ep && answer.wake_ms) spare([answer.wake_ms].concat(answer.wakes_ms || []));
+    // without the Wi-Fi) the frame wakes by itself (panel_app.py). On
+    // battery the plan's, while it stays up past an old one still to ring.
+    // Up past an old alarm: Samsung's refresh out of the way first. Its old
+    // minute comes round again once spare() sets the clock right, and drew
+    // the screen once more (2026-12-26 21:08). sleep() puts it back.
+    if (answer.action === "stay" && ep && answer.park_ms) {
+      // Park the panel's own refresh out twelve hours (Frame 98e80a): the
+      // screen must not redraw itself after a change while we hold.
+      var parked = refreshAt(answer.park_ms);
+      report("parked", { until: new Date(answer.park_ms).toString(), refresh: parked });
+    }
+    if (answer.action === "stay" && ep && answer.wake_ms) spare([answer.wake_ms].concat(answer.wakes_ms || [], backupFor(answer) || []));
+    // To sleep once the picture is drawn, minutes from now: the alarms at
+    // once. A wake drops the panel's alarms, and the panel can go down
+    // before sleep() sets them: started again 6-7 min after it had gone to
+    // sleep (tvctx-manager, 2026-12-20 21:09 and 2026-12-24 21:10), it went
+    // down without a word, and on 2026-12-21 nothing rang at 21:00.
+    // sleep() sets them again by the plan as it is then; two alarms seconds
+    // apart are one wake. The spare for the change after the next goes with
+    // them, before the draw.
+    if (answer.action === "sleep" && ep && answer.wake_ms) spare([answer.wake_ms].concat(answer.wakes_ms || [], backupFor(answer) || []));
     // The probe only on the charger: "stay" is also a frame kept awake
     // from the iOS app on battery.
     if (answer.action === "stay" && onCharger() && saved("probed") !== CODE) setTimeout(probe, 5000);
@@ -488,7 +511,7 @@
       }
       waits = 0;
       timer = setTimeout(function () {
-        sleep(answer.wake_ms, answer.standby, "plan", answer.wakes_ms);
+        sleep(answer.wake_ms, answer.standby, "plan", answer.wakes_ms, backupFor(answer));
       }, 2000);
     });
   }
@@ -677,39 +700,86 @@
     });
   }
 
+  // Does the panel know the alarm with this id? The read-back of an alarm
+  // it was just given (Frame 434062): a panel that drops the set loses it.
+  function holds(id) {
+    var read = call(function () { return ep.getScheduleWakeupTime(id); });
+    return !!(read.ok && read.value !== null && read.value !== undefined);
+  }
+
+  // Set one alarm and read the time it will ring back. The read is in the
+  // panel's clock, so the page's ms is what gets recorded (set_ms). A panel
+  // that does not know the alarm it just set is set once more (Frame
+  // 434062); if it still does not know it, the read-back says so and the
+  // alarm is not counted as read back.
+  function setAndRead(ms, shift) {
+    var result = setAlarm(new Date(ms + shift));
+    result.shift_s = Math.round(shift / 1000);
+    if (!result.ok || result.value === null || result.value === undefined) return result;
+    var read = call(function () { return ep.getScheduleWakeupTime(result.value); });
+    result.set_ms = read.ok && read.value ? read.value.getTime() - shift : null;
+    if (!holds(result.value)) {
+      result = setAlarm(new Date(ms + shift));
+      result.again = true;
+      if (result.ok && result.value !== null && result.value !== undefined) {
+        var again = call(function () { return ep.getScheduleWakeupTime(result.value); });
+        result.set_ms = again.ok && again.value ? again.value.getTime() - shift : null;
+        result.held = holds(result.value);
+      }
+    }
+    return result;
+  }
+
   function arm(ms) {
     var now = Date.now();
     setClock();
-    var armed = (saved("alarms") || []).filter(function (t) { return t > now; });
-    if (armed.indexOf(ms) >= 0) return { ok: true, value: "already set" };
+    var armed = (saved("alarms") || []).filter(function (a) { return a.ms > now; });
+    var known = armed.filter(function (a) { return a.ms === ms; })[0];
+    if (known) return { ok: true, value: "already set", set_ms: known.set_ms, id: known.id };
     var shift = panelShift();
-    var result = setAlarm(new Date(ms + shift));
+    var result = setAndRead(ms, shift);
     if (shift) {
-      result.shift_s = Math.round(shift / 1000);
       // Its clock read wrong: the right time, as before, is worth a try.
       if (!result.ok) {
-        var plainTry = setAlarm(new Date(ms));
+        var plainTry = setAndRead(ms, 0);
         plainTry.shift_s = 0;
         plainTry.shifted_error = result.error;
         result = plainTry;
       }
     }
     if (result.ok) {
-      armed.push(ms);
+      armed.push({ ms: ms, set_ms: result.set_ms ?? null, id: result.value ?? null, again: !!result.again });
       saved("alarms", armed);
     }
     return result;
   }
 
+  // The spare alarm for the change after the next (Frame 434062): the
+  // server's backup_ms when it sends one; else a day past the wake, so a
+  // lost alarm still brings the frame back by itself (2026-12-21). On a
+  // sleep the plan's alarms are wake + checks, so the backup follows the
+  // last; on a stay the wakes are unplug spares, so it follows the wake.
+  // Tizen has no economy mode, so the app keeps its own next-day spare.
+  function backupFor(answer) {
+    if (answer.backup_ms) return answer.backup_ms;
+    if (!answer.wake_ms) return null;
+    var last = answer.action === "sleep" && answer.wakes_ms && answer.wakes_ms.length
+      ? answer.wakes_ms[answer.wakes_ms.length - 1]
+      : answer.wake_ms;
+    return last + DAY_MS;
+  }
+
   function spare(times) {
     var set = [];
+    var readback = [];
     times.forEach(function (ms) {
       var a = arm(ms);
       if (a.value !== "already set") {
         set.push(a.ok ? new Date(ms).toTimeString().slice(0, 5) + (a.shift_s ? " (panel clock " + a.shift_s + " s)" : "") : a.error);
+        readback.push({ ms: ms, set_ms: a.set_ms ?? null, id: a.id ?? null, again: !!a.again, held: !!a.held });
       }
     });
-    if (set.length) report("alarm", { spare: set });
+    if (set.length) report("alarm", { spare: set, readback: readback });
   }
 
   // A newer package is on the server: the launcher installs it as the panel
@@ -734,13 +804,13 @@
   }
 
   // Show, let the refresh finish, set the alarm, sleep: in this order.
-  function sleep(wakeMs, standby, why, more) {
+  function sleep(wakeMs, standby, why, more, backupMs) {
     // Wait for the e-paper refresh this picture started, not just the last
     // screen change: the sleep must not cut the refresh (E16).
     var settle = Math.max(drawnAt + SETTLE_MS, displayStartedAt + DISPLAY_MS, loadedAt + START_SETTLE_MS) - Date.now();
     if (settle > 0) {
       clearTimeout(timer);
-      timer = setTimeout(function () { sleep(wakeMs, standby, why, more); }, settle);
+      timer = setTimeout(function () { sleep(wakeMs, standby, why, more, backupMs); }, settle);
       return;
     }
     if (why === "plan" && Date.now() - plannedAt > PLAN_FRESH_MS) {
@@ -774,6 +844,12 @@
         });
         r.shift_s = r.alarm && r.alarm.shift_s;
       }
+      // One more for the change after: the frame comes back by itself the
+      // next day should this sleep's alarm be lost (2026-12-21). The
+      // server's backup_ms, when it sends one, is the exact change; else
+      // backupFor() gave the next day. The pre-draw spare set it already,
+      // so this is usually "already set".
+      if (backupMs) r.backup = arm(backupMs);
       // An alarm the server does not start the app for (a check with
       // nothing new, one set before a rest) boots the panel cold: it goes
       // back to sleep by itself, sooner than after its usual 20 minutes.
