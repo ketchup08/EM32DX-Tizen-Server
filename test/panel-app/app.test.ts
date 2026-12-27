@@ -23,6 +23,8 @@ const asks = (events: string[]) => events.filter((e) => e.startsWith('ask'))
 describe('the script', () => {
   it('is one plain script', () => {
     expect(appJs).not.toMatch(/^\s*(import|export)\b/m)
+    // Nothing of the server's libraries (a value imported from a file that uses them).
+    expect(appJs).not.toMatch(/zod/i)
   })
 
   it('says at the start what it runs and what the panel is like', () => {
@@ -387,6 +389,14 @@ describe('goes on', () => {
 })
 
 describe('without the panel’s APIs', () => {
+  it('leaves the battery out of the question when it reads as nonsense, and rounds it', () => {
+    const asking = (battery: unknown) => {
+      const panel = new PanelPage({ answer: () => stay('A'), battery })
+      return panel.hellos[0]!.battery
+    }
+    expect([asking('unknown'), asking(79.6), asking('80')]).toEqual([undefined, 80, 80])
+  })
+
   it('draws all the same', async () => {
     const panel = new PanelPage({ answer: () => stay('A'), apis: false })
     await panel.advance(MIN)

@@ -5,9 +5,8 @@ import { z } from '@hono/zod-openapi'
  * JSON with `event`, sent as text/plain from the file:// page, plus
  * `build`, `code` and `at` on every one.
  *
- * Every report goes into the panel's log. Four change what the server
- * knows (KnownReport); the others are for the log only: error, standby,
- * auto-sleep, launch, wifi, progress, alarm, visibility, key, battery, probe.
+ * Every report goes into the panel's log. Some change what the server knows
+ * (KnownReport); the others are for the log only (LogEvent).
  *
  * Parsing is lenient: a report is never refused (the app does not send it
  * again), and an older or newer app may send other shapes. A known event
@@ -37,8 +36,21 @@ const Sleep = z.object({
 /** It is about to reboot (to install a new package). */
 const Reboot = z.object({ event: z.literal('reboot') })
 
-/** It drew the picture `file_id`. */
-const Shown = z.object({ event: z.literal('shown'), file_id: z.string().min(1) })
+const title = z.string().optional().catch(undefined)
+
+/** How far the download of the picture `file_id` is, in bytes; `total` null when it is not known. */
+const Progress = z.object({
+  event: z.literal('progress'),
+  file_id: z.string().min(1),
+  loaded: z.number(),
+  total: z.number().positive().nullable().catch(null),
+})
+
+/** The picture `file_id` is on the page; the e-paper refreshes now. */
+const Shown = z.object({ event: z.literal('shown'), file_id: z.string().min(1), title })
+
+/** The e-paper has finished that refresh (DISPLAY_MS after "shown", limits.ts). */
+const Displayed = z.object({ event: z.literal('displayed'), file_id: z.string().min(1), title })
 
 /** It set its clock: how far off it was before (`before_s`, the gain since it was last set) and after. */
 const Clock = z.object({
@@ -48,10 +60,12 @@ const Clock = z.object({
   after_s: z.number().optional(),
 })
 
-const KnownSchema = z.discriminatedUnion('event', [Sleep, Reboot, Shown, Clock])
+const KnownSchema = z.discriminatedUnion('event', [Sleep, Reboot, Progress, Shown, Displayed, Clock])
 export type KnownReport = z.output<typeof KnownSchema>
 export type KnownEvent = KnownReport['event']
 export type ReportOf<E extends KnownEvent> = Extract<KnownReport, { event: E }>
+/** The events that are only logged. */
+export type LogEvent = 'alarm' | 'auto-sleep' | 'battery' | 'error' | 'key' | 'launch' | 'probe' | 'standby' | 'visibility' | 'wifi'
 const KNOWN_EVENTS: readonly string[] = KnownSchema.options.map((o) => o.shape.event.value)
 
 export interface Report {

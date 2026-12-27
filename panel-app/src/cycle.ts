@@ -14,7 +14,7 @@ import {
 import { readWifi, wifiAt } from "./panel/wifi.js";
 import { cancelDraw, draw, drawing, forgetPicture, shown } from "./picture.js";
 import { displaying, displayStartedAt, stopDisplay } from "./refresh.js";
-import { getJson, report, type ReportData } from "./server.js";
+import { getJson, questionUrl, report, type ReportData } from "./server.js";
 import { saved } from "./storage.js";
 import {
   ASLEEP_GAP_MS, ATTEMPT_DELAY_MS, ATTEMPTS, DISPLAY_MS, DRAW_STUCK_MS, MAX_WAITS, MIN_AHEAD_MS, OFFLINE_RETRIES,
@@ -65,11 +65,6 @@ function clockRight() {
   if (set) report("clock", set);
 }
 
-function batteryQuery(): string {
-  const level = batteryLevel(), source = charging();
-  return (level !== null ? "&battery=" + level : "") + (source !== null ? "&charging=" + source : "");
-}
-
 export function ask(reason: HelloReason) {
   // Going down to install: no question, so no sleep either.
   const left = rebooting ? rebooting + REBOOT_WAIT_MS - Date.now() : 0;
@@ -88,26 +83,33 @@ export function ask(reason: HelloReason) {
   if ((reason !== "poll" && reason !== "retry") || Date.now() - wifiAt > WIFI_EVERY_MS) {
     readWifi(function (data) { report("wifi", data); });
   }
-  const q = "reason=" + reason + "&build=" + encodeURIComponent(BUILD) +
-    "&code=" + encodeURIComponent(CODE) +
-    "&screen=" + window.innerWidth + "x" + window.innerHeight + "@" + (window.devicePixelRatio || 1) +
-    "&orientation=" + encodeURIComponent(orientation()) +
-    "&shown=" + encodeURIComponent(shown || "") +
-    "&now=" + Date.now() +
-    (reason === "resume" || reason === "wake" ? "&gap=" + Math.round(gap / 1000) : "") +
-    batteryQuery();
-  attempt(q, 1);
+  attempt(questionUrl({
+    reason: reason,
+    build: BUILD,
+    code: CODE,
+    screen: window.innerWidth + "x" + window.innerHeight + "@" + (window.devicePixelRatio || 1),
+    orientation: orientation(),
+    shown: shown || "",
+    now: Date.now(),
+    gap: reason === "resume" || reason === "wake" ? Math.round(gap / 1000) : undefined,
+    battery: orUndefined(batteryLevel()),
+    charging: orUndefined(charging()),
+  }), 1);
 }
 
-function attempt(q: string, n: number) {
-  getJson<NextAnswer>(SERVER + "/panel/next?" + q, function (answer) {
+function orUndefined<T>(value: T | null): T | undefined {
+  return value === null ? undefined : value;
+}
+
+function attempt(url: string, n: number) {
+  getJson<NextAnswer>(url, function (answer) {
     busy = false;
     plannedAt = Date.now();
     saved("failures", 0);
     act(answer);
   }, function (why) {
     if (n < ATTEMPTS) {
-      setTimeout(function () { attempt(q, n + 1); }, ATTEMPT_DELAY_MS);
+      setTimeout(function () { attempt(url, n + 1); }, ATTEMPT_DELAY_MS);
       return;
     }
     busy = false;

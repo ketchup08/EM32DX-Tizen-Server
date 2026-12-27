@@ -23,8 +23,8 @@ import { HEARTBEAT_MS } from "./src/timings.js";
 // already on the screen is never drawn again.
 
 // The build (panel-app/vite-plugin.ts) turns this file and what it imports
-// into the one app.js the panel loads. From the server's code take only types,
-// or its libraries end up in it.
+// into the one app.js the panel loads. From the server's code take only types
+// (and protocol/limits.ts, which imports nothing), or its libraries end up in it.
 //
 // The page may run app.js twice (the server's and the package's copy), and
 // only the first may do anything: so the modules do nothing when they are

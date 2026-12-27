@@ -1,6 +1,7 @@
 import type { Clock } from '../../clock.js'
 import { toIso } from '../../time.js'
 import type { PanelEvents } from '../events.js'
+import { DISPLAY_MS } from '../protocol/limits.js'
 
 /*
  * What the panel's app is doing right now, as the web UI shows it: a wake
@@ -69,10 +70,10 @@ const idle = (): PanelActivityState => ({
   wakeAt: null,
 })
 
-/** The app's DISPLAY_MS / 1000 (panel-app/src/timings.ts), for the copy: keep the two in step. */
-const DISPLAY_GUARD_S = 90
-/** A lost "displayed" must not stick: after this long, rendering reads as displayed. */
-const DISPLAY_TIMEOUT_MS = 120_000
+/** How long the app gives the e-paper, for the copy. */
+const DISPLAY_GUARD_S = DISPLAY_MS / 1000
+/** A lost "displayed" must not stick: this long after "shown", rendering reads as displayed. */
+const DISPLAY_TIMEOUT_MS = DISPLAY_MS + 30_000
 
 const stepLabel = (key: StepKey, title?: string): string => {
   switch (key) {

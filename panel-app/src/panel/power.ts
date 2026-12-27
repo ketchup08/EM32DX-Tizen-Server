@@ -23,7 +23,9 @@ const AUTO_SLEEP_FALLBACK = "10MIN";
 export function batteryLevel(): number | null {
   const d = apis.deviced;
   const level = d ? call(function () { return d.getBatteryCapacity(); }) : null;
-  return level && level.ok && level.value !== null ? Number(level.value) : null;
+  // A whole number, or the server refuses the question.
+  const percent = level && level.ok && level.value !== null ? Math.round(Number(level.value)) : NaN;
+  return isNaN(percent) ? null : percent;
 }
 
 // The charger is in; null when the panel does not say.

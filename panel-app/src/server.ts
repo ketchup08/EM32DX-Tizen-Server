@@ -1,12 +1,9 @@
-import type { KnownEvent, ReportOf } from "../../src/lib/panel-app/protocol/report.js";
+import type { HelloQuery } from "../../src/lib/panel-app/protocol/hello.js";
+import type { KnownEvent, LogEvent, ReportOf } from "../../src/lib/panel-app/protocol/report.js";
 import { BUILD, CODE, SERVER } from "./config.js";
-import { DOWNLOAD_TIMEOUT_MS, PROGRESS_EVERY_MS } from "./timings.js";
+import { ANSWER_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS, PROGRESS_EVERY_MS } from "./timings.js";
 
-/** The reports the server only logs or shows; the ones it acts on are the protocol's (KnownEvent). */
-export type LogEvent =
-  | "alarm" | "auto-sleep" | "battery" | "displayed" | "error" | "key" | "launch" | "probe" | "progress"
-  | "standby" | "visibility" | "wifi";
-
+/** What goes with a report: the fields the server reads (KnownEvent) are checked, others may come along. */
 export type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
   (E extends KnownEvent ? Omit<ReportOf<E>, "event"> : unknown);
 
@@ -25,9 +22,19 @@ export function report<E extends KnownEvent | LogEvent>(event: E, data: ReportDa
   }
 }
 
+// The question's address; what the panel did not tell is left out.
+export function questionUrl(hello: HelloQuery): string {
+  const query: string[] = [];
+  for (const key in hello) {
+    const value = hello[key as keyof HelloQuery];
+    if (value !== undefined) query.push(key + "=" + encodeURIComponent(value));
+  }
+  return SERVER + "/panel/next?" + query.join("&");
+}
+
 export function getJson<T>(url: string, ok: (data: T) => void, fail: (why: string) => void) {
   const x = new XMLHttpRequest();
-  x.timeout = 15000;
+  x.timeout = ANSWER_TIMEOUT_MS;
   x.onload = function () {
     if (x.status !== 200) return fail("HTTP " + x.status);
     let data: T;

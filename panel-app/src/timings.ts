@@ -1,15 +1,10 @@
 // How long the app waits for what, with the reasons.
 
+// The ones the server goes by too.
+export { ANSWER_TIMEOUT_MS, DISPLAY_MS, MIN_AHEAD_MS } from "../../src/lib/panel-app/protocol/limits.js";
+
 export const HEARTBEAT_MS = 15000;
 export const ASLEEP_GAP_MS = 45000;
-// After a change of the screen the panel prepares ~10 s and redraws ~30 s.
-// The app cannot hear the e-paper finish, so it reports "shown" when the
-// picture is on the page and "displayed" DISPLAY_MS later, and sleeps only
-// after that: a sleep mid-refresh left a half-drawn grey screen and lost
-// the alarm (E16). DISPLAY_MS is a guard, not a measurement (a full
-// refresh on a weak panel can take longer); the sleep waits for the same
-// guard, so the two never disagree.
-export const DISPLAY_MS = 90000;
 export const SETTLE_MS = 90000;  // was 60 s: the sleep waits for the display guard
 // Started by the launcher (a cold start, or a start over MDC), the panel
 // first redraws Samsung's install screen and only then the page: the
@@ -17,10 +12,6 @@ export const SETTLE_MS = 90000;  // was 60 s: the sleep waits for the display gu
 // sleep 60 s after it cut the refresh short (2026-10-30, a purple, half
 // drawn picture). Sleep no sooner than this after the page loaded.
 export const START_SETTLE_MS = 150000;
-// An alarm this close by the time the app may sleep: ask again instead.
-// JS runs up to ~130 s after goToSleep() and an alarm due before the
-// panel is really down is lost (E16), so keep a margin of 4 minutes.
-export const MIN_AHEAD_MS = 4 * 60000;
 // A plan older than this when the app may finally sleep (it waited for the
 // refresh to settle, up to 150 s after a start): ask once more first. A
 // change time added meanwhile was missed (2026-11-06 21:14, 21:30 added a

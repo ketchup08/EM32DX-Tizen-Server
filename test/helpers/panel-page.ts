@@ -30,6 +30,8 @@ export type Answer = Decision & { picture: string; redraw?: boolean }
 export interface PanelPageOptions {
   answer: (hello: Hello) => Answer
   charger?: boolean
+  /** What the panel reads as its battery level (80). */
+  battery?: unknown
   /** False: a page without webapis and tizen. */
   apis?: boolean
   /** How long a picture takes to download. */
@@ -54,7 +56,7 @@ const toPanelTime = (ms: number): PanelTime => {
 
 /** The panel itself: what stays when the page is loaded again. */
 class Device {
-  battery = 80
+  battery: unknown = 80
   charger = false
   orientation = 'LANDSCAPE'
   standby = 'ON'
@@ -121,6 +123,7 @@ export class PanelPage {
     this.answer = options.answer
     this.downloadMs = options.downloadMs ?? 5_000
     this.device.charger = options.charger ?? false
+    if (options.battery !== undefined) this.device.battery = options.battery
     this.load()
   }
 
