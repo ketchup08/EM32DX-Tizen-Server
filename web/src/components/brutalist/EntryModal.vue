@@ -70,9 +70,9 @@ const options = computed(() => layered(props.panelOptions, draft.value.picture.o
 
 /** What the rendering set here stands over, and what stands over it. */
 const overridesNote = computed(() => {
-  if (props.forPlaylist) return 'Only for this picture. Anything not set here comes from the schedule entry, then from the panel.'
-  if (draft.value.type === 'playlist') return 'For all pictures of the playlist, except where a picture has its own setting. Anything not set here comes from the panel.'
-  return 'Only for this entry. Anything not set here comes from the panel.'
+  if (props.forPlaylist) return 'Only for this picture. Everything else is inherited from the schedule entry, then from the panel.'
+  if (draft.value.type === 'playlist') return 'For all pictures of the playlist, except where a picture has its own setting. Everything else is inherited from the panel.'
+  return 'Only for this entry. Everything else is inherited from the panel.'
 })
 
 /**

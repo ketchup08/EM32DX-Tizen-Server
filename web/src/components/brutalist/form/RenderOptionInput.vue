@@ -24,7 +24,7 @@ const title = computed(() =>
     .filter(Boolean)
     .join('\n'),
 )
-const placeholder = computed(() => (props.unset === 'unknown' || props.inherited === null || props.inherited === undefined || props.inherited === '' ? 'not set' : String(props.inherited)))
+const placeholder = computed(() => (props.unset === 'unknown' ? 'inherited' : props.inherited === null || props.inherited === undefined || props.inherited === '' ? 'not set' : String(props.inherited)))
 
 const values = computed(() => {
   const input = props.option.input
@@ -36,7 +36,7 @@ const values = computed(() => {
 })
 const choices = computed(() => {
   const below = values.value.find((v) => v.value === String(props.inherited))?.label
-  const word = props.unset === 'default' ? 'Default' : 'Not set'
+  const word = props.unset === 'default' ? 'Default' : 'Inherited'
   return [{ value: '', label: below && props.unset !== 'unknown' ? `${word} (${below})` : word }, ...values.value]
 })
 </script>
