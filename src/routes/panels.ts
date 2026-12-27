@@ -85,6 +85,16 @@ const getPanel = createRoute({
  * router and path, so the /{id} routes cannot shadow it (Hono would otherwise
  * match "/by-name/<name>" as an id first).
  */
+/** A picture laid out as on the panel's screen (its size from its rotation), `width` pixels wide. */
+async function renderPreview(
+  ctx: Context,
+  panel: Panel,
+  picture: string | Uint8Array,
+  { options, w, target }: PreviewRequest,
+): Promise<Buffer | null> {
+  return ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, [panel.options, options], w, target)
+}
+
 export function panelByNameRoutes(ctx: Context) {
   const routes = createRouter<{ Variables: { panel: Panel } }>()
   const missing = { error: 'No such panel', issues: [] }
@@ -165,6 +175,27 @@ export function panelByNameRoutes(ctx: Context) {
   })
   routes.openapi(timelineByNameSkip, (c) => c.json(ctx.timeline.skip(c.var.panel), 200))
   routes.openapi(timelineByNameBack, (c) => c.json(ctx.timeline.back(c.var.panel), 200))
+
+  /** A stored picture's preview, for the panel called this name (the same route as /api/panels/{id}/preview/{fileId}). */
+  const previewByName = createRoute({
+    method: 'get',
+    path: '/{name}/preview/{fileId}',
+    summary: 'Preview a stored picture, by the panel’s name',
+    description: `The same preview as /api/panels/{id}/preview/{fileId}, for the panel called this name (ignoring case; an older name included). ${previewDescription}`,
+    tags: previewTags,
+    request: {
+      params: z.object({ name: z.string().min(1), fileId: z.string().min(1) }),
+      query: PreviewOptions,
+    },
+    responses: { 200: JPEG, 404: json(ErrorSchema, 'No such panel or picture'), 422: json(ErrorSchema, 'Invalid input') },
+  })
+  routes.openapi(previewByName, async (c) => {
+    const options = previewOptions(c.req.valid('query'))
+    if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
+    const preview = await renderPreview(ctx, c.var.panel, c.req.valid('param').fileId, options)
+    if (!preview) return c.json({ error: 'No such picture', issues: [] }, 404)
+    return c.body(new Uint8Array(preview), 200, PREVIEW_HEADERS)
+  })
   return routes
 }
 
@@ -407,9 +438,6 @@ type PanelEnv = { Variables: { panel: Panel } }
 
 export function panelsRoutes(ctx: Context) {
   const withStatus = (panel: Panel) => panelWithStatus(ctx.status, panel)
-  /** A picture laid out as on the panel's screen (its size from its rotation), `width` pixels wide. */
-  const previewOf = (panel: Panel, picture: string | Uint8Array, { options, w, target }: PreviewRequest) =>
-    ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, [panel.options, options], w, target)
   /** The panel as it is now (after a change), with its status. */
   const fresh = (id: string) => withStatus(ctx.panels.get(id)!)
 
@@ -514,7 +542,7 @@ export function panelsRoutes(ctx: Context) {
     .openapi(previewStored, async (c) => {
       const options = previewOptions(c.req.valid('query'))
       if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
-      const preview = await previewOf(c.var.panel, c.req.valid('param').fileId, options)
+      const preview = await renderPreview(ctx, c.var.panel, c.req.valid('param').fileId, options)
       if (!preview) return c.json({ error: 'No such picture', issues: [] }, 404)
       return c.body(new Uint8Array(preview), 200, PREVIEW_HEADERS)
     })
@@ -522,7 +550,7 @@ export function panelsRoutes(ctx: Context) {
       const { file, ...fields } = c.req.valid('form')
       const options = previewOptions(fields)
       if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
-      const preview = await previewOf(c.var.panel, new Uint8Array(await file.arrayBuffer()), options)
+      const preview = await renderPreview(ctx, c.var.panel, new Uint8Array(await file.arrayBuffer()), options)
       return c.body(new Uint8Array(preview!), 200, PREVIEW_HEADERS)
     })
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '../../../web/src/api'
+import { api, previewUrl } from '../../../web/src/api'
 
 // The timeline API is addressed by the frame's user-given name, never its id.
 describe('timeline API by name', () => {
@@ -49,5 +49,17 @@ describe('timeline API by name', () => {
       '/api/panels/by-name/Living%20room/timeline/back',
       expect.objectContaining({ method: 'POST' }),
     )
+  })
+})
+
+describe('picture URLs', () => {
+  it('encodes a frame name in the picture path, so a name with spaces loads', () => {
+    const url = previewUrl('The long-named living room frame', 'file1', {}, 640)
+    expect(url).toContain('/api/panels/The%20long-named%20living%20room%20frame/preview/file1')
+    expect(url).not.toContain('The long-named')
+  })
+
+  it('leaves a panel id as it is', () => {
+    expect(previewUrl('ea9a021b81', 'file1', {}, 640)).toContain('/api/panels/ea9a021b81/preview/file1')
   })
 })

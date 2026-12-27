@@ -198,7 +198,7 @@ function previewQuery(options: RenderOptions, width: number, target: PreviewTarg
 }
 
 /** Where a panel's pictures are served, or the playlists' (null), shown for no panel in particular. */
-const picturesOf = (panel: string | null) => (panel === null ? '/api/playlists' : `/api/panels/${panel}`)
+const picturesOf = (panel: string | null) => (panel === null ? '/api/playlists' : `/api/panels/${encodeURIComponent(panel)}`)
 
 /**
  * A stored picture (or a default one) as the screen shows it with `options`

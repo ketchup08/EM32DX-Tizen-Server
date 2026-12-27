@@ -319,4 +319,26 @@ describe('timeline under the lookup-by-name path', () => {
     expect(res.status).toBe(404)
     expect((await res.json()).error).toBe('No such panel')
   })
+
+  it('previews a stored picture by the panel’s name, as the id path does', async () => {
+    const { panel, ids } = await seed(['red', 'green'], [
+      { type: 'image', cron: '10 9 * * *', color: 'red' },
+      { type: 'image', cron: '10 11 * * *', color: 'green' },
+    ])
+    const base = `/api/panels/by-name/${encodeURIComponent(panel.name)}`
+
+    const ok = await app.request(`${base}/preview/${ids.red}?w=320&target=view`)
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('content-type')).toContain('image/jpeg')
+    const meta = await sharp(Buffer.from(await ok.arrayBuffer())).metadata()
+    expect(meta.width).toBe(320) // laid out at the requested width
+
+    // The same picture through the id path, and an unknown panel or picture 404s.
+    const byId = await app.request(`/api/panels/${panel.id}/preview/${ids.red}?w=320&target=view`)
+    expect(byId.status).toBe(200)
+    expect((await sharp(Buffer.from(await byId.arrayBuffer())).metadata()).width).toBe(320)
+    expect((await app.request(`${base}/preview/${ids.red}`)).status).toBe(200)
+    expect((await app.request('/api/panels/by-name/nothing-here/preview/' + ids.red)).status).toBe(404)
+    expect((await app.request(`${base}/preview/not-a-picture`)).status).toBe(404)
+  })
 })
