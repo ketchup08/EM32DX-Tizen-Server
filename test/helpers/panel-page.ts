@@ -106,6 +106,12 @@ export class PanelPage {
   /** The picture on the page, null before the first. */
   picture: string | null = null
   asleep = false
+  /** Putting a picture on the page throws. */
+  pageBroken = false
+  /** Requests are sent and never end, not even with a timeout. */
+  requestsHang = false
+  /** How long a report takes. */
+  reportMs = 100
 
   private page!: Page
   /** What came due while the panel slept: it runs at the wake. */
@@ -210,6 +216,8 @@ export class PanelPage {
     // The page has a picture and a note; a new picture takes the place of the old one.
     const parentNode = {
       replaceChild: (img: { src: string }) => {
+        if (this.pageBroken) throw new Error('the page is broken')
+        this.events.push(`draw ${img.src.replace('data:', '')}`)
         this.picture = img.src.replace('data:', '')
         elements.picture = Object.assign(img, { parentNode })
       },
@@ -297,6 +305,7 @@ export class PanelPage {
       onloadend?: () => void
       onprogress?: (e: { lengthComputable: boolean; loaded: number; total: number }) => void
       private url!: URL
+      private ends: (() => void)[] = []
 
       open(_method: string, url: string) {
         this.url = new URL(url, `${SERVER}/`)
@@ -304,9 +313,14 @@ export class PanelPage {
 
       setRequestHeader() {}
 
+      abort() {
+        for (const cancel of this.ends) cancel()
+      }
+
       send(body?: string) {
-        const end = (how: 'onload' | 'onerror' | 'ontimeout', ms: number) =>
-          panel.later(
+        const end = (how: 'onload' | 'onerror' | 'ontimeout', ms: number) => {
+          if (panel.requestsHang) return
+          const cancel = panel.later(
             page,
             () => {
               this[how]?.()
@@ -314,6 +328,8 @@ export class PanelPage {
             },
             ms,
           )
+          this.ends.push(cancel)
+        }
         const path = this.url.pathname
         const asks = path.endsWith('/panel/next')
         if (asks) {
@@ -337,12 +353,12 @@ export class PanelPage {
           panel.reports.push(report)
           const detail = report.data.file_id ?? report.data.message
           if (TOLD.includes(report.event)) panel.events.push(detail ? `${report.event} ${String(detail)}` : report.event)
-          return end('onload', 100)
+          return end('onload', panel.reportMs)
         }
         const file = /\/images\/(.+)\.jpg$/.exec(path)?.[1]
         if (!file) throw new Error(`an unexpected request: ${path}`)
         panel.events.push(`download ${file}`)
-        panel.later(page, () => this.onprogress?.({ lengthComputable: true, loaded: 500, total: 1000 }), panel.downloadMs / 2)
+        this.ends.push(panel.later(page, () => this.onprogress?.({ lengthComputable: true, loaded: 500, total: 1000 }), panel.downloadMs / 2))
         this.response = { file, size: 1000 }
         return end('onload', panel.downloadMs)
       }

@@ -53,7 +53,7 @@ describe('on battery', () => {
   it('draws, lets the refresh finish, sets the alarm and sleeps', async () => {
     const panel = onBattery(() => sleepUntil('A', at(18)))
     await panel.untilAsleep()
-    expect(panel.events).toEqual(['ask start', 'download A', 'shown A', 'displayed A', 'ask poll', 'sleep', 'goToSleep'])
+    expect(panel.events).toEqual(['ask start', 'download A', 'draw A', 'shown A', 'displayed A', 'ask poll', 'sleep', 'goToSleep'])
     expect(panel.picture).toBe('A')
     expect(panel.device.alarms).toEqual([at(18)])
     expect(panel.device.screenRefresh).toEqual({ hour: 18, minute: 0 })
@@ -63,7 +63,7 @@ describe('on battery', () => {
   it('does not sleep while the e-paper may still refresh, however late the picture came', async () => {
     const panel = new PanelPage({ answer: () => sleepUntil('A', at(18)), downloadMs: 4 * MIN })
     await panel.advance(4 * MIN + 85_000)
-    expect(panel.events).toEqual(['ask start', 'download A', 'shown A'])
+    expect(panel.events).toEqual(['ask start', 'download A', 'draw A', 'shown A'])
     await panel.untilAsleep()
     expect(panel.events).toContain('displayed A')
   })
@@ -152,15 +152,15 @@ describe('the picture', () => {
   })
 
   it('is drawn again when the server says so', async () => {
-    expect(await again((p) => (p.answer = () => sleepUntil('A', at(18), { redraw: true })))).toEqual(['ask start', 'download A', 'shown A'])
+    expect(await again((p) => (p.answer = () => sleepUntil('A', at(18), { redraw: true })))).toEqual(['ask start', 'download A', 'draw A', 'shown A'])
   })
 
   it('is drawn again when the screen was turned', async () => {
-    expect(await again((p) => (p.device.orientation = 'PORTRAIT'))).toEqual(['ask start', 'download A', 'shown A'])
+    expect(await again((p) => (p.device.orientation = 'PORTRAIT'))).toEqual(['ask start', 'download A', 'draw A', 'shown A'])
   })
 
   it('is drawn again by a new package, whose install drew over it', async () => {
-    expect(await again((p) => (p.build = '2.0.1'))).toEqual(['ask start', 'download A', 'shown A'])
+    expect(await again((p) => (p.build = '2.0.1'))).toEqual(['ask start', 'download A', 'draw A', 'shown A'])
   })
 })
 
@@ -270,13 +270,119 @@ describe('a reboot for a new package', () => {
     expect(panel.take()).toContain('ask retry')
   })
 
-  // A known bug (panel-app-proposals/02-bugs.md, 5): nothing is scheduled after rebootDevice(), so it never asks.
-  // Once it is fixed this test fails: make it a plain `it` then.
-  it.fails('that did not happen: asks again after 5 minutes', async () => {
+  it('that did not happen: asks again after 5 minutes', async () => {
     const panel = await rebooting()
     panel.take()
     await panel.advance(HOUR)
     expect(panel.take()).toContain('ask retry')
+  })
+})
+
+describe('one thing at a time', () => {
+  it('drops a picture still downloading when another one is wanted', async () => {
+    const panel = new PanelPage({ answer: () => stay('A'), charger: true, downloadMs: 20_000 })
+    await panel.advance(10_000)
+    panel.answer = () => stay('B')
+    await panel.press()
+    await panel.advance(MIN)
+    expect(panel.events.filter((e) => /^(download|draw)/.test(e))).toEqual(['download A', 'download B', 'draw B'])
+  })
+
+  it('goes on with the download when the same picture is wanted again', async () => {
+    const panel = new PanelPage({ answer: () => stay('A'), charger: true, downloadMs: 20_000 })
+    await panel.advance(10_000)
+    await panel.press()
+    await panel.advance(11_000)
+    expect(panel.events).toEqual(['ask start', 'download A', 'key', 'ask poll', 'draw A', 'shown A'])
+    await panel.advance(10_000)
+    expect(asks(panel.events)).toHaveLength(3)
+  })
+
+  it('never draws while the e-paper refreshes, and then the picture wanted by that time', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(10_000)
+    panel.answer = () => stay('B')
+    await panel.advance(20_000)
+    panel.answer = () => stay('C')
+    await panel.advance(4 * MIN)
+    expect(panel.events.filter((e) => /^(draw|displayed)/.test(e))).toEqual(['draw A', 'displayed A', 'draw C', 'displayed C'])
+  })
+
+  it('stays up for the “next” button pressed as it goes to sleep', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18), { deep: true }))
+    panel.reportMs = 5_000
+    for (let s = 0; s < 300 && !panel.events.includes('sleep'); s++) await panel.advance(1_000)
+    expect(panel.device.standby).toBe('OFF')
+    panel.take()
+    panel.answer = () => sleepUntil('B', at(18), { deep: true })
+    await panel.press()
+    await panel.advance(6_000)
+    expect(panel.device).toMatchObject({ standby: 'ON', autoSleep: 20 })
+    await panel.untilAsleep()
+    expect(panel.take()).toEqual(['key', 'ask poll', 'download B', 'draw B', 'shown B', 'displayed B', 'ask poll', 'sleep', 'goToSleep'])
+    expect(panel.device).toMatchObject({ standby: 'OFF', alarms: [at(18)] })
+  })
+
+  it('asks once for several presses, and after a question already on its way', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    panel.answer = () => ({ ...stay('A'), action: 'wait', waitS: 60, why: 'download' })
+    await panel.advance(11_000)
+    panel.take()
+    await panel.press()
+    await panel.advance(1_000)
+    await panel.press()
+    await panel.advance(10_000)
+    expect(panel.take()).toEqual(['key', 'key', 'ask poll'])
+  })
+})
+
+describe('goes on', () => {
+  it('when putting the picture on the page fails', async () => {
+    const panel = onCharger(() => stay('A'))
+    panel.pageBroken = true
+    await panel.advance(MIN)
+    expect(panel.reported('error')[0]).toMatchObject({ message: 'image was not drawn: Error: the page is broken' })
+    panel.pageBroken = false
+    await panel.advance(MIN)
+    expect(panel.picture).toBe('A')
+  })
+
+  it('and still sleeps on battery then', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18)))
+    panel.pageBroken = true
+    await panel.untilAsleep()
+    expect(panel.device.alarms).toEqual([at(18)])
+  })
+
+  it('when a request never ends', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    panel.requestsHang = true
+    await panel.advance(MIN)
+    panel.requestsHang = false
+    panel.take()
+    await panel.advance(3 * MIN)
+    expect(panel.take().slice(0, 3)).toEqual(['error a question never ended', 'ask retry', 'ask poll'])
+  })
+
+  it('when a download never ends', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    panel.answer = () => stay('B')
+    panel.downloadMs = 24 * HOUR
+    await panel.advance(MIN)
+    panel.downloadMs = 5_000
+    await panel.advance(7 * MIN)
+    expect(panel.events).toContain('error a picture was never drawn')
+    expect(panel.picture).toBe('B')
+  })
+
+  it('without calling a quiet but working app stuck', async () => {
+    for (const panel of [onCharger(() => stay('A')), onBattery(() => sleepUntil('A', at(23))), new PanelPage({ answer: () => sleepUntil('A', at(23)), apis: false })]) {
+      await panel.advance(HOUR)
+      expect(panel.reported('error')).toEqual([])
+    }
   })
 })
 

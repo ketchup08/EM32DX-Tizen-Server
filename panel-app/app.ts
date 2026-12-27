@@ -183,6 +183,16 @@ interface Saved {
   players: string;
 }
 
+/** A picture on its way to the page. */
+interface Drawing {
+  fileId: string;
+  /** The screen's orientation it is for. */
+  drawFor: string;
+  since: number;
+  request?: XMLHttpRequest;
+  done: (drawn: boolean) => void;
+}
+
 /** The reports the server only logs or shows; the ones it acts on are the protocol's (KnownEvent). */
 type LogEvent =
   | "alarm" | "auto-sleep" | "battery" | "displayed" | "error" | "key" | "launch" | "probe" | "progress"
@@ -262,6 +272,10 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
   // a picture sent right after a status check: silent until the button).
   // Ask again instead of waiting for a wake that already happened.
   const STILL_UP_MS = 4 * 60000;
+  // A picture neither drawn nor failed this long after its download began.
+  const DRAW_STUCK_MS = DOWNLOAD_TIMEOUT_MS + 60000;
+  // Asked this long after the "next" button was reported.
+  const KEY_ASK_MS = 3000;
 
   const ep = (typeof webapis !== "undefined" && webapis.epaper) ? webapis.epaper : null;
   let busy = false;
@@ -277,6 +291,11 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
   let displayStartedAt = 0;
   let displayTimer: ReturnType<typeof setTimeout> | null = null;
   let displayToken = 0;
+  // The picture being downloaded and put on the page; a newer one takes its
+  // place, and then this one is dropped.
+  let drawing: Drawing | null = null;
+  let keysWaiting = 0;  // "next" pressed and not asked about yet
+  let goingToSleep = false;  // the sleep is reported, goToSleep() comes next
   let plannedAt = 0;  // when the answer with the sleep plan came
   const loadedAt = Date.now();
   let wifiAt = 0;
@@ -360,6 +379,24 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
   window.onerror = function (msg, src, line) {
     report("error", { message: String(msg), src: src, line: line });
   };
+  // An exception in a promise's callback does not reach onerror.
+  window.addEventListener("unhandledrejection", function (e) {
+    report("error", { message: "unhandled rejection: " + String(e.reason) });
+  });
+
+  // The app's next step, in place of the one waiting: there is only one.
+  function schedule(fn: () => void, ms: number) {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      timer = undefined;
+      fn();
+    }, ms);
+  }
+
+  function unschedule() {
+    clearTimeout(timer);
+    timer = undefined;
+  }
 
   function getJson<T>(url: string, ok: (data: T) => void, fail: (why: string) => void) {
     const x = new XMLHttpRequest();
@@ -545,8 +582,7 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
     // Going down to install: no question, so no sleep either.
     const left = rebooting ? rebooting + REBOOT_WAIT_MS - Date.now() : 0;
     if (left > 0) {
-      clearTimeout(timer);
-      timer = setTimeout(function () { ask("retry"); }, left);
+      schedule(function () { ask("retry"); }, left);
       return;
     }
     rebooting = 0;
@@ -555,7 +591,7 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
     if (busy) return;
     busy = true;
     busySince = Date.now();
-    clearTimeout(timer);
+    unschedule();
     if (reason !== "poll" && reason !== "retry") wifiBack();
     if ((reason !== "poll" && reason !== "retry") || Date.now() - wifiAt > WIFI_EVERY_MS) wifi();
     const q = "reason=" + reason + "&build=" + encodeURIComponent(BUILD) +
@@ -610,8 +646,7 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
     saved("failures", failures);
     if (!shown) note("The panel cannot reach the server " + SERVER);
     if (plugged()) {
-      clearTimeout(timer);
-      timer = setTimeout(function () { ask("retry"); }, Math.min(failures, OFFLINE_RETRIES) * 60000);
+      schedule(function () { ask("retry"); }, Math.min(failures, OFFLINE_RETRIES) * 60000);
       return;
     }
     const minutes = Math.min(15 * Math.pow(2, failures - 1), 360);
@@ -633,11 +668,12 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
     }
     if (answer.action === "reboot") return reboot();
     // The e-paper is busy with the last picture: don't start another refresh
-    // (or sleep on top of it) until its guard is over.
+    // (or sleep on top of it) until its guard is over. Then ask again: this
+    // answer may be out of date by that time, and drawing its picture would
+    // keep the right one waiting for another refresh.
     if (displaying) {
-      clearTimeout(timer);
       const wait = Math.max(0, displayStartedAt + DISPLAY_MS - Date.now());
-      timer = setTimeout(function () { act(answer); }, wait);
+      schedule(function () { ask("poll"); }, wait);
       return;
     }
     // On the charger: spare alarms, so that unplugged (it sleeps at once,
@@ -661,13 +697,13 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
           offline("still waiting for a change");
           return;
         }
-        timer = setTimeout(function () {
+        schedule(function () {
           ask(answer.action === "wait" ? "retry" : "poll");
         }, answer.wait_s * 1000);
         return;
       }
       waits = 0;
-      timer = setTimeout(function () {
+      schedule(function () {
         sleep(answer.wake_ms, answer.standby, "plan", answer.wakes_ms);
       }, 2000);
     });
@@ -676,7 +712,7 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
   // The whole picture is downloaded before it goes on the page: an <img>
   // loading while the e-paper refreshes was 4-10x slower (E16). The server
   // hears how far it is, for the progress bar in the iOS app.
-  function download(src: string, fileId: string, ok: (blob: Blob) => void, fail: (why: string) => void) {
+  function download(src: string, fileId: string, ok: (blob: Blob) => void, fail: (why: string) => void): XMLHttpRequest {
     const x = new XMLHttpRequest();
     let told = 0;
     x.open("GET", src, true);
@@ -695,6 +731,7 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
     x.onerror = function () { fail("network"); };
     x.ontimeout = function () { fail("timeout"); };
     x.send();
+    return x;
   }
 
   // The e-paper refresh has no completion callback: the app tracks it and
@@ -724,11 +761,37 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
     displayTimer = null;
   }
 
+  function cancelDraw() {
+    const old = drawing;
+    drawing = null;
+    if (old && old.request) old.request.abort();
+  }
+
+  // Calls `done` once the picture is on the page, or cannot be; not when a
+  // newer draw() took its place, which then goes on instead. Two pictures
+  // side by side would refresh the e-paper twice at once.
   function draw(answer: NextAnswer, done: (drawn: boolean) => void) {
     const drawFor = orientation();
+    if (drawing && drawing.fileId === answer.file_id && drawing.drawFor === drawFor) {
+      drawing.done = done;  // on its way already
+      return;
+    }
+    cancelDraw();
     if (!answer.image || (answer.file_id === shown && drawFor === shownFor)) return done(false);
     const started = Date.now();
-    download(answer.image, answer.file_id, function (blob) {
+    const job: Drawing = { fileId: answer.file_id, drawFor: drawFor, since: started, done: done };
+    drawing = job;
+    const finish = function (drawn: boolean) {
+      if (drawing !== job) return;
+      drawing = null;
+      job.done(drawn);
+    };
+    const failed = function (why: string) {
+      if (drawing !== job) return;
+      report("error", { message: why, image: answer.image });
+      finish(false);
+    };
+    job.request = download(answer.image, answer.file_id, function (blob) {
       // blob: URLs do not load from the app's file:// origin (E16): the
       // picture goes on the page as a data URL, decoded first and set once.
       const reader = new FileReader();
@@ -736,6 +799,7 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
         const src = reader.result as string;  // readAsDataURL
         const img = new Image();
         const put = function () {
+          if (drawing !== job) return;
           // With base_screen_resolution "always" the page is 2560x1440 and
           // the panel's picture is shown pixel for pixel (E16). A package
           // without it has a 1920x1080 page: the picture is scaled to fit.
@@ -768,29 +832,29 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
           });
           // The picture is on the page; the e-paper refresh is the next step.
           startDisplay(answer.file_id, answer.title);
-          done(true);
         };
-        const failed = function () {
-          report("error", { message: "image did not decode", image: answer.image });
-          done(false);
+        // An exception must not end here: the app's next step hangs on it.
+        const tryPut = function () {
+          try {
+            put();
+          } catch (e) {
+            failed("image was not drawn: " + String(e));
+            return;
+          }
+          finish(true);
         };
+        const undecoded = function () { failed("image did not decode"); };
         img.src = src;
         if (img.decode) {
-          img.decode().then(put, failed);
+          img.decode().then(tryPut, undecoded);
         } else {
-          img.onload = put;
-          img.onerror = failed;
+          img.onload = tryPut;
+          img.onerror = undecoded;
         }
       };
-      reader.onerror = function () {
-        report("error", { message: "image could not be read", image: answer.image });
-        done(false);
-      };
+      reader.onerror = function () { failed("image could not be read"); };
       reader.readAsDataURL(blob);
-    }, function (why) {
-      report("error", { message: "image did not load: " + why, image: answer.image });
-      done(false);
-    });
+    }, function (why) { failed("image did not load: " + why); });
   }
 
   // The panel's alarm, in its local time. Alarms add up and cannot be
@@ -897,30 +961,34 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
   // The panel takes a while to go down after rebootDevice() and the page
   // runs on: a question timing out then put it to sleep instead, with no
   // alarm, on the charger (2026-11-04 18:59, white until the button).
+  // Still up after REBOOT_WAIT_MS, it did not go down: ask again.
   function reboot() {
     stopDisplay();
+    cancelDraw();
     const sc = (typeof webapis !== "undefined" && webapis.systemcontrol) ? webapis.systemcontrol : null;
     saved("screen", null);  // the boot and the install draw over it
-    clearTimeout(timer);
+    unschedule();
     rebooting = Date.now();
     report("reboot", {}, function () {
       const r = sc ? call(function () { return sc.rebootDevice(); }) : { ok: false, error: "no systemcontrol" };
       if (!r.ok) {
         rebooting = 0;
         report("error", { message: "rebootDevice failed", detail: r.error });
-        timer = setTimeout(function () { ask("retry"); }, 60000);
+        schedule(function () { ask("retry"); }, 60000);
+        return;
       }
+      schedule(function () { ask("retry"); }, REBOOT_WAIT_MS);
     });
   }
 
   // Show, let the refresh finish, set the alarm, sleep: in this order.
   function sleep(wakeMs: number | undefined, standby: NextAnswer["standby"] | null, why: string, more?: number[]) {
+    if (busy || keysWaiting) return;  // a question is on its way: its answer decides
     // Wait for the e-paper refresh this picture started, not just the last
     // screen change: the sleep must not cut the refresh (E16).
     const settle = Math.max(drawnAt + SETTLE_MS, displayStartedAt + DISPLAY_MS, loadedAt + START_SETTLE_MS) - Date.now();
     if (settle > 0) {
-      clearTimeout(timer);
-      timer = setTimeout(function () { sleep(wakeMs, standby, why, more); }, settle);
+      schedule(function () { sleep(wakeMs, standby, why, more); }, settle);
       return;
     }
     if (why === "plan" && Date.now() - plannedAt > PLAN_FRESH_MS) {
@@ -964,10 +1032,15 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
       // the picture (2026-11-05, white all night).
       if (standby === "OFF" && wakeMs) r.launch = launchAlarms([more && more.length ? more[more.length - 1] : wakeMs]);
     }
+    goingToSleep = true;
     report("sleep", r, function () {
+      goingToSleep = false;
+      // "next" was pressed while the report was on its way (up to 10 s): stay
+      // up for it, with the Wi-Fi and the auto sleep as they were.
+      if (busy || keysWaiting) return wifiBack();
       last = Date.now();
-      if (!ep) return;
       sleptAt = Date.now();
+      if (!ep) return;
       const s = call(function () { return ep.goToSleep(); });
       if (!s.ok) report("error", { message: "goToSleep failed", detail: s.error });
     });
@@ -977,15 +1050,27 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
     const now = Date.now();
     gap = now - last;
     last = now;
+    let stuck = "", since = last;
     if (busy && now - busySince > STUCK_MS) {
-      report("error", { message: "a question never ended", since: new Date(busySince).toString() });
+      stuck = "a question never ended";
+      since = busySince;
       busy = false;
+    } else if (drawing && now - drawing.since > DRAW_STUCK_MS) {
+      stuck = "a picture was never drawn";
+      since = drawing.since;
+      cancelDraw();
+    } else if (!busy && !drawing && !timer && !keysWaiting && !goingToSleep && !rebooting && !sleptAt) {
+      // Every step has to lead to the next one: whatever broke, go on.
+      stuck = "nothing was going on";
     }
+    if (stuck) report("error", { message: stuck, since: new Date(since).toString() });
     if (gap > ASLEEP_GAP_MS) {
       const alarm = ep ? call(function () { return ep.isScheduledPlayBootReason(); }) : null;
       ask(alarm && alarm.ok && Number(alarm.value) === 1 ? "wake" : "resume");
     } else if (sleptAt && now - sleptAt > STILL_UP_MS) {
       ask("up");
+    } else if (stuck) {
+      ask("retry");
     }
   }
 
@@ -1208,12 +1293,23 @@ type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
   // first (2026-11-04), to see whether they reach the page at all.
   // The "next" button comes as ArrowRight (E18): the server shows the next
   // work, and the app asks for it at once instead of at its next poll.
+  // Asked once for presses in a row, and after a question already on its
+  // way, whose answer may be from before the press.
+  function askForKeys() {
+    if (busy) {
+      setTimeout(askForKeys, 1000);
+      return;
+    }
+    if (--keysWaiting === 0) ask("poll");
+  }
+
   let keysTold = 0;
   function onKey(e: KeyboardEvent) {
     const next = e.type === "keydown" && (e.key === "ArrowRight" || e.keyCode === 39);
     if (next) {
+      keysWaiting++;
       report("key", { type: e.type, key: e.key, key_code: e.keyCode }, function () {
-        setTimeout(function () { ask("poll"); }, 3000);
+        setTimeout(askForKeys, KEY_ASK_MS);
       });
       return;
     }
