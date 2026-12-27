@@ -3,7 +3,8 @@ import sharp from 'sharp'
 import { z } from 'zod'
 import { clamp01, oklab, oklabToLinear, type Rgb } from '../colour.js'
 import { option } from '../options.js'
-import { task, type Window } from '../pipeline.js'
+import { type Image, task, type Window } from '../pipeline.js'
+import { gaussianBlur } from './sharpen.js'
 import { PIXEL_PITCH_MM } from './mat.js'
 
 export const CAPTION_CORNERS = ['bottom-right', 'bottom-left', 'top-right', 'top-left'] as const
@@ -14,14 +15,19 @@ const FONT_FILE = createRequire(import.meta.url).resolve('dejavu-fonts-ttf/ttf/D
 const FONT = 'DejaVu Sans'
 /** The distance to the picture's edges, as a share of the text's size. */
 const INSET = 1
-/** Backgrounds lighter than this (OKLab lightness) get darker text, others lighter: more than halfway, as the panel's inks show mid-tones darker than the file has them. */
-const LIGHT = 0.7
+/** How far round a pixel of the text the picture counts for it, as a share of the text's size: about a letter. Less, and fine texture breaks the letters up. */
+const NEAR = 0.25
+/** Where the picture round it is lighter than this (OKLab lightness) the text is darker, elsewhere lighter: a bit over half, as the panel's inks show mid-tones darker than the file has them. */
+const LIGHT = 0.6
+/** Where the lightness round the text varies (standard deviation, `spread` or more), the text is this much stronger: at the default strength, black or white. */
+const BUSY = { spread: 0.2, boost: 0.45 }
 
 /**
  * A small line of text in a corner of the picture, as prints have their
- * copyright notice. Drawn with the picture's own pixels, darkened in a light
- * corner and lightened in a dark one by `strength`, so it is there to be
- * found, not to catch the eye. On the picture itself, not the mat, and after
+ * copyright notice. Drawn in the picture's own colours, darkened where
+ * it is light and lightened where it is dark by `strength`, so it is there to
+ * be found, not to catch the eye. Each pixel goes by the picture close round
+ * it: a text over light and dark parts changes with them, even in a letter. On the picture itself, not the mat, and after
  * the grading and the shadow, which would change its contrast; in the panel's
  * copy without soft edges, which its dithering would lose. Nothing without a
  * text.
@@ -93,19 +99,22 @@ export const caption = task({
     box.x = side === 'left' ? inset : picture.width - inset - box.w
     box.y = vertical === 'top' ? inset : picture.height - inset - box.h
 
-    // Toward black or white in OKLab, evenly to the eye; one way for the whole text, so it reads as one.
-    const goal = lightness(picture.data, picture.width, box) > LIGHT ? 0 : 1
-    const lab: Rgb = [0, 0, 0]
+    // The picture close round each pixel of the text: its mean colour in OKLab, and how much its lightness varies.
+    const near = surroundings(picture, { x: box.x - inset, y: box.y - inset, w: box.w + 2 * inset, h: box.h + 2 * inset }, size * NEAR)
     const rgb: Rgb = [0, 0, 0]
     for (let y = 0; y < box.h; y++) {
       for (let x = 0; x < box.w; x++) {
         const cover = ink.data[y * ink.info.width + x]! / 255
-        const share = ((render.target === 'panel' ? Math.round(cover) : cover) * values.strength) / 100
-        if (!share) continue
+        const drawn = render.target === 'panel' ? Math.round(cover) : cover
+        if (!drawn) continue
+        const p = (y + inset) * (box.w + 2 * inset) + x + inset
+        const l = near.l[p]!
+        const goal = l > LIGHT ? 0 : 1
+        const busy = clamp01(near.spread[p]! / BUSY.spread)
+        const share = Math.min(1, (values.strength / 100) * (1 + BUSY.boost * busy))
+        oklabToLinear(l + (goal - l) * share, near.a[p]! * (1 - share), near.b[p]! * (1 - share), rgb)
         const at = ((box.y + y) * picture.width + box.x + x) * 3
-        oklab(picture.data[at]!, picture.data[at + 1]!, picture.data[at + 2]!, lab)
-        oklabToLinear(lab[0] + (goal - lab[0]) * share, lab[1] * (1 - share), lab[2] * (1 - share), rgb)
-        for (let c = 0; c < 3; c++) picture.data[at + c] = clamp01(rgb[c]!)
+        for (let c = 0; c < 3; c++) picture.data[at + c] = picture.data[at + c]! * (1 - drawn) + clamp01(rgb[c]!) * drawn
       }
     }
   },
@@ -117,15 +126,24 @@ const printable = (text: string): string => text.replace(/[^\P{C}\n]/gu, '').tri
 /** sharp reads its text as Pango markup. */
 const escapeMarkup = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-/** The mean OKLab lightness of a part of the picture. */
-function lightness(data: Float32Array, width: number, { x, y, w, h }: Window): number {
+/** The picture's mean OKLab colour round each pixel of `area` (within `sigma` pixels or so), and the standard deviation of its lightness there. */
+function surroundings(picture: Image, area: Window, sigma: number): Record<'l' | 'a' | 'b' | 'spread', Float32Array> {
+  const n = area.w * area.h
+  const [l, a, b, l2] = [new Float32Array(n), new Float32Array(n), new Float32Array(n), new Float32Array(n)]
   const lab: Rgb = [0, 0, 0]
-  let sum = 0
-  for (let j = y; j < y + h; j++) {
-    for (let i = x; i < x + w; i++) {
-      const at = (j * width + i) * 3
-      sum += oklab(data[at]!, data[at + 1]!, data[at + 2]!, lab)[0]
+  for (let y = 0; y < area.h; y++) {
+    for (let x = 0; x < area.w; x++) {
+      const at = ((area.y + y) * picture.width + area.x + x) * 3
+      const p = y * area.w + x
+      oklab(picture.data[at]!, picture.data[at + 1]!, picture.data[at + 2]!, lab)
+      l[p] = lab[0]
+      a[p] = lab[1]
+      b[p] = lab[2]
+      l2[p] = lab[0] ** 2
     }
   }
-  return sum / (w * h)
+  const mean = (channel: Float32Array) => gaussianBlur(channel, area.w, area.h, sigma)
+  const near = { l: mean(l), a: mean(a), b: mean(b), spread: mean(l2) }
+  for (let p = 0; p < n; p++) near.spread[p] = Math.sqrt(Math.max(0, near.spread[p]! - near.l[p]! ** 2))
+  return near
 }

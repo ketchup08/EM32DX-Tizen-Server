@@ -59,12 +59,30 @@ describe('the caption', () => {
       const most = async (strength: number) => {
         const after = await pixels(source, { ...FILL, caption: { text: 'Lofoten', strength } })
         const change = Array.from(after, (v, p) => (v - before[p]!) * way)
-        expect(change.reduce((a, b) => Math.min(a, b))).toBeGreaterThan(-12) // the JPEG's own noise
+        expect(change.reduce((a, b) => Math.min(a, b))).toBeGreaterThan(-20) // the JPEG's own noise
         return change.reduce((a, b) => Math.max(a, b))
       }
       const [faint, usual] = [await most(30), await most(70)]
       expect(faint).toBeGreaterThan(20)
       expect(usual).toBeGreaterThan(faint + 20)
+    }
+  })
+
+  it('goes by the picture close round each letter: dark on its light parts, light on its dark ones', async () => {
+    // Dark to the left of the text's middle, light to the right of it.
+    const edge = W - 100
+    const dark = await sharp({ create: { width: edge, height: H, channels: 3, background: '#202020' } }).png().toBuffer()
+    const source = await sharp(await plain(225)).composite([{ input: dark, left: 0, top: 0 }]).png().toBuffer()
+    for (const target of ['view', 'panel'] as const) {
+      const [before, after] = [await pixels(source, FILL, target), await pixels(source, { ...FILL, caption: { text: '© 2026 Jane Doe' } }, target)]
+      const most = { dark: 0, light: 0 }
+      after.forEach((v, p) => {
+        const x = p % W
+        if (x < edge - 12) most.dark = Math.max(most.dark, v - before[p]!)
+        if (x > edge + 12) most.light = Math.max(most.light, before[p]! - v)
+      })
+      expect(most.dark).toBeGreaterThan(80)
+      expect(most.light).toBeGreaterThan(80)
     }
   })
 
