@@ -9,3 +9,8 @@ export function call<T>(fn: () => T): Result<T> {
     return { ok: false, error: String(e) };
   }
 }
+
+// Why something failed: Tizen's errors carry a message, others are text.
+export function reason(error?: { message?: string }): string {
+  return String(error && error.message ? error.message : error);
+}

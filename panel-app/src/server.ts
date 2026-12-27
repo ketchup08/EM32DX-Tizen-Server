@@ -53,7 +53,7 @@ export function getJson<T>(url: string, ok: (data: T) => void, fail: (why: strin
 
 // The whole picture is downloaded before it goes on the page: an <img>
 // loading while the e-paper refreshes was 4-10x slower (E16). The server
-// hears how far it is, for the progress bar in the iOS app.
+// hears how far it is, for the progress bar in the web UI.
 export function download(src: string, fileId: string, ok: (blob: Blob) => void, fail: (why: string) => void): XMLHttpRequest {
   const x = new XMLHttpRequest();
   let told = 0;

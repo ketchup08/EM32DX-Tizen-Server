@@ -5,14 +5,14 @@ import { call, type Result } from "./result.js";
 // Woken by an alarm with nothing new, the panel is left alone and goes
 // back to sleep after this much idleness (20 minutes as set by hand).
 // 5 minutes until 2026-11-05: an empty check cost ~1% of the battery
-// (Mateusz: "sprawdzenie bez zmiany obrazu teraz sporo kosztuje"). Not
+// ("a check without a new picture costs quite a lot now"). Not
 // shorter: at a wake that needs it the app starts up to ~90 s after the
 // panel (Tizen's alarm, 22:20 that evening), and has to beat this. A
 // panel refusing it keeps the old value. Samsung documents only OFF, 3MIN,
 // 5MIN, 10MIN, 20MIN, 30MIN, 60MIN: "2MIN" threw TypeMismatchError
 // (2026-11-05 23:02), and this panel (firmware 1130.7) refused "3MIN" too
-// with UnknownError (23:48). Tried again twice per sleep (Mateusz
-// 2026-11-06: maybe a passing fault): not passing, both panels refused it
+// with UnknownError (23:48). Tried again twice per sleep (from
+// 2026-11-06, maybe a passing fault): not passing, both panels refused it
 // at every sleep (40 of 40, 2026-12-18 to 12-20), so 5 minutes it is.
 const AUTO_SLEEP = "5MIN";
 const AUTO_SLEEP_TRIES = 2;
@@ -94,10 +94,9 @@ export function shortAutoSleep() {
 // Samsung's daily screen refresh (03:00 out of the box) wakes the panel
 // on its own, also from a sleep with the Wi-Fi off (2026-10-31: up for
 // 5 minutes at 03:00 before a 07:00 alarm). Moved to the time of a wake
-// that happens anyway: the last alarm of the sleep, where the app runs.
-// Not a check with nothing new before it: that one is meant to go back to
-// sleep untouched, and a sleep mid-refresh left the screen a flat yellow
-// (2026-11-05 21:00, the refresh moved to an empty check).
+// that happens anyway, the alarm of the sleep, where the app runs and waits
+// for the refresh: a sleep in the middle of it left the screen a flat yellow
+// (2026-11-05 21:00).
 export function refreshAt(ms: number): Result<void> | null {
   const d = new Date(ms);
   const now = call(function () { return ep!.getScreenRefreshTime(); });

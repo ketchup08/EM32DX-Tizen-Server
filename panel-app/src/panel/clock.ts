@@ -2,6 +2,7 @@ import type { ReportData } from "../server.js";
 import { saved } from "../storage.js";
 import { apis } from "./apis.js";
 import { call, type Result } from "./result.js";
+import { panelTime } from "./time.js";
 
 // How far the panel's own clock (webapis.timer, the one its alarms run
 // on) is from the page's. 2026-11-04 (E18): it said 2024-01-01 09:20
@@ -36,12 +37,7 @@ export function setClock(): ReportData<"clock"> | null {
   if (!before || Date.now() - (saved("clockSetAt") || 0) < CLOCK_SET_EVERY_MS) return null;
   saved("clockSetAt", Date.now());
   const d = new Date();
-  const r = call(function () {
-    return t.setCurrentTime!({
-      year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(),
-      hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds()
-    });
-  }) as Result<void> & ReportData<"clock">;
+  const r = call(function () { return t.setCurrentTime!(panelTime(d)); }) as Result<void> & ReportData<"clock">;
   const after = panelShift();
   r.before_s = Math.round(before / 1000);
   r.after_s = Math.round(after / 1000);

@@ -12,8 +12,8 @@ export function note(text: string) {
 
 // The package's launch screen (config.xml, ready_when "custom") covers the
 // page until this: called once the page has something to show, so the
-// panel draws the new picture without a launch screen before it (PLAN
-// 2.6r). A no-op without a launch screen and in older packages.
+// panel draws the new picture without a launch screen before
+// it. A no-op without a launch screen and in older packages.
 let revealed = false;
 function reveal() {
   if (revealed) return;

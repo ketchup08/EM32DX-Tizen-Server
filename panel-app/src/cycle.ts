@@ -4,7 +4,7 @@ import { BUILD, CODE, SERVER } from "./config.js";
 import { isDue } from "./diagnostics/once.js";
 import { probe } from "./diagnostics/probe.js";
 import { drawnAt, note } from "./page.js";
-import { type AlarmResult, arm, forgetAlarms, launchAlarms, spare } from "./panel/alarms.js";
+import { type AlarmResult, arm, forgetAlarms, launchAlarm, spare } from "./panel/alarms.js";
 import { ep } from "./panel/apis.js";
 import { setClock } from "./panel/clock.js";
 import { orientation } from "./panel/orientation.js";
@@ -122,7 +122,7 @@ function attempt(url: string, n: number) {
 // charger the app never sleeps: it stays up and asks again in a minute or
 // so. A server restarted for an update is away ~50 s, and a sleep then
 // left the frame down with no alarm that rang (2026-11-03, 22:56: silent
-// until the button, "Na baterii, bez Wi-Fi" on the phone).
+// until the button).
 function offline(why: string) {
   const failures = (saved("failures") || 0) + 1;
   saved("failures", failures);
@@ -159,14 +159,13 @@ function act(answer: NextAnswer) {
     return;
   }
   // On the charger: spare alarms, so that unplugged (it sleeps at once,
-  // without the Wi-Fi) the frame wakes by itself (panel_app.py).
+  // without the Wi-Fi) the frame wakes by itself.
   if (answer.action === "stay" && ep && answer.wake_ms) {
     clockRight();
     const set = spare([answer.wake_ms].concat(answer.wakes_ms || []));
     if (set.length) report("alarm", { spare: set });
   }
-  // The probe only on the charger: "stay" is also a frame kept awake
-  // from the iOS app on battery.
+  // The probe only on the charger, by what the panel says itself.
   if (answer.action === "stay" && charging() && isDue("probed")) setTimeout(probe, 5000);
   // Started over MDC by the server: the launcher's install screen drew
   // over the picture this page remembers (2026-11-04, white after an
@@ -187,7 +186,7 @@ function act(answer: NextAnswer) {
     }
     waits = 0;
     schedule(function () {
-      sleep(answer.wake_ms, answer.standby, "plan", answer.wakes_ms);
+      sleep(answer.wake_ms, answer.standby, "plan");
     }, 2000);
   });
 }
@@ -217,13 +216,13 @@ function reboot() {
 }
 
 // Show, let the refresh finish, set the alarm, sleep: in this order.
-function sleep(wakeMs: number | undefined, standby: NextAnswer["standby"] | null, why: string, more?: number[]) {
+function sleep(wakeMs: number | undefined, standby: NextAnswer["standby"] | null, why: string) {
   if (busy || keysWaiting) return;  // a question is on its way: its answer decides
   // Wait for the e-paper refresh this picture started, not just the last
   // screen change: the sleep must not cut the refresh (E16).
   const settle = Math.max(drawnAt + SETTLE_MS, displayStartedAt + DISPLAY_MS, loadedAt + START_SETTLE_MS) - Date.now();
   if (settle > 0) {
-    schedule(function () { sleep(wakeMs, standby, why, more); }, settle);
+    schedule(function () { sleep(wakeMs, standby, why); }, settle);
     return;
   }
   if (why === "plan" && Date.now() - plannedAt > PLAN_FRESH_MS) {
@@ -243,28 +242,14 @@ function sleep(wakeMs: number | undefined, standby: NextAnswer["standby"] | null
     if (wakeMs) {
       clockRight();
       r.alarm = arm(wakeMs);
-      const refreshFor = more && more.length ? more[more.length - 1] : wakeMs;
-      r.refresh = refreshAt(refreshFor);
-      // The server puts an empty check to sleep over MDC only when it
-      // knows no refresh rides on it.
-      r.refreshFor = refreshFor;
+      r.refresh = refreshAt(wakeMs);
+      // The server tells a wake for the refresh from one by the alarm.
+      r.refreshFor = wakeMs;
     }
-    if (more && more.length) {
-      r.more = more.map(function (ms) {
-        const a = arm(ms);
-        return a.ok ? new Date(ms).toTimeString().slice(0, 5) : a.error;
-      });
-      r.shift_s = r.alarm && r.alarm.shift_s;
-    }
-    // An alarm the server does not start the app for (a check with
-    // nothing new, one set before a rest) boots the panel cold: it goes
+    // An alarm boots the panel cold. Should the app not start then, it goes
     // back to sleep by itself, sooner than after its usual 20 minutes.
     if (standby === "OFF") r.autoSleep = shortAutoSleep();
-    // Tizen's alarm starts the app only at the last one, which the server
-    // would start it for anyway: at a check with nothing new the panel has
-    // to go back to sleep untouched, a start there draws a white page over
-    // the picture (2026-11-05, white all night).
-    if (standby === "OFF" && wakeMs) r.launch = launchAlarms([more && more.length ? more[more.length - 1] : wakeMs]);
+    if (standby === "OFF" && wakeMs) r.launch = launchAlarm(wakeMs);
   }
   goingToSleep = true;
   report("sleep", r, function () {

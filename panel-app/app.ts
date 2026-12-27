@@ -8,7 +8,7 @@ import { forgetAlarms } from "./src/panel/alarms.js";
 import { report } from "./src/server.js";
 import { HEARTBEAT_MS } from "./src/timings.js";
 
-// Frame app for the panel (Samsung "Custom" source, docs/WAKE.md E16).
+// Frame app for the panel (Samsung "Custom" source).
 //
 // At every start and every wake: ask the server what to show (/panel/next),
 // draw it, set the panel's own alarm for the next wake and go to sleep. The
@@ -17,10 +17,13 @@ import { HEARTBEAT_MS } from "./src/timings.js";
 // launcher sometimes restarts the app as it goes to sleep: nothing is
 // planned here, every wake just asks again.
 //
-// A sleep with the Wi-Fi off ends in a cold boot, and the server starts the
-// app only when there is something new (panel_app.py): so before it the app
-// sets the alarms for all the checks up to the next change, and a picture
-// already on the screen is never drawn again.
+// A sleep with the Wi-Fi off ends in a cold boot. The launcher does not start
+// the app then: an alarm of Tizen's does, or the server over MDC. A picture
+// already on the screen is not drawn again.
+//
+// E16, E18 and the like in the comments are experiments on the panels made for
+// Frame, the project this app comes from. Their notes are not in this
+// repository; what they found is said where it matters.
 
 // The build (panel-app/vite-plugin.ts) turns this file and what it imports
 // into the one app.js the panel loads. From the server's code take only types

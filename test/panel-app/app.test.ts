@@ -21,7 +21,8 @@ const onCharger = (answer: PanelPageOptions['answer']) => new PanelPage({ answer
 const asks = (events: string[]) => events.filter((e) => e.startsWith('ask'))
 
 describe('the script', () => {
-  it('is one plain script', () => {
+  it('is one plain script, in strict mode', () => {
+    expect(appJs).toMatch(/^\(function\(\) \{\s*"use strict";/)
     expect(appJs).not.toMatch(/^\s*(import|export)\b/m)
     // Nothing of the server's libraries (a value imported from a file that uses them).
     expect(appJs).not.toMatch(/zod/i)

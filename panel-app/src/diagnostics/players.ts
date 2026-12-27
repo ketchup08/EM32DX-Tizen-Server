@@ -5,8 +5,8 @@ import { isDue, markRun } from "./once.js";
 import { plain } from "./plain.js";
 
 // Samsung's own players on the frame draw a picture without the navy
-// launch screen our app gets at every start (E2 against E20b): what they
-// declare, to copy (PLAN 2.6r). Read-only, once per firmware (once.ts),
+// launch screen our app gets at every start: what they
+// declare, to copy. Read-only, once per firmware (once.ts),
 // on any start.
 const PLAYERS = ["PbHvnmrROv.VXPlayer", "com.samsung.ep.epd-cms-client"];
 export function probePlayers() {

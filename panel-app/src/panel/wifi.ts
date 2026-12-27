@@ -1,10 +1,10 @@
 import { WIFI_TIMEOUT_MS } from "../timings.js";
 import { apis, tizenApis } from "./apis.js";
-import { call } from "./result.js";
+import { call, reason } from "./result.js";
 
 export let wifiAt = 0;  // the last reading
 
-// The panel's Wi-Fi for the iOS app (signal, network, address): from
+// The panel's Wi-Fi for the log (signal, network, address): from
 // webapis.network, which needs the privilege network.public (package
 // 1.2.0+), else from tizen.systeminfo (signal 0-1, no frequency).
 export function readWifi(done: (data: Record<string, unknown>) => void) {
@@ -38,7 +38,7 @@ export function readWifi(done: (data: Record<string, unknown>) => void) {
     info.getPropertyValue("WIFI_NETWORK", function (w) {
       send({ via: "systeminfo", signal: w.signalStrength, ssid: w.ssid, ip: w.ipAddress, status: w.status });
     }, function (e) {
-      send({ error: String(e && e.message ? e.message : e) });
+      send({ error: reason(e) });
     });
   });
   if (!r.ok) return send({ error: r.error });

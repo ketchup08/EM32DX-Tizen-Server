@@ -19,6 +19,9 @@ async function buildApp(): Promise<{ code: string; files: string[] }> {
       target: TARGET,
       minify: false,
       lib: { entry: ENTRY, formats: ['iife'], name: 'PanelApp', fileName: () => 'app.js' },
+      // Strict, as the modules are when they are checked. Inside the script's function: at its top it
+      // would not count, as the server puts a line in front (AppPackages.appCode).
+      rolldownOptions: { output: { strict: false, intro: '"use strict";' } },
     },
   })) as Rolldown.RolldownOutput[]
   const [chunk, ...others] = built.flatMap((b) => b.output)

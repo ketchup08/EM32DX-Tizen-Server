@@ -2,6 +2,7 @@ import { saved } from "../storage.js";
 import { ep, tizenApis } from "./apis.js";
 import { panelShift } from "./clock.js";
 import { call, type Result } from "./result.js";
+import { hhmm, panelTime } from "./time.js";
 
 /** An alarm set, or not: `shift_s` when it was set by the panel's own clock. */
 export type AlarmResult = Result<number | string> & { shift_s?: number; shifted_error?: string };
@@ -17,12 +18,7 @@ export function forgetAlarms() {
 }
 
 function setAlarm(d: Date): AlarmResult {
-  return call(function () {
-    return ep!.setScheduleWakeupTime({
-      year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(),
-      hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds()
-    });
-  });
+  return call(function () { return ep!.setScheduleWakeupTime(panelTime(d)); });
 }
 
 export function arm(ms: number): AlarmResult {
@@ -54,7 +50,7 @@ export function spare(times: number[]): (string | undefined)[] {
   times.forEach(function (ms) {
     const a = arm(ms);
     if (a.value !== "already set") {
-      set.push(a.ok ? new Date(ms).toTimeString().slice(0, 5) + (a.shift_s ? " (panel clock " + a.shift_s + " s)" : "") : a.error);
+      set.push(a.ok ? hhmm(ms) + (a.shift_s ? " (panel clock " + a.shift_s + " s)" : "") : a.error);
     }
   });
   return set;
@@ -62,8 +58,8 @@ export function spare(times: number[]): (string | undefined)[] {
 
 // After a cold boot (an alarm from a sleep with the Wi-Fi off, the
 // button) the launcher never starts the app, the server does over MDC
-// some 80 s later (E19, 2026-11-05). Test (PLAN 2.6j): Tizen's own alarm
-// manager starts the app it names when it does not run, so each panel
+// some 80 s later (E19, 2026-11-05). So Tizen's own alarm
+// manager starts the app it names when it does not run, so the panel's
 // alarm of such a sleep gets one, half a minute later (the panel alarm
 // rings 20-40 s early, the launcher is up ~45-60 s after it), by the
 // panel's clock like the panel alarms (privilege alarm, package with it
@@ -71,17 +67,15 @@ export function spare(times: number[]): (string | undefined)[] {
 // go first.
 const LAUNCH_AFTER_MS = 30000;
 
-export function launchAlarms(times: number[]) {
+export function launchAlarm(wakeMs: number) {
   const t = tizenApis;
   if (!t || !t.alarm || !t.application) return { ok: false, error: "no tizen.alarm" };
   const app = call(function () { return t.application!.getCurrentApplication().appInfo.id; });
   if (!app.ok) return app;
   const cleared = call(function () { return t.alarm!.removeAll(); });
   const shift = panelShift();
-  const set = times.map(function (ms) {
-    const at = new Date(ms + LAUNCH_AFTER_MS + shift);
-    const r = call(function () { return t.alarm!.add(new t.AlarmAbsolute(at), app.value!); });
-    return r.ok ? at.toTimeString().slice(0, 8) : r.error;
-  });
+  const at = new Date(wakeMs + LAUNCH_AFTER_MS + shift);
+  const r = call(function () { return t.alarm!.add(new t.AlarmAbsolute(at), app.value!); });
+  const set = [r.ok ? at.toTimeString().slice(0, 8) : r.error];  // a list: the server counts them
   return { ok: true, app: app.value, cleared: cleared.ok ? true : cleared.error, set: set, shift_s: Math.round(shift / 1000) };
 }

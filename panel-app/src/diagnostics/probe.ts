@@ -1,5 +1,5 @@
 import { apis, tizenApis } from "../panel/apis.js";
-import { call } from "../panel/result.js";
+import { call, reason } from "../panel/result.js";
 import { report } from "../server.js";
 import { isDue, markRun } from "./once.js";
 import { plain } from "./plain.js";
@@ -22,7 +22,7 @@ function methods(): Record<string, string> {
 }
 
 // Once per firmware (once.ts), on the charger only: what else the
-// panel can tell (docs/WAKE.md, "Sonda odczytów"). Read only, every call
+// panel can tell. Read only, every call
 // on its own, async ones with a time limit; each part a report of its
 // own, so a part that fails does not take the others with it.
 export function probe() {
@@ -91,7 +91,7 @@ export function probe() {
     };
     const r = info ? call(function () {
       info.getPropertyValue(p, function (v) { done(plain(v)); },
-        function (e) { done({ error: String(e && e.message ? e.message : e) }); });
+        function (e) { done({ error: reason(e) }); });
     }) : { ok: false, error: "no systeminfo" };
     if (!r.ok) done({ error: r.error });
   });
