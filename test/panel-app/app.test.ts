@@ -340,7 +340,107 @@ describe('one thing at a time', () => {
   })
 })
 
+describe('a run', () => {
+  it('given up for a newer one leaves that alone when its picture arrives', async () => {
+    const panel = new PanelPage({ answer: () => stay('A'), charger: true, downloadMs: 40_000 })
+    await panel.advance(10_000)
+    panel.server = 'unreachable'
+    await panel.press()
+    await panel.advance(35_000)
+    expect(panel.picture).toBe('A')
+    panel.take()
+    // Without the server it asks again after a minute, not 10 s after the picture.
+    await panel.advance(25_000)
+    expect(asks(panel.take())).toEqual([])
+    await panel.advance(30_000)
+    expect(asks(panel.take())).toContain('ask retry')
+  })
+
+  it('given up does not go on with its question after a sleep in the middle of it', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    panel.server = 'silent'
+    await panel.advance(20_000)
+    panel.asleep = true
+    await panel.advance(HOUR)
+    panel.server = 'unreachable'
+    await panel.wake('button')
+    panel.take()
+    await panel.advance(12_000)
+    expect(new Set(asks(panel.take()))).toEqual(new Set(['ask resume']))
+  })
+
+  it('is not given up while its question is on its way', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    panel.server = 'silent'
+    await panel.advance(11_000)
+    panel.take()
+    panel.asleep = true
+    await panel.advance(70_000)
+    panel.server = 'up'
+    await panel.wake('button')
+    await panel.advance(6_000)
+    // The same question once more, no other one beside it.
+    expect(asks(panel.take())).toEqual(['ask poll'])
+  })
+
+  it('asks again for a key pressed while a question was on its way', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    panel.answer = () => ({ ...stay('A'), action: 'wait', waitS: 3_600, why: 'download' })
+    panel.server = 'silent'
+    await panel.advance(11_000)
+    await panel.press()
+    panel.server = 'up'
+    panel.take()
+    await panel.advance(30_000)
+    expect(asks(panel.take())).toEqual(['ask poll', 'ask poll'])
+  })
+
+  it('does not even prepare a sleep for a key pressed just before', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18), { deep: true }))
+    await panel.untilAsleep()
+    const sleptAfter = panel.reports.find((r) => r.event === 'sleep')!.data.at
+    const again = onBattery(() => sleepUntil('A', at(18), { deep: true }))
+    await again.advance(new Date(String(sleptAfter)).getTime() - at(12) - 2_000)
+    again.take()
+    await again.press()
+    await again.advance(3_000)
+    expect(again.take()).toEqual(['key'])
+    expect(again.device).toMatchObject({ standby: 'ON', alarms: [] })
+  })
+
+  it('on battery gives up waiting for a change that never comes', async () => {
+    const panel = onBattery(() => ({ ...sleepUntil('A', at(18)), action: 'wait', waitS: 15, why: 'download' }) as Answer)
+    await panel.untilAsleep(2 * HOUR)
+    expect(panel.reported('sleep')[0]).toMatchObject({ why: 'offline: still waiting for a change' })
+  })
+
+  it('leaves nothing behind, however long the panel stays up', async () => {
+    const panel = onCharger(() => stay('A'))
+    // One run: nothing gives it up.
+    await panel.advance(7 * HOUR)
+    expect(asks(panel.events).length).toBeGreaterThan(2_000)
+    expect(panel.abortListeners).toBeLessThanOrEqual(1)
+  })
+})
+
 describe('goes on', () => {
+  it('a minute after anything in the cycle failed', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    panel.sizeBroken = true
+    await panel.advance(11_000)
+    expect(panel.reported('error')).toEqual([{ message: 'the cycle failed: Error: no size' }])
+    panel.sizeBroken = false
+    panel.take()
+    await panel.advance(MIN)
+    expect(asks(panel.take())[0]).toBe('ask retry')
+    // By itself, not because the heartbeat found nothing going on.
+    expect(panel.reported('error')).toHaveLength(1)
+  })
+
   it('when putting the picture on the page fails', async () => {
     const panel = onCharger(() => stay('A'))
     panel.pageBroken = true

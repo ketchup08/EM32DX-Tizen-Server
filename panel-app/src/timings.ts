@@ -44,6 +44,8 @@ export const STUCK_MS = 2 * 60000;
 export const STILL_UP_MS = 4 * 60000;
 // A picture neither drawn nor failed this long after its download began.
 export const DRAW_STUCK_MS = DOWNLOAD_TIMEOUT_MS + 60000;
+// Something in the cycle threw: asked again after this.
+export const CRASH_RETRY_MS = 60000;
 // Asked this long after the "next" button was reported.
 export const KEY_ASK_MS = 3000;
 export const REBOOT_WAIT_MS = 5 * 60000;  // still up after this: ask again

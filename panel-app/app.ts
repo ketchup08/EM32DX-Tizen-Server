@@ -1,9 +1,10 @@
-import { ask, heartbeat } from "./src/cycle.js";
 import { CODE } from "./src/config.js";
+import { ask } from "./src/cycle.js";
 import { watchBattery } from "./src/diagnostics/battery-events.js";
 import { launchReport } from "./src/diagnostics/launch.js";
 import { probePlayers } from "./src/diagnostics/players.js";
-import { onKey } from "./src/keys.js";
+import { heartbeat } from "./src/heartbeat.js";
+import { keyListener } from "./src/keys.js";
 import { forgetAlarms } from "./src/panel/alarms.js";
 import { report } from "./src/server.js";
 import { HEARTBEAT_MS } from "./src/timings.js";
@@ -47,6 +48,7 @@ function start() {
   document.addEventListener("visibilitychange", function () {
     report("visibility", { state: document.visibilityState });
   });
+  const onKey = keyListener(function () { ask("poll"); });
   document.addEventListener("keydown", onKey);
   window.addEventListener("tizenhwkey", onKey);
 

@@ -32,7 +32,7 @@ export function questionUrl(hello: HelloQuery): string {
   return SERVER + "/panel/next?" + query.join("&");
 }
 
-export function getJson<T>(url: string, ok: (data: T) => void, fail: (why: string) => void) {
+export function getJson<T>(url: string, ok: (data: T) => void, fail: (why: string) => void): XMLHttpRequest {
   const x = new XMLHttpRequest();
   x.timeout = ANSWER_TIMEOUT_MS;
   x.onload = function () {
@@ -49,6 +49,7 @@ export function getJson<T>(url: string, ok: (data: T) => void, fail: (why: strin
   } catch (e) {
     setTimeout(function () { fail(String(e)); }, 0);
   }
+  return x;
 }
 
 // The whole picture is downloaded before it goes on the page: an <img>

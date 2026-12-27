@@ -111,8 +111,12 @@ export class PanelPage {
   /** The picture on the page, null before the first. */
   picture: string | null = null
   asleep = false
+  /** The listeners the app has on its runs' signals: a run goes on for days. */
+  abortListeners = 0
   /** Putting a picture on the page throws. */
   pageBroken = false
+  /** Reading the size of the page throws, so that no question can be built. */
+  sizeBroken = false
   /** Requests are sent and never end, not even with a timeout. */
   requestsHang = false
   /** How long a report takes. */
@@ -154,7 +158,10 @@ export class PanelPage {
   async wake(by: 'alarm' | 'button'): Promise<void> {
     if (!this.asleep) throw new Error('the panel is not asleep')
     this.up(by === 'alarm')
-    for (const run of this.held.splice(0)) run()
+    for (const run of this.held.splice(0)) {
+      run()
+      await this.advance(0)
+    }
     await this.advance(0)
   }
 
@@ -230,11 +237,15 @@ export class PanelPage {
     }
     const elements: Record<string, object> = { picture: { parentNode }, note: { textContent: '' } }
 
+    const broken = () => this.sizeBroken
     const window = {
       FRAME_SERVER: SERVER,
       FRAME_BUILD: this.build,
       FRAME_CODE: this.pageCode,
-      innerWidth,
+      get innerWidth() {
+        if (broken()) throw new Error('no size')
+        return innerWidth
+      },
       innerHeight,
       devicePixelRatio: 1,
       addEventListener: () => {},
@@ -260,6 +271,7 @@ export class PanelPage {
         setItem: (key: string, value: string) => storage.set(key, value),
       },
       performance: { now: () => 0 },
+      AbortController: this.abortController(),
       Date: class extends Date {
         constructor(...args: unknown[]) {
           super(...((args.length ? args : [clock.now()]) as [number]))
@@ -282,6 +294,27 @@ export class PanelPage {
       ...(this.options.apis === false ? {} : { webapis: this.webapis(page), tizen: this.tizen() }),
     })
     runInContext(appJs, page.context)
+  }
+
+  /** An AbortController that counts the listeners left on its signal. */
+  private abortController() {
+    const panel = this
+    return class extends AbortController {
+      constructor() {
+        super()
+        const { signal } = this
+        const add = signal.addEventListener.bind(signal) as (...args: unknown[]) => void
+        const remove = signal.removeEventListener.bind(signal) as (...args: unknown[]) => void
+        signal.addEventListener = (...args: unknown[]) => {
+          panel.abortListeners++
+          add(...args)
+        }
+        signal.removeEventListener = (...args: unknown[]) => {
+          panel.abortListeners--
+          remove(...args)
+        }
+      }
+    }
   }
 
   private fileReader(page: Page) {

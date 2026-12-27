@@ -1,194 +1,160 @@
 import type { NextAnswer } from "../../src/lib/panel-app/protocol/answer.js";
 import type { HelloReason } from "../../src/lib/panel-app/protocol/hello.js";
-import { BUILD, CODE, SERVER } from "./config.js";
+import { CODE, SERVER } from "./config.js";
+import { offlineRetryMs, offlineSleepMs } from "./decisions.js";
 import { isDue } from "./diagnostics/once.js";
 import { probe } from "./diagnostics/probe.js";
-import { drawnAt, note } from "./page.js";
-import { type AlarmResult, arm, forgetAlarms, launchAlarm, spare } from "./panel/alarms.js";
+import { note } from "./page.js";
+import { spare } from "./panel/alarms.js";
 import { ep } from "./panel/apis.js";
-import { setClock } from "./panel/clock.js";
-import { orientation } from "./panel/orientation.js";
-import {
-  autoSleepBack, batteryLevel, charging, goToSleep, plugged, rebootPanel, refreshAt, setStandby, shortAutoSleep,
-  standbyBack, wokenByAlarm,
-} from "./panel/power.js";
-import { readWifi, wifiAt } from "./panel/wifi.js";
-import { cancelDraw, draw, drawing, forgetPicture, shown } from "./picture.js";
+import { charging, plugged, rebootPanel } from "./panel/power.js";
+import { cancelDraw, draw, forgetPicture, shown } from "./picture.js";
+import { askingSince, question } from "./question.js";
 import { displaying, displayStartedAt, stopDisplay } from "./refresh.js";
-import { getJson, questionUrl, report, type ReportData } from "./server.js";
+import { delay, until } from "./run.js";
+import { report } from "./server.js";
+import { clockRight, sleep, wokeUp } from "./sleep.js";
 import { saved } from "./storage.js";
-import {
-  ASLEEP_GAP_MS, ATTEMPT_DELAY_MS, ATTEMPTS, DISPLAY_MS, DRAW_STUCK_MS, MAX_WAITS, MIN_AHEAD_MS, OFFLINE_RETRIES,
-  PLAN_FRESH_MS, REBOOT_WAIT_MS, RELOAD_EVERY_MS, SETTLE_MS, START_SETTLE_MS, STILL_UP_MS, STUCK_MS, WIFI_EVERY_MS,
-} from "./timings.js";
+import { CRASH_RETRY_MS, DISPLAY_MS, MAX_WAITS, REBOOT_WAIT_MS, RELOAD_EVERY_MS } from "./timings.js";
 
 // What the app does, in turn: ask the server, draw, let the refresh finish,
-// sleep (or wait and ask again).
+// sleep (or wait and ask again). One run at a time: a new reason to ask (a
+// key, a wake) gives up the one under way, wherever it waits (run.ts). Two
+// things go on by themselves, as the panel cannot do them twice at once, and
+// the next run finds them: the picture on its way (picture.ts) and the
+// e-paper's refresh (refresh.ts).
 
-let busy = false;
+let current: AbortController | null = null;
 let rebooting = 0;  // rebootDevice() called (ms): the panel goes down
-let busySince = 0;
-let gap = 0;  // the last heartbeat gap: how long the panel was down
-let waits = 0;
-let timer: ReturnType<typeof setTimeout> | undefined;
-let last = Date.now();
-let keysWaiting = 0;  // "next" pressed and not asked about yet
-let goingToSleep = false;  // the sleep is reported, goToSleep() comes next
-let plannedAt = 0;  // when the answer with the sleep plan came
-const loadedAt = Date.now();
-let sleptAt = 0;  // goToSleep() called and no question since
 
-// The app's next step, in place of the one waiting: there is only one.
-function schedule(fn: () => void, ms: number) {
-  clearTimeout(timer);
-  timer = setTimeout(function () {
-    timer = undefined;
-    fn();
-  }, ms);
+export function isRunning(): boolean {
+  return current !== null;
 }
 
-function unschedule() {
-  clearTimeout(timer);
-  timer = undefined;
-}
-
-// As a sleep with the Wi-Fi off changed it, back to how it was.
-function wifiBack() {
-  const standby = standbyBack();
-  if (standby) report("standby", { restored: standby });
-  const autoSleep = autoSleepBack();
-  if (autoSleep) report("auto-sleep", autoSleep);
-}
-
-// The panel's clock right, before an alarm is set by it.
-function clockRight() {
-  const set = setClock();
-  if (set) report("clock", set);
-}
-
-export function ask(reason: HelloReason) {
-  // Going down to install: no question, so no sleep either.
-  const left = rebooting ? rebooting + REBOOT_WAIT_MS - Date.now() : 0;
-  if (left > 0) {
-    schedule(function () { ask("retry"); }, left);
-    return;
-  }
+// Starts a run with a question. `gapMs`: how long the panel was down before.
+export function ask(reason: HelloReason, gapMs?: number) {
+  // Going down to install: no question, so no sleep either. The run that
+  // restarts it asks again, should it stay up.
+  if (rebooting && Date.now() - rebooting < REBOOT_WAIT_MS) return;
   rebooting = 0;
-  if (sleptAt) forgetAlarms();  // down and up again since: gone
-  sleptAt = 0;
-  if (busy) return;
-  busy = true;
-  busySince = Date.now();
-  unschedule();
-  if (reason !== "poll" && reason !== "retry") wifiBack();
-  if ((reason !== "poll" && reason !== "retry") || Date.now() - wifiAt > WIFI_EVERY_MS) {
-    readWifi(function (data) { report("wifi", data); });
-  }
-  attempt(questionUrl({
-    reason: reason,
-    build: BUILD,
-    code: CODE,
-    screen: window.innerWidth + "x" + window.innerHeight + "@" + (window.devicePixelRatio || 1),
-    orientation: orientation(),
-    shown: shown || "",
-    now: Date.now(),
-    gap: reason === "resume" || reason === "wake" ? Math.round(gap / 1000) : undefined,
-    battery: orUndefined(batteryLevel()),
-    charging: orUndefined(charging()),
-  }), 1);
+  wokeUp();
+  // Never in place of a question on its way: the server may have acted on it
+  // already (a start's picture is drawn again), and its answer would be lost.
+  if (askingSince) return;
+  if (current) current.abort();
+  const mine = current = new AbortController();
+  const ended = function () {
+    if (current === mine) current = null;
+  };
+  run(reason, gapMs || 0, mine.signal).then(ended, ended);
 }
 
-function orUndefined<T>(value: T | null): T | undefined {
-  return value === null ? undefined : value;
-}
-
-function attempt(url: string, n: number) {
-  getJson<NextAnswer>(url, function (answer) {
-    busy = false;
-    plannedAt = Date.now();
-    saved("failures", 0);
-    act(answer);
-  }, function (why) {
-    if (n < ATTEMPTS) {
-      setTimeout(function () { attempt(url, n + 1); }, ATTEMPT_DELAY_MS);
+// Whatever goes wrong in the cycle, it asks again a little later.
+async function run(reason: HelloReason, gapMs: number, signal: AbortSignal) {
+  while (!signal.aborted) {
+    try {
+      await cycle(reason, gapMs, signal);
       return;
+    } catch (e) {
+      if (signal.aborted) return;
+      report("error", { message: "the cycle failed: " + String(e) });
     }
-    busy = false;
-    offline(why);
-  });
+    reason = "retry";
+    await delay(CRASH_RETRY_MS, signal).catch(function () { /* given up */ });
+  }
+}
+
+// Ends when the panel sleeps, or the page is loaded again.
+async function cycle(first: HelloReason, gapMs: number, signal: AbortSignal) {
+  let reason: HelloReason | null = first;
+  let waits = 0;
+  while (reason) {
+    const reply = await question(reason, gapMs, signal);
+    const answeredAt = Date.now();
+    if (!reply.answer) {
+      reason = await offline(reply.why, signal);
+      continue;
+    }
+    saved("failures", 0);
+    const answer = reply.answer;
+
+    if (reloadFor(answer.code)) return;
+    if (answer.action === "reboot") {
+      reason = await reboot(signal);
+      continue;
+    }
+    // The e-paper is busy with the last picture: don't start another refresh
+    // (or sleep on top of it) until its guard is over. Then ask again: this
+    // answer may be out of date by that time, and drawing its picture would
+    // keep the right one waiting for another refresh.
+    if (displaying) {
+      await delay(Math.max(0, displayStartedAt + DISPLAY_MS - Date.now()), signal);
+      reason = "poll";
+      continue;
+    }
+    if (answer.action === "stay") onStay(answer);
+    // Started over MDC by the server: the launcher's install screen drew
+    // over the picture this page remembers (2026-11-04, white after an
+    // update of the server).
+    if (answer.redraw) forgetPicture();
+    await until<boolean>(signal, function (done) { draw(answer, done); });
+
+    if (answer.action === "sleep") {
+      waits = 0;
+      await delay(2000, signal);
+      reason = await sleep({ wakeMs: answer.wake_ms, standby: answer.standby, why: "plan", answeredAt: answeredAt }, signal);
+      continue;
+    }
+    waits = answer.action === "wait" ? waits + 1 : 0;
+    if (waits > MAX_WAITS) {
+      waits = 0;
+      reason = await offline("still waiting for a change", signal);
+      continue;
+    }
+    await delay(answer.wait_s * 1000, signal);
+    reason = answer.action === "wait" ? "retry" : "poll";
+  }
+}
+
+// The server's logic changed: loads it. True when the page goes away.
+function reloadFor(code: string): boolean {
+  if (!code || code === CODE) return false;
+  if (Date.now() - (saved("reloaded") || 0) <= RELOAD_EVERY_MS) return false;
+  saved("reloaded", Date.now());
+  // The new page starts white and the panel redraws it: the picture
+  // has to go on it again (2026-11-04, white for 3 minutes after an
+  // update of the server).
+  saved("screen", null);
+  location.reload();
+  return true;
+}
+
+function onStay(answer: NextAnswer) {
+  // On the charger: spare alarms, so that unplugged (it sleeps at once,
+  // without the Wi-Fi) the frame wakes by itself.
+  if (ep && answer.wake_ms) {
+    clockRight();
+    const set = spare([answer.wake_ms].concat(answer.wakes_ms || []));
+    if (set.length) report("alarm", { spare: set });
+  }
+  // The probe only on the charger, by what the panel says itself.
+  if (charging() && isDue("probed")) setTimeout(probe, 5000);
 }
 
 // No server: sleep and try again later, a bit later each time. On the
 // charger the app never sleeps: it stays up and asks again in a minute or
 // so. A server restarted for an update is away ~50 s, and a sleep then
 // left the frame down with no alarm that rang (2026-11-03, 22:56: silent
-// until the button).
-function offline(why: string) {
+// until the button). Gives the reason to ask again, null when it sleeps.
+async function offline(why: string, signal: AbortSignal): Promise<HelloReason | null> {
   const failures = (saved("failures") || 0) + 1;
   saved("failures", failures);
   if (!shown) note("The panel cannot reach the server " + SERVER);
   if (plugged()) {
-    schedule(function () { ask("retry"); }, Math.min(failures, OFFLINE_RETRIES) * 60000);
-    return;
+    await delay(offlineRetryMs(failures), signal);
+    return "retry";
   }
-  const minutes = Math.min(15 * Math.pow(2, failures - 1), 360);
-  sleep(Date.now() + minutes * 60000, null, "offline: " + why);
-}
-
-function act(answer: NextAnswer) {
-  if (answer.code && answer.code !== CODE) {
-    const reloaded = saved("reloaded") || 0;
-    if (Date.now() - reloaded > RELOAD_EVERY_MS) {
-      saved("reloaded", Date.now());
-      // The new page starts white and the panel redraws it: the picture
-      // has to go on it again (2026-11-04, white for 3 minutes after an
-      // update of the server).
-      saved("screen", null);
-      location.reload();  // the server's logic changed
-      return;
-    }
-  }
-  if (answer.action === "reboot") return reboot();
-  // The e-paper is busy with the last picture: don't start another refresh
-  // (or sleep on top of it) until its guard is over. Then ask again: this
-  // answer may be out of date by that time, and drawing its picture would
-  // keep the right one waiting for another refresh.
-  if (displaying) {
-    const wait = Math.max(0, displayStartedAt + DISPLAY_MS - Date.now());
-    schedule(function () { ask("poll"); }, wait);
-    return;
-  }
-  // On the charger: spare alarms, so that unplugged (it sleeps at once,
-  // without the Wi-Fi) the frame wakes by itself.
-  if (answer.action === "stay" && ep && answer.wake_ms) {
-    clockRight();
-    const set = spare([answer.wake_ms].concat(answer.wakes_ms || []));
-    if (set.length) report("alarm", { spare: set });
-  }
-  // The probe only on the charger, by what the panel says itself.
-  if (answer.action === "stay" && charging() && isDue("probed")) setTimeout(probe, 5000);
-  // Started over MDC by the server: the launcher's install screen drew
-  // over the picture this page remembers (2026-11-04, white after an
-  // update of the server).
-  if (answer.redraw) forgetPicture();
-  draw(answer, function () {
-    if (answer.action === "wait" || answer.action === "stay") {
-      waits = answer.action === "wait" ? waits + 1 : 0;
-      if (waits > MAX_WAITS) {
-        waits = 0;
-        offline("still waiting for a change");
-        return;
-      }
-      schedule(function () {
-        ask(answer.action === "wait" ? "retry" : "poll");
-      }, answer.wait_s * 1000);
-      return;
-    }
-    waits = 0;
-    schedule(function () {
-      sleep(answer.wake_ms, answer.standby, "plan");
-    }, 2000);
-  });
+  return sleep({ wakeMs: Date.now() + offlineSleepMs(failures), standby: null, why: "offline: " + why, answeredAt: null }, signal);
 }
 
 // A newer package is on the server: the launcher installs it as the panel
@@ -197,112 +163,20 @@ function act(answer: NextAnswer) {
 // runs on: a question timing out then put it to sleep instead, with no
 // alarm, on the charger (2026-11-04 18:59, white until the button).
 // Still up after REBOOT_WAIT_MS, it did not go down: ask again.
-function reboot() {
+async function reboot(signal: AbortSignal): Promise<HelloReason> {
   stopDisplay();
   cancelDraw();
   saved("screen", null);  // the boot and the install draw over it
-  unschedule();
   rebooting = Date.now();
-  report("reboot", {}, function () {
-    const r = rebootPanel();
-    if (!r.ok) {
-      rebooting = 0;
-      report("error", { message: "rebootDevice failed", detail: r.error });
-      schedule(function () { ask("retry"); }, 60000);
-      return;
-    }
-    schedule(function () { ask("retry"); }, REBOOT_WAIT_MS);
-  });
-}
-
-// Show, let the refresh finish, set the alarm, sleep: in this order.
-function sleep(wakeMs: number | undefined, standby: NextAnswer["standby"] | null, why: string) {
-  if (busy || keysWaiting) return;  // a question is on its way: its answer decides
-  // Wait for the e-paper refresh this picture started, not just the last
-  // screen change: the sleep must not cut the refresh (E16).
-  const settle = Math.max(drawnAt + SETTLE_MS, displayStartedAt + DISPLAY_MS, loadedAt + START_SETTLE_MS) - Date.now();
-  if (settle > 0) {
-    schedule(function () { sleep(wakeMs, standby, why); }, settle);
-    return;
+  await until<void>(signal, function (done) { report("reboot", {}, done); });
+  const r = rebootPanel();
+  if (!r.ok) {
+    rebooting = 0;
+    report("error", { message: "rebootDevice failed", detail: r.error });
+    await delay(60000, signal);
+    return "retry";
   }
-  if (why === "plan" && Date.now() - plannedAt > PLAN_FRESH_MS) {
-    ask("poll");  // the plan may have changed while the refresh settled
-    return;
-  }
-  if (wakeMs && wakeMs - Date.now() < MIN_AHEAD_MS) {
-    ask("late");  // a long download: the next change is (almost) here
-    return;
-  }
-  const r: ReportData<"sleep"> & { alarm?: AlarmResult } = { why: why, wake: wakeMs ? new Date(wakeMs).toString() : null };
-  if (ep) {
-    if (standby) {
-      const set = setStandby(standby);
-      if (set) r.standby = set;
-    }
-    if (wakeMs) {
-      clockRight();
-      r.alarm = arm(wakeMs);
-      r.refresh = refreshAt(wakeMs);
-      // The server tells a wake for the refresh from one by the alarm.
-      r.refreshFor = wakeMs;
-    }
-    // An alarm boots the panel cold. Should the app not start then, it goes
-    // back to sleep by itself, sooner than after its usual 20 minutes.
-    if (standby === "OFF") r.autoSleep = shortAutoSleep();
-    if (standby === "OFF" && wakeMs) r.launch = launchAlarm(wakeMs);
-  }
-  goingToSleep = true;
-  report("sleep", r, function () {
-    goingToSleep = false;
-    // "next" was pressed while the report was on its way (up to 10 s): stay
-    // up for it, with the Wi-Fi and the auto sleep as they were.
-    if (busy || keysWaiting) return wifiBack();
-    last = Date.now();
-    sleptAt = Date.now();
-    if (!ep) return;
-    const s = goToSleep();
-    if (!s.ok) report("error", { message: "goToSleep failed", detail: s.error });
-  });
-}
-
-export function heartbeat() {
-  const now = Date.now();
-  gap = now - last;
-  last = now;
-  let stuck = "", since = last;
-  if (busy && now - busySince > STUCK_MS) {
-    stuck = "a question never ended";
-    since = busySince;
-    busy = false;
-  } else if (drawing && now - drawing.since > DRAW_STUCK_MS) {
-    stuck = "a picture was never drawn";
-    since = drawing.since;
-    cancelDraw();
-  } else if (!busy && !drawing && !timer && !keysWaiting && !goingToSleep && !rebooting && !sleptAt) {
-    // Every step has to lead to the next one: whatever broke, go on.
-    stuck = "nothing was going on";
-  }
-  if (stuck) report("error", { message: stuck, since: new Date(since).toString() });
-  if (gap > ASLEEP_GAP_MS) {
-    ask(wokenByAlarm() ? "wake" : "resume");
-  } else if (sleptAt && now - sleptAt > STILL_UP_MS) {
-    ask("up");
-  } else if (stuck) {
-    ask("retry");
-  }
-}
-
-// The "next" button was pressed: until askForKeys() the panel stays up.
-export function keyPressed() {
-  keysWaiting++;
-}
-
-// Asked once for presses in a row, and after a question already on its
-// way, whose answer may be from before the press.
-export function askForKeys() {
-  if (busy) {
-    setTimeout(askForKeys, 1000);
-    return;
-  }
-  if (--keysWaiting === 0) ask("poll");
+  await delay(REBOOT_WAIT_MS, signal);
+  rebooting = 0;
+  return "retry";
 }
