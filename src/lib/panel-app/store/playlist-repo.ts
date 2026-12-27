@@ -2,7 +2,7 @@ import { and, asc, eq, notInArray } from 'drizzle-orm'
 import type { Db } from '../../db.js'
 import { playlistCursors, playlistEntries, playlists, schedulerEntries } from '../../schema.js'
 import { toIso } from '../../time.js'
-import { moveCursor, normalizePlaylistEntry, type Orientation, type Playlist, type PlaylistCursor, type PlaylistEntry, skipsLeft } from '../playlist/model.js'
+import { moveCursor, normalizePlaylistEntry, type Orientation, panelOrder, type Playlist, type PlaylistCursor, type PlaylistEntry, skipsLeft } from '../playlist/model.js'
 
 /*
  * The playlists, as stored (schema.ts): shared by all panels, with their
@@ -32,15 +32,16 @@ export class PlaylistRepo {
     return this.db.select().from(playlists).where(eq(playlists.id, playlistId)).get() ?? null
   }
 
-  /** A playlist's entries, in order. */
-  entries(playlistId: number): PlaylistEntry[] {
-    return this.db
+  /** A playlist's entries, in order: the playlist's, or a panel's (its cursor counts in that one). */
+  entries(playlistId: number, panelId?: string): PlaylistEntry[] {
+    const entries = this.db
       .select(entryColumns)
       .from(playlistEntries)
       .where(eq(playlistEntries.playlistId, playlistId))
       .orderBy(asc(playlistEntries.position))
       .all()
       .map(normalizePlaylistEntry)
+    return panelId === undefined ? entries : panelOrder(entries, this.cursor(panelId, playlistId).seed)
   }
 
   /** Every entry of every playlist. */
@@ -77,10 +78,10 @@ export class PlaylistRepo {
   cursor(panelId: string, playlistId: number): Required<PlaylistCursor> {
     return (
       this.db
-        .select({ cursor: playlistCursors.cursor, lastTakenAt: playlistCursors.takenAt, skipped: playlistCursors.skipped })
+        .select({ cursor: playlistCursors.cursor, lastTakenAt: playlistCursors.takenAt, skipped: playlistCursors.skipped, seed: playlistCursors.seed })
         .from(playlistCursors)
         .where(and(eq(playlistCursors.panelId, panelId), eq(playlistCursors.playlistId, playlistId)))
-        .get() ?? { cursor: 0, lastTakenAt: null, skipped: [] }
+        .get() ?? { cursor: 0, lastTakenAt: null, skipped: [], seed: null }
     )
   }
 
@@ -92,8 +93,17 @@ export class PlaylistRepo {
   /** Where the panel is after it took a picture (`cursor`), and when (PlaylistRotation.store); the skips it came past are done with. */
   advance(panelId: string, playlistId: number, cursor: number, at: number): void {
     const before = this.cursor(panelId, playlistId)
-    const ids = this.entries(playlistId).map((e) => e.id)
+    const ids = this.entries(playlistId, panelId).map((e) => e.id)
     this.setCursor(panelId, playlistId, cursor, toIso(at), skipsLeft(ids, before.skipped, before.cursor, cursor))
+  }
+
+  /** The panel shows the playlist in the random order of `seed`, or its own (null), going on from the picture it shows. */
+  setOrder(panelId: string, playlistId: number, seed: number | null): void {
+    const before = this.entries(playlistId, panelId)
+    const at = this.cursor(panelId, playlistId)
+    const ids = (entries: PlaylistEntry[]) => entries.map((e) => e.id)
+    const { cursor, lastTakenAt } = moveCursor(ids(before), ids(panelOrder(this.entries(playlistId), seed)), at)
+    this.setCursor(panelId, playlistId, cursor, lastTakenAt, at.skipped, seed)
   }
 
   /** A playlist's entries as given, in this order: one with the id of an entry it has changes that one, the others are new, and those not among them go. */
@@ -166,7 +176,8 @@ export class PlaylistRepo {
       const done = change(tx, before)
       const after = ids()
       for (const row of tx.select().from(playlistCursors).where(eq(playlistCursors.playlistId, playlistId)).all()) {
-        const { cursor, lastTakenAt } = moveCursor(before, after, { cursor: row.cursor, lastTakenAt: row.takenAt, skipped: row.skipped })
+        const order = (all: number[]) => panelOrder(all.map((id) => ({ id })), row.seed).map((e) => e.id)
+        const { cursor, lastTakenAt } = moveCursor(order(before), order(after), { cursor: row.cursor, lastTakenAt: row.takenAt, skipped: row.skipped })
         tx.update(playlistCursors)
           .set({ cursor, takenAt: lastTakenAt, skipped: row.skipped.filter((id) => after.includes(id)) })
           .where(and(eq(playlistCursors.panelId, row.panelId), eq(playlistCursors.playlistId, playlistId)))
@@ -176,11 +187,12 @@ export class PlaylistRepo {
     })
   }
 
-  setCursor(panelId: string, playlistId: number, cursor: number, takenAt: string | null, skipped: number[] = []): void {
+  /** `seed` left out: the order stays. */
+  setCursor(panelId: string, playlistId: number, cursor: number, takenAt: string | null, skipped: number[] = [], seed?: number | null): void {
     this.db
       .insert(playlistCursors)
-      .values({ panelId, playlistId, cursor, takenAt, skipped })
-      .onConflictDoUpdate({ target: [playlistCursors.panelId, playlistCursors.playlistId], set: { cursor, takenAt, skipped } })
+      .values({ panelId, playlistId, cursor, takenAt, skipped, seed })
+      .onConflictDoUpdate({ target: [playlistCursors.panelId, playlistCursors.playlistId], set: { cursor, takenAt, skipped, seed } })
       .run()
   }
 }

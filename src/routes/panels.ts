@@ -14,6 +14,7 @@ import {
   EntryInputSchema as EntryInput,
   SchedulerEntrySchema as SchedulerEntry,
   SchedulerInputSchema as SchedulerInput,
+  PlaylistOrderSchema as PlaylistOrder,
   PlaylistPositionSchema as PlaylistPosition,
   PlaylistSkipSchema as PlaylistSkip,
   PlaylistStepSchema as PlaylistStep,
@@ -184,6 +185,18 @@ const skipPicture = createRoute({
   responses: { 200: json(PlaylistPosition, 'Set: where the panel is now'), ...errors },
 })
 
+const orderPlaylist = createRoute({
+  method: 'post',
+  path: '/{id}/playlists/{playlistId}/order',
+  summary: 'Show a playlist in random order, or in its own',
+  description:
+    'The panel gets a random order of its own (a new one each time), which it keeps, also when the playlist changes. It stays at the picture ' +
+    'it shows and goes on from there. Other panels showing the playlist are not affected.',
+  tags: playlistTags,
+  request: { params: PlaylistId, body: { required: true, content: { 'application/json': { schema: PlaylistOrder } } } },
+  responses: { 200: json(PlaylistPosition, 'Set: where the panel is now'), ...errors },
+})
+
 const events = createRoute({
   method: 'get',
   path: '/{id}/events',
@@ -321,6 +334,12 @@ export function panelsRoutes(ctx: Context) {
       const { id } = c.var.panel
       const { entry, skip } = c.req.valid('json')
       ctx.playlists.skip(id, playlistId, entry, skip)
+      return c.json(ctx.status.playlist(id, playlistId), 200)
+    })
+    .openapi(orderPlaylist, (c) => {
+      const { playlistId } = c.req.valid('param')
+      const { id } = c.var.panel
+      ctx.playlists.setRandom(id, playlistId, c.req.valid('json').random)
       return c.json(ctx.status.playlist(id, playlistId), 200)
     })
     .openapi(events, (c) => c.json(ctx.panelLog.latest(c.var.panel.id, c.req.valid('query').limit), 200))

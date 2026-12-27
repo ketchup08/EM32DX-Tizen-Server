@@ -248,6 +248,18 @@ function upload(e: Event) {
             <div class="playing__head">
               <RouterLink class="playing__name" :to="{ name: 'playlist', params: { playlistId: String(list.id) } }" title="Edit the playlist">{{ list.name }}</RouterLink>
               <Hint>{{ list.times }}</Hint>
+              <select
+                v-if="list.coming.length > 1"
+                class="playing__order"
+                aria-label="Order on this panel"
+                title="Order on this panel"
+                :value="String(list.random)"
+                :disabled="busy"
+                @change="picture.setRandom(list.id, ($event.target as HTMLSelectElement).value === 'true')"
+              >
+                <option value="false">Playlist order</option>
+                <option value="true">Random order</option>
+              </select>
             </div>
             <PlaylistStrip
               v-if="list.coming.length"
@@ -435,6 +447,17 @@ function upload(e: Event) {
   text-transform: uppercase;
   color: inherit;
   overflow-wrap: anywhere;
+}
+
+.playing__order {
+  margin-left: auto;
+  padding: 2px $space-2;
+  border: $border-thin solid var(--ink);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: $fs-micro;
+  font-weight: 700;
 }
 
 .playing__empty {

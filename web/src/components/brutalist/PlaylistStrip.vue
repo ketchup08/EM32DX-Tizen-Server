@@ -27,12 +27,11 @@ const canSkip = computed(() => props.more > 0 || props.coming.filter((c) => !c.s
       class="strip__item"
       :class="{ 'strip__item--first': i === next, 'strip__item--skipped': item.skipped, 'strip__item--portrait': props.portrait }"
     >
-      <button type="button" class="strip__thumb" title="Edit picture" :aria-label="`Edit picture: ${item.when}`" @click="emit('edit', item.entryId)">
-        <PreviewImage v-if="item.picture" :panel-id="props.panelId" :image="item.picture.fileId" :options="item.picture.options" :width="props.portrait ? 120 : 280" />
-        <span v-else class="strip__none">not downloaded yet</span>
-      </button>
-      <span class="strip__foot">
-        <span class="strip__when">{{ item.when }}</span>
+      <div class="strip__frame">
+        <button type="button" class="strip__thumb" title="Edit picture" :aria-label="`Edit picture: ${item.when}`" @click="emit('edit', item.entryId)">
+          <PreviewImage v-if="item.picture" :panel-id="props.panelId" :image="item.picture.fileId" :options="item.picture.options" :width="props.portrait ? 120 : 280" />
+          <span v-else class="strip__none">not downloaded yet</span>
+        </button>
         <button
           v-if="item.skipped || canSkip"
           type="button"
@@ -44,7 +43,8 @@ const canSkip = computed(() => props.more > 0 || props.coming.filter((c) => !c.s
         >
           {{ item.skipped ? 'Undo' : 'Skip' }}
         </button>
-      </span>
+      </div>
+      <span class="strip__when">{{ item.when }}</span>
     </div>
     <span v-if="props.more > 0" class="strip__more">+ {{ props.more }} more</span>
   </div>
@@ -107,15 +107,15 @@ const canSkip = computed(() => props.more > 0 || props.coming.filter((c) => !c.s
   }
 }
 
-.strip__foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: $space-1;
+.strip__frame {
+  position: relative;
 }
 
+// In the picture's corner while pointed at (always where nothing can hover); a skipped one's Undo in its middle, always.
 .strip__skip {
+  position: absolute;
+  top: $space-1;
+  right: $space-1;
   padding: 2px $space-2;
   border: $border-thin solid var(--ink);
   background: var(--card);
@@ -124,6 +124,18 @@ const canSkip = computed(() => props.more > 0 || props.coming.filter((c) => !c.s
   font-size: $fs-micro;
   font-weight: 900;
   cursor: pointer;
+
+  @media (hover: hover) {
+    .strip__item:not(.strip__item--skipped):not(:hover):not(:focus-within) & {
+      opacity: 0;
+    }
+  }
+
+  .strip__item--skipped & {
+    top: 50%;
+    right: 50%;
+    transform: translate(50%, -50%);
+  }
 
   &:hover:not(:disabled) {
     background: var(--accent);

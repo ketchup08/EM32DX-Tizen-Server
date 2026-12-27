@@ -133,6 +133,8 @@ export const api = {
   removePlaylist: (playlistId: number) => request<void>('DELETE', `/api/playlists/${playlistId}`),
   /** An entry left out the next time the panel comes to it (or not after all); other panels are not affected. */
   skipPicture: (id: string, playlistId: number, entry: number, skip: boolean) => request<PlaylistPosition>('POST', `/api/panels/${id}/playlists/${playlistId}/skip`, { entry, skip }),
+  /** The panel's own order of a playlist: a new random one, or the playlist's; other panels are not affected. */
+  orderPlaylist: (id: string, playlistId: number, random: boolean) => request<PlaylistPosition>('POST', `/api/panels/${id}/playlists/${playlistId}/order`, { random }),
   events: (id: string) => request<LogEntry[]>('GET', `/api/panels/${id}/events?limit=30`),
   /** A new picture as the screen would show it, not stored: a JPEG. For no panel in particular (null), on a screen of `portrait`. */
   previewOf: async (id: string | null, file: File, options: RenderOptions, width: number, target: PreviewTarget = 'view', portrait = false) => {

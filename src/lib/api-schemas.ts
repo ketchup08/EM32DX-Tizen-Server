@@ -207,12 +207,14 @@ export const PlaylistEntrySchema = z
 export const PlaylistPositionSchema = z
   .object({
     id: z.number().int().openapi({ description: 'The playlist (see /api/playlists)' }),
+    random: z.boolean().openapi({ description: 'The panel shows it in a random order of its own, not in the playlist\u2019s' }),
+    order: z.array(z.number().int()).openapi({ description: 'The entries (ids) in the order the panel shows them' }),
     active: z
       .number()
       .int()
       .nullable()
-      .openapi({ description: 'The entry the panel shows of it (its index in entries): the one taken last, or the cursor\u2019s when none was taken since it was moved by hand; null when empty' }),
-    cursor: z.number().int().openapi({ description: 'Where the panel goes on when a playlist entry of its scheduler that shows it comes around: at the first entry from this position that is not skipped (next)' }),
+      .openapi({ description: 'The entry the panel shows of it (its index in order): the one taken last, or the cursor\u2019s when none was taken since it was moved by hand; null when empty' }),
+    cursor: z.number().int().openapi({ description: 'Where the panel goes on when a playlist entry of its scheduler that shows it comes around: at the first entry from this position in order that is not skipped (next)' }),
     skipped: z.array(z.number().int()).openapi({ description: 'The entries (ids) left out the next time the panel comes to them' }),
     lastTakenAt: z.string().nullable().openapi({ description: 'When the panel last took a picture of it; null for none' }),
     next: PlaylistEntrySchema.nullable().openapi({ description: 'The entry the panel takes next; null when empty' }),
@@ -476,6 +478,11 @@ export const PlaylistSkipSchema = z
     skip: z.boolean().default(true).openapi({ description: 'false: it is not skipped after all' }),
   })
   .openapi('PlaylistSkip')
+
+/** The order a panel shows a playlist in. */
+export const PlaylistOrderSchema = z
+  .object({ random: z.boolean().openapi({ description: 'true: a new random order, false: the playlist\u2019s own' }) })
+  .openapi('PlaylistOrder')
 
 /** A new, empty playlist; add its entries right after (POST /api/playlists/{playlistId}/entries). */
 export const PlaylistCreateSchema = z

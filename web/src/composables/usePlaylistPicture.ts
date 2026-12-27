@@ -12,7 +12,8 @@ interface OpenPicture {
 /**
  * One picture of a playlist edited from a panel's page, in the scheduler's
  * picture dialog (EntryModal), and saved alone. The playlist is shared, so it
- * changes on every panel showing it; skipping a picture is this panel's alone.
+ * changes on every panel showing it; what it
+ * skips and its order are this panel's alone.
  */
 export function usePlaylistPicture(
   panelId: () => string,
@@ -51,5 +52,8 @@ export function usePlaylistPicture(
   /** A picture left out the next time this panel comes to it, or not after all. */
   const skip = (playlistId: number, entryId: number, on: boolean) => run(() => api.skipPicture(panelId(), playlistId, entryId, on))
 
-  return { open, problem, others, edit, save, skip }
+  /** This panel's order of a playlist: a new random one, or the playlist's own. */
+  const setRandom = (playlistId: number, random: boolean) => run(() => api.orderPlaylist(panelId(), playlistId, random))
+
+  return { open, problem, others, edit, save, skip, setRandom }
 }

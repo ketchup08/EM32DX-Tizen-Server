@@ -51,7 +51,9 @@ export function panelPlaylists({ panel, status }: PanelWithStatus, playlists: Pl
     const mine = picks.filter((e) => e.playlist === id)
     /** The options under each picture's own: the scheduler entry's over the panel's. */
     const below = layered(panel.options, mine[0]!.options)
-    const pictures = [...list.entries.slice(position.cursor), ...list.entries.slice(0, position.cursor)].slice(0, MOST).map((entry) => {
+    const { order, cursor } = position
+    const entries = [...order.slice(cursor), ...order.slice(0, cursor)].flatMap((entryId) => list.entries.find((e) => e.id === entryId) ?? [])
+    const pictures = entries.slice(0, MOST).map((entry) => {
       // A url's picture is the panel's own download: another panel's may be a different one.
       const fileId = entry.type === 'url' ? status.urlPictures.find((u) => u.url === entry.url)?.fileId : entry.image
       return { entryId: entry.id, picture: fileId ? { fileId, options: layered(below, entry.options) } : null, skipped: position.skipped.includes(entry.id) }
@@ -64,12 +66,13 @@ export function panelPlaylists({ panel, status }: PanelWithStatus, playlists: Pl
       {
         id: list.id,
         name: list.name,
+        random: position.random,
         /** When the scheduler entries that pick it come, in words. */
         times: mine.map((e) => `${whenOf(e).time} ${whenOf(e).sub}`).join(', '),
         below,
         coming: pictures.map((p): ComingPicture => ({ ...p, when: p.skipped ? 'Skipped' : (times.shift() ?? 'Later') })),
         /** How many more pictures it has than `coming`. */
-        more: list.entries.length - pictures.length,
+        more: entries.length - pictures.length,
       },
     ]
   })

@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto'
 import { InvalidInput, NoSuchEntry } from '../errors.js'
 import type { PanelEvents } from '../events.js'
 import { checkUrl, intake, optionsOf, type PictureChange } from '../pictures/source.js'
@@ -104,7 +105,7 @@ export class PlaylistEditor {
    */
   step(panelId: string, playlistId: number, by: -1 | 1): void {
     const playlist = this.get(playlistId)
-    const ids = this.repo.entries(playlistId).map((e) => e.id)
+    const ids = this.repo.entries(playlistId, panelId).map((e) => e.id)
     const active = activePosition(this.repo.cursor(panelId, playlistId), ids)
     if (active === null) return
     const position = (active + by + ids.length) % ids.length
@@ -127,6 +128,17 @@ export class PlaylistEditor {
     if (skip && others.length >= ids.length - 1) throw new InvalidInput('one picture of the playlist has to be left to show')
     this.repo.setCursor(panelId, playlistId, cursor, lastTakenAt, skip ? [...others, entryId] : others)
     this.events.emit({ type: 'playlistStepped', panelId, what: `the playlist ${playlist.name}: picture ${ids.indexOf(entryId) + 1} ${skip ? 'skipped once' : 'not skipped after all'}` })
+  }
+
+  /**
+   * The panel shows the playlist in a random order of its own, a new one each
+   * time this is set, or in the playlist's order. It stays at the picture it
+   * shows and goes on from there; other panels are not affected.
+   */
+  setRandom(panelId: string, playlistId: number, random: boolean): void {
+    const playlist = this.get(playlistId)
+    this.repo.setOrder(panelId, playlistId, random ? randomInt(2 ** 31) : null)
+    this.events.emit({ type: 'playlistStepped', panelId, what: `the playlist ${playlist.name} in ${random ? 'a random' : 'its own'} order` })
   }
 
   /**

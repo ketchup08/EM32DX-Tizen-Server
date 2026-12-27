@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context } from '../../../src/lib/context.js'
 import { NoSuchEntry } from '../../../src/lib/panel-app/errors.js'
-import { activePosition, moveCursor, nextPosition, playlistNext, skipsLeft, type PlaylistEntry } from '../../../src/lib/panel-app/playlist/model.js'
+import { activePosition, moveCursor, nextPosition, panelOrder, playlistNext, skipsLeft, type PlaylistEntry } from '../../../src/lib/panel-app/playlist/model.js'
 import { toIso } from '../../../src/lib/time.js'
 import { type Panel } from '../../../src/lib/panels/registry.js'
 import { BATTERY, JPEG, picture, pictureIn, PNG, setup } from '../../helpers/panel-app.js'
@@ -311,6 +311,53 @@ describe('the playlists', () => {
     expect(() => skip(3)).toThrow('one picture of the playlist has to be left to show')
     ctx.playlists.removeEntry(list.id, entries[1]!.id)
     expect(rotation.position(panel.id, list.id).skipped).toEqual([entries[0]!.id, entries[2]!.id])
+  })
+
+  it('gives each seed an order that stays when entries come and go (panelOrder)', () => {
+    const entries = [1, 2, 3, 4, 5, 6].map((id) => ({ id }))
+    const order = (seed: number | null, of = entries) => panelOrder(of, seed).map((e) => e.id)
+    expect(order(null)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(order(7)).toEqual(order(7, [...entries].reverse()))
+    expect(order(7, [...entries, { id: 7 }]).filter((id) => id !== 7)).toEqual(order(7))
+    // Every entry comes first about as often.
+    const first = new Map<number, number>()
+    for (let i = 0; i < 6000; i++) {
+      const id = order(i * 357_913)[0]!
+      first.set(id, (first.get(id) ?? 0) + 1)
+    }
+    for (const { id } of entries) expect(Math.abs(first.get(id)! - 1000)).toBeLessThan(200)
+  })
+
+  it('shows every picture once around in a random order, on that panel only, going on from the one it shows', async () => {
+    const list = ctx.playlists.create('Random')
+    const colors = ['#3a6', '#a36', '#63a', '#6a3', '#36a']
+    const pictures = await Promise.all(colors.map(async (c) => ({ data: await picture(64, 32, c) })))
+    ctx.playlists.replace(list.id, { name: 'Random', entries: colors.map((_, upload) => ({ type: 'image' as const, upload })) }, pictures)
+    const ids = ctx.playlists.entries(list).map((e) => e.id)
+    const other = ctx.panels.add({ name: 'Other', host: '127.0.0.2', pin: null })
+    let at = 0
+    const next = (of = panel) => ctx.playlistRotation.take(of.id, list.id, new Map(), (at += 60_000))?.entry.id
+    const place = () => ctx.playlistRotation.position(panel.id, list.id)
+    const shown = () => place().order[place().active!]
+
+    expect([next(), next()]).toEqual([ids[0], ids[1]])
+    ctx.playlists.setRandom(panel.id, list.id, true)
+    expect(shown()).toBe(ids[1])
+    const { order, cursor } = place()
+    const round = [...order.slice(cursor), ...order.slice(0, cursor)]
+    ctx.playlists.skip(panel.id, list.id, round[1]!, true)
+    expect([next(), next(), next(), next()]).toEqual([round[0], round[2], round[3], round[4]])
+    expect(next(other)).toBe(ids[0])
+
+    // Shuffling or shortening the playlist changes nothing in this panel's order.
+    ctx.playlists.shuffle(list.id)
+    expect(place()).toMatchObject({ order, random: true })
+    ctx.playlists.removeEntry(list.id, round[2]!)
+    expect(place().order).toEqual(order.filter((id) => id !== round[2]))
+    expect(shown()).toBe(round[4])
+    ctx.playlists.setRandom(panel.id, list.id, false)
+    expect(place()).toMatchObject({ order: ctx.playlists.entries(list).map((e) => e.id), random: false })
+    expect(shown()).toBe(round[4])
   })
 
   it('keeps a panel at the picture it shows when the entries change (moveCursor)', () => {

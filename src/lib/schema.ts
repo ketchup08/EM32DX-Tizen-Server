@@ -188,6 +188,8 @@ export const playlistCursors = sqliteTable(
     takenAt: text('taken_at'),
     /** The entries (ids) left out the next time the panel comes to them. */
     skipped: text('skipped', { mode: 'json' }).$type<number[]>().notNull().default([]),
+    /** The random order the panel shows it in (panelOrder; cursor is a position in it); null: the playlist's own. */
+    seed: integer('seed'),
   },
   (t) => [primaryKey({ columns: [t.panelId, t.playlistId] })],
 )

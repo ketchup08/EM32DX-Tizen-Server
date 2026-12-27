@@ -79,8 +79,8 @@ describe('the migration to global playlists', () => {
       ])
       expect(ctx.playlists.entries({ id: 3 })).toMatchObject([{ id: 10, image: fileId }, { id: 11, url: 'http://127.0.0.1:1/a.jpg' }])
       expect(ctx.playlists.entries({ id: 8 })).toMatchObject([{ id: 12 }])
-      expect(ctx.playlistRotation.position('aaa', 3)).toEqual({ cursor: 1, lastTakenAt: taken, skipped: [], active: 0 })
-      expect(ctx.playlistRotation.position('bbb', 3)).toEqual({ cursor: 0, lastTakenAt: null, skipped: [], active: 0 })
+      expect(ctx.playlistRotation.position('aaa', 3)).toEqual({ cursor: 1, lastTakenAt: taken, skipped: [], random: false, order: [10, 11], active: 0 })
+      expect(ctx.playlistRotation.position('bbb', 3)).toEqual({ cursor: 0, lastTakenAt: null, skipped: [], random: false, order: [10, 11], active: 0 })
       // An entry that picked none picks its panel's first; the others are as they were.
       expect(ctx.schedulers.get('aaa').entries.map((e) => [e.id, e.playlist])).toEqual([[20, 3], [21, 5], [22, null]])
       expect(ctx.schedulers.get('bbb').entries.map((e) => [e.id, e.playlist, e.image])).toEqual([[23, 8, null], [24, null, fileId]])

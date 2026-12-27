@@ -39,6 +39,8 @@ export interface PlaylistCursor {
   lastTakenAt: string | null
   /** The entries (ids) left out the next time the panel comes to them. */
   skipped?: number[]
+  /** The random order it shows the entries in (panelOrder); null: the playlist's own. */
+  seed?: number | null
 }
 
 /** One entry of the playlist: where its picture comes from, and how it is shown. */
@@ -57,6 +59,24 @@ export type StoredPlaylistEntry = Omit<PlaylistEntry, 'id' | 'options'> & { id?:
 /** An entry as stored, read for the rotation: its options validated like a scheduler entry's. */
 export function normalizePlaylistEntry(e: StoredPlaylistEntry): PlaylistEntry {
   return { id: e.id ?? 0, type: e.type, image: e.image ?? null, url: e.url ?? null, options: readEntryOptions(e.options) }
+}
+
+/**
+ * The entries in the order a panel shows them: the playlist's own, or with a
+ * seed a random one. Each entry's place comes from the seed and its id alone,
+ * so the order stays when the playlist's entries change: a new one comes in
+ * somewhere, the others keep theirs.
+ */
+export function panelOrder<T extends { id: number }>(entries: readonly T[], seed: number | null): T[] {
+  if (seed === null) return [...entries]
+  // The end of MurmurHash3: well mixed, and never the same for two ids.
+  const key = ({ id }: T) => {
+    let h = id ^ seed
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b)
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
+    return (h ^ (h >>> 16)) >>> 0
+  }
+  return [...entries].sort((a, b) => key(a) - key(b))
 }
 
 /**

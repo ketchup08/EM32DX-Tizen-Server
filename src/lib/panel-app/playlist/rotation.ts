@@ -28,10 +28,11 @@ export class PlaylistRotation {
     return this.repo.list()
   }
 
-  /** Where the panel is in a playlist: its cursor, and the entry it shows (its position; null when empty). */
-  position(panelId: string, playlistId: number): Required<PlaylistCursor> & { active: number | null } {
-    const at = this.repo.cursor(panelId, playlistId)
-    return { ...at, active: activePosition(at, this.repo.entries(playlistId).map((e) => e.id)) }
+  /** Where the panel is in a playlist: the order it shows the entries in (their ids), its cursor and the entry it shows (positions in it; null when empty). */
+  position(panelId: string, playlistId: number): Omit<Required<PlaylistCursor>, 'seed'> & { random: boolean; order: number[]; active: number | null } {
+    const { seed, ...at } = this.repo.cursor(panelId, playlistId)
+    const order = this.repo.entries(playlistId, panelId).map((e) => e.id)
+    return { ...at, random: seed !== null, order, active: activePosition(at, order) }
   }
 
   /** The picture an entry brings right now: a stored one (image), or the url's last download; null when there is none. */
@@ -49,7 +50,7 @@ export class PlaylistRotation {
    * playlist, or when its picture is not there.
    */
   peek(panelId: string, playlistId: number, downloads: Downloads): { picture: string; options: RenderOptions } | null {
-    const entries = this.repo.entries(playlistId)
+    const entries = this.repo.entries(playlistId, panelId)
     if (entries.length === 0) return null
     const entry = entries[activePosition(this.repo.cursor(panelId, playlistId), entries.map((e) => e.id))!]!
     const picture = this.pictureOf(panelId, entry, downloads)
@@ -59,7 +60,7 @@ export class PlaylistRotation {
   /** The entry the panel takes next, with the picture it brings right now (what the web UI shows of a playlist entry); null when empty. */
   upcoming(panelId: string, playlistId: number, downloads: Downloads): (PlaylistEntry & { picture: string | null }) | null {
     const { cursor, skipped } = this.repo.cursor(panelId, playlistId)
-    const next = playlistNext(this.repo.entries(playlistId), cursor, skipped)
+    const next = playlistNext(this.repo.entries(playlistId, panelId), cursor, skipped)
     return next && { ...next.entry, picture: this.pictureOf(panelId, next.entry, downloads) }
   }
 
@@ -76,7 +77,7 @@ export class PlaylistRotation {
    */
   due(panelId: string, playlistId: number, downloads: Downloads, now: number): { url: string; forAt: number }[] {
     const { cursor, lastTakenAt, skipped } = this.repo.cursor(panelId, playlistId)
-    const next = playlistNext(this.repo.entries(playlistId), cursor, skipped)
+    const next = playlistNext(this.repo.entries(playlistId, panelId), cursor, skipped)
     if (!next || next.entry.type !== 'url' || !next.entry.url) return []
     const url = next.entry.url
     const have = downloads.get(url)
@@ -136,7 +137,7 @@ export class PlaylistRotation {
    */
   private next(panelId: string, playlistId: number, downloads: Downloads, leaveOut = true): { entry: PlaylistEntry; picture: string; cursor: number } | null {
     const { cursor, skipped } = this.repo.cursor(panelId, playlistId)
-    const entries = this.repo.entries(playlistId)
+    const entries = this.repo.entries(playlistId, panelId)
     for (let i = 0; i < entries.length; i++) {
       const position = (cursor + i) % entries.length
       if (leaveOut && skipped.includes(entries[position]!.id)) continue
