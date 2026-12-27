@@ -6,6 +6,7 @@ import { type MdcClientOptions, wakePanel } from './mdc/index.js'
 import { BatteryLog } from './panel-app/battery/log.js'
 import { AppConversation } from './panel-app/conversation/conversation.js'
 import { PanelEvents } from './panel-app/events.js'
+import { PanelTimeline } from './panel-app/timeline.js'
 import { AppInstaller } from './panel-app/package/installer.js'
 import { AppPackages } from './panel-app/package/packages.js'
 import { PanelDevice } from './panel-app/device/panel-device.js'
@@ -44,6 +45,8 @@ export interface PanelApp {
   /** Where the time and the timers come from. */
   clock: Clock
   timings: Timings
+  /** A panel's timeline: its current work, what comes next, and the recent history (panel-app/timeline.ts). */
+  timeline: PanelTimeline
   /** What each panel does and its battery readings, for the battery estimate. */
   battery: BatteryLog
   /** The signed package per panel, its URLs and the app's code. */
@@ -199,6 +202,7 @@ export function panelApp(
   const device = new PanelDevice(panels, packages, wol, clock, timings, activity, log, options.mdc)
   const conversation = new AppConversation({ panels, transaction, packages, states, schedulers: schedulerRepo, playlists: playlistRotation, screen, urls, downloads, device, events, panelLog, clock, timings, log, activity })
   const status = new PanelStatus({ packages, states, schedulers: schedulerRepo, screen, playlists: playlistRotation, pictures, renderSpecs, downloads, battery, clock, activity })
+  const timeline = new PanelTimeline({ states, schedulers, playlistRotation, pictures, downloads, screen, panelLog, clock })
   const installer = new AppInstaller({ settings, certs, packages, device, states, panelLog, status, clock, log, activity })
   const websocket = new WebSocketHub()
   const live = new LiveUpdates(websocket, { panels, status, certs, playlists, downloads }, log)
@@ -236,5 +240,5 @@ export function panelApp(
   panels.onChange((id, removed) => (removed ? live.panelRemoved(id) : live.panelChanged(id)))
   certs.onChange(() => live.certificatesChanged())
 
-  return { clock, timings, battery, packages, panelLog, states, events, activity, pictures, renderSpecs, renders, schedulers, playlists, playlistRotation, downloads, urls, screen, wol, device, conversation, status, installer, websocket, live }
+  return { clock, timings, battery, packages, panelLog, states, events, activity, pictures, renderSpecs, renders, schedulers, playlists, playlistRotation, downloads, urls, screen, wol, device, conversation, status, timeline, installer, websocket, live }
 }

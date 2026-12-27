@@ -103,6 +103,12 @@ describe('the migration to global playlists', () => {
   })
 })
 
+/** Reads a migration file and runs its statements the way the migrator does. */
+const sql = (file: string) => readFileSync(new URL(`../drizzle/${file}`, import.meta.url), 'utf8')
+const runMigration = (sqlite: Database.Database, file: string) => {
+  for (const statement of sql(file).split('--> statement-breakpoint').map((part) => part.trim()).filter(Boolean)) sqlite.exec(statement)
+}
+
 describe('the panel-name migration', () => {
   it('keeps the first of the panels sharing a name and suffixes the later ones, then indexes the name uniquely', () => {
     const sqlite = new Database(':memory:')

@@ -150,14 +150,52 @@ export class PlaylistRotation {
    */
   private next(panelId: string, playlistId: number, downloads: Downloads, leaveOut = true): { entry: PlaylistEntry; picture: string; cursor: number } | null {
     const { cursor, skipped } = this.repo.cursor(panelId, playlistId)
+    return this.nextFrom(panelId, playlistId, downloads, cursor, skipped, leaveOut)
+  }
+
+  /**
+   * The next picture from a cursor (and the entries skipped by hand) without
+   * taking it, and where the cursor would go after it. The timeline walks a
+   * playlist's upcoming pictures with it, keeping the cursor (and the skips)
+   * itself, so reading a timeline never takes anything.
+   */
+  private nextFrom(
+    panelId: string,
+    playlistId: number,
+    downloads: Downloads,
+    cursor: number,
+    skipped: number[],
+    leaveOut: boolean,
+  ): { entry: PlaylistEntry; picture: string; cursor: number } | null {
     const entries = this.repo.entries(playlistId, panelId)
+    if (entries.length === 0) return null
     for (let i = 0; i < entries.length; i++) {
       const position = (cursor + i) % entries.length
       if (leaveOut && skipped.includes(entries[position]!.id)) continue
       const picture = this.pictureOf(panelId, entries[position]!, downloads)
       if (picture !== null) return { entry: entries[position]!, picture, cursor: (position + 1) % entries.length }
     }
-    return leaveOut && skipped.length ? this.next(panelId, playlistId, downloads, false) : null
+    return leaveOut && skipped.length ? this.nextFrom(panelId, playlistId, downloads, cursor, skipped, false) : null
+  }
+
+  /**
+   * The next `count` pictures the playlist shows for the panel, in order, from
+   * where the panel is (its cursor, the entries skipped by hand left out
+   * unless none has a picture): what the timeline lists for a playlist entry.
+   * Read-only — the cursor and the skips are not changed.
+   */
+  peekSequence(panelId: string, playlistId: number, downloads: Downloads, count: number): { picture: string; options: RenderOptions }[] {
+    const { cursor, skipped } = this.repo.cursor(panelId, playlistId)
+    const out: { picture: string; options: RenderOptions }[] = []
+    let at = cursor
+    let left = skipped
+    while (out.length < count) {
+      const next = this.nextFrom(panelId, playlistId, downloads, at, left, true)
+      if (!next) break
+      out.push({ picture: next.picture, options: next.entry.options })
+      at = next.cursor
+    }
+    return out
   }
 }
 

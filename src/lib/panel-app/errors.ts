@@ -19,3 +19,12 @@ export class NoSuchPanel extends PanelAppError {}
 
 /** An entry id the panel's scheduler does not have: 404. */
 export class NoSuchEntry extends PanelAppError {}
+
+/** A picture the panel does not have (another panel's, or one that was deleted): 404. */
+export class NoSuchPicture extends PanelAppError {}
+
+/**
+ * Not possible right now: a timeline action has nothing to act on (no next or
+ * previous work): 409.
+ */
+export class NothingToDo extends PanelAppError {}

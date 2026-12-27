@@ -13,6 +13,7 @@ import type {
   PanelView as Panel,
   PanelInput,
   PanelWithStatus,
+  PanelTimeline,
   RenderOptionInfo,
   SchedulerInput,
   SchedulerView,
@@ -21,7 +22,10 @@ import type {
   PlaylistPosition,
   PlaylistView,
   Settings,
+  ShowWork,
   Showing,
+  TimelineEntry,
+  TimelineWork,
   UrlPicture,
 } from '../../src/lib/api-schemas'
 // Plain constants and functions, no Node: shared with the server as they are.
@@ -49,6 +53,7 @@ export type {
   Panel,
   PanelInput,
   PanelWithStatus,
+  PanelTimeline,
   PanelActivity,
   RenderOptionInfo,
   SchedulerInput,
@@ -58,7 +63,10 @@ export type {
   PlaylistPosition,
   PlaylistView as Playlist,
   Settings,
+  ShowWork,
   Showing,
+  TimelineEntry,
+  TimelineWork,
   UrlPicture,
 }
 

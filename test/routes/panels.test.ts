@@ -280,9 +280,9 @@ describe('panel names as identities', () => {
     const kitchen = await addPanel('Kitchen')
     expect((await put(kitchen.id, { name: 'Hall', host: '10.0.0.9' })).status).toBe(400)
 
-    // A send/subresource addresses the panel by its new name, like by id.
-    expect((await app.request('/api/panels/Living%20room/playlists')).status).toBe(200)
-    expect((await app.request('/api/panels/Nope/playlists')).status).toBe(404)
+    // The panel is addressable by its new name, and a subresource resolves it too (the playlist subresources take the panel first).
+    expect((await app.request('/api/panels/Living%20room')).status).toBe(200)
+    expect((await app.request('/api/panels/Nope/playlists/1/step')).status).toBe(404)
   })
 
   it('allows a rename to its own older name and a case-only change of its own', async () => {

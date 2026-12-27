@@ -267,6 +267,43 @@ export const PanelWithStatusSchema = z.object({ panel: PanelSchema, status: AppS
 
 export const LogEntrySchema = z.object({ at: z.string(), event: z.string(), data: z.unknown() }).openapi('LogEntry')
 
+/** One work on a panel's timeline: its picture and its title, and nothing else (the server keeps no author or year). */
+export const TimelineWorkSchema = z
+  .object({
+    pictureId: z.string().openapi({ description: 'The picture (its file id, the one the panel serves)' }),
+    title: z.string().openapi({ description: "The picture's title; empty when it has none" }),
+  })
+  .openapi('TimelineWork')
+
+/** One entry of a panel's recent history: what the app showed, or a timeline action. */
+export const TimelineEntrySchema = z
+  .object({
+    at: z.string(),
+    event: z.string().openapi({ description: 'shown/displayed from the app, or timeline for an action of this API' }),
+    pictureId: z.string().nullable().openapi({ description: 'The picture shown (its file id), when it is known' }),
+    title: z.string().nullable().openapi({ description: 'Its title, when the picture is still kept (or the action logged one)' }),
+    action: z.enum(['show', 'skip', 'back']).nullable().openapi({ description: 'For a timeline entry: the action that asked for the picture' }),
+  })
+  .openapi('TimelineEntry')
+
+/** A panel's timeline: the work it shows now, the works after it in order, and the recent history (newest first). */
+export const PanelTimelineSchema = z
+  .object({
+    current: TimelineWorkSchema.nullable(),
+    upcoming: z.array(TimelineWorkSchema),
+    recent: z.array(TimelineEntrySchema),
+  })
+  .openapi('PanelTimeline')
+
+/** The work to show now: its id (the timeline's pictureId, sent as workId). */
+export const ShowWorkSchema = z
+  .object({
+    workId: z.string().min(1).optional().openapi({ description: 'The work to show: its picture id (one of the timeline’s works)' }),
+    pictureId: z.string().min(1).optional().openapi({ description: 'The same, under the name the work objects use' }),
+  })
+  .refine((value) => value.workId !== undefined || value.pictureId !== undefined, { message: 'a work (workId or pictureId) is required' })
+  .openapi('ShowWork')
+
 const certificateRow = createSelectSchema(certificates)
 
 export const CertificateInfoSchema = z
@@ -501,6 +538,10 @@ export type UrlPicture = z.infer<typeof UrlPictureSchema>
 export type AppStatus = z.infer<typeof AppStatusSchema>
 export type PanelWithStatus = z.infer<typeof PanelWithStatusSchema>
 export type LogEntry = z.infer<typeof LogEntrySchema>
+export type TimelineWork = z.infer<typeof TimelineWorkSchema>
+export type TimelineEntry = z.infer<typeof TimelineEntrySchema>
+export type PanelTimeline = z.infer<typeof PanelTimelineSchema>
+export type ShowWork = z.infer<typeof ShowWorkSchema>
 export type CertificateInfo = z.infer<typeof CertificateInfoSchema>
 export type CertificatesView = z.infer<typeof CertificatesSchema>
 export type Settings = z.infer<typeof SettingsSchema>

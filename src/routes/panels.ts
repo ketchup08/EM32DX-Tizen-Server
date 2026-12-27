@@ -18,6 +18,8 @@ import {
   PlaylistPositionSchema as PlaylistPosition,
   PlaylistSkipSchema as PlaylistSkip,
   PlaylistStepSchema as PlaylistStep,
+  PanelTimelineSchema as PanelTimeline,
+  ShowWorkSchema as ShowWork,
 } from '../lib/api-schemas.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
 import { json, oneUpload, readBody, withPictures } from './body.js'
@@ -244,6 +246,62 @@ const events = createRoute({
   responses: { 200: json(z.array(LogEntrySchema), 'Reports, newest first'), ...errors },
 })
 
+const timelineTags = ['timeline']
+
+/** The timeline query: how many upcoming works and recent entries to return. */
+const timelineQuery = z.object({
+  upcoming: z.coerce.number().int().min(0).max(50).default(20).openapi({ description: 'How many upcoming works to list' }),
+  recent: z.coerce.number().int().min(0).max(200).default(10).openapi({ description: 'How many recent entries to list' }),
+})
+
+const timelineGet = createRoute({
+  method: 'get',
+  path: '/{id}/timeline',
+  summary: 'The panel’s timeline: current, upcoming and recent',
+  description:
+    'The work the panel shows (from the scheduler it follows; a change made through this API is what the panel’s next question serves), the works after it in the order they come ' +
+    '(the scheduler and its playlists, within a week), and the recent display history ' +
+    '(the app’s shown/displayed reports and this API’s actions), newest first. A work carries its picture and its title only: the server keeps no author or year. ' +
+    'It reads only — it does not change what the panel shows.',
+  tags: timelineTags,
+  request: { params: Id, query: timelineQuery },
+  responses: { 200: json(PanelTimeline, 'The timeline'), ...errors },
+})
+
+const showWork = createRoute({
+  method: 'post',
+  path: '/{id}/timeline/show',
+  summary: 'Show a work now',
+  description:
+    'Make one of the panel’s works display at once: it becomes the scheduler’s now entry, so /panel/next serves it from the panel’s next question, and the action is kept in the panel’s history. ' +
+    'The work is one of the timeline’s works (workId, or the pictureId the work objects use). Returns the timeline after the action.',
+  tags: timelineTags,
+  request: { params: Id, body: { required: true, content: { 'application/json': { schema: ShowWork } } } },
+  responses: { 200: json(PanelTimeline, 'The timeline after the action'), ...errors },
+})
+
+const skipNext = createRoute({
+  method: 'post',
+  path: '/{id}/timeline/skip',
+  summary: 'Skip to the next work',
+  description:
+    'Advance to the next work in the timeline and show it at once (as show-now does); 409 when there is no next work. Returns the timeline after the action.',
+  tags: timelineTags,
+  request: { params: Id, body: { required: true, content: { 'application/json': { schema: z.object({}) } } } },
+  responses: { 200: json(PanelTimeline, 'The timeline after the action'), 409: json(ErrorSchema, 'No next work'), ...errors },
+})
+
+const goBack = createRoute({
+  method: 'post',
+  path: '/{id}/timeline/back',
+  summary: 'Go back to the previous work',
+  description:
+    'Show the work the panel showed before the current one (the previous entry of the history); 409 when there is none. Returns the timeline after the action.',
+  tags: timelineTags,
+  request: { params: Id, body: { required: true, content: { 'application/json': { schema: z.object({}) } } } },
+  responses: { 200: json(PanelTimeline, 'The timeline after the action'), 409: json(ErrorSchema, 'No previous work'), ...errors },
+})
+
 const notFound = { error: 'No such panel', issues: [] }
 
 const FileId = Id.extend({ fileId: z.string().openapi({ param: { name: 'fileId', in: 'path' }, example: '3f2a9c0d1e4b5a6c' }) })
@@ -382,6 +440,13 @@ export function panelsRoutes(ctx: Context) {
       return c.json(ctx.status.playlist(id, playlistId), 200)
     })
     .openapi(events, (c) => c.json(ctx.panelLog.latest(c.var.panel.id, c.req.valid('query').limit), 200))
+    .openapi(timelineGet, (c) => c.json(ctx.timeline.get(c.var.panel, c.req.valid('query')), 200))
+    .openapi(showWork, (c) => {
+      const { workId, pictureId } = c.req.valid('json')
+      return c.json(ctx.timeline.show(c.var.panel, workId ?? pictureId!), 200)
+    })
+    .openapi(skipNext, (c) => c.json(ctx.timeline.skip(c.var.panel), 200))
+    .openapi(goBack, (c) => c.json(ctx.timeline.back(c.var.panel), 200))
     .openapi(previewStored, async (c) => {
       const options = previewOptions(c.req.valid('query'))
       if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
