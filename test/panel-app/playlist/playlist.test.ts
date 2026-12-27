@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type Context } from '../../../src/lib/context.js'
 import { NoSuchEntry } from '../../../src/lib/panel-app/errors.js'
 import { activePosition, moveCursor, nextPosition, panelOrder, playlistNext, skipsLeft, type PlaylistEntry } from '../../../src/lib/panel-app/playlist/model.js'
+import { toReport } from '../../../src/lib/panel-app/protocol/report.js'
 import { toIso } from '../../../src/lib/time.js'
 import { type Panel } from '../../../src/lib/panels/registry.js'
 import { BATTERY, JPEG, picture, pictureIn, PNG, setup } from '../../helpers/panel-app.js'
@@ -212,6 +213,84 @@ describe('the playlists', () => {
     const nextMinute = ctx.conversation.answer(panel, { ...BATTERY, reason: 'poll' }, noon() + 5 * 60_000)
     expect(pictureIn(nextMinute)).toBe(secondTwo.image)
     expect(ctx.playlistRotation.position(panel.id, two.id)).toMatchObject({ cursor: 0 })
+  })
+
+  describe('the "next" button', () => {
+    const press = (now: number, key: object = { type: 'keydown', key: 'ArrowRight', key_code: 39 }) => ctx.conversation.report(panel.id, toReport({ event: 'key', ...key }), now)
+    const ask = (now: number, shown = '', reason: 'poll' | 'start' = 'poll') => ctx.conversation.answer(panel, { ...BATTERY, reason, shown }, now)
+    const three = async (name: string) => {
+      const playlist = ctx.playlists.create(name)
+      const uploads = await Promise.all(['#3a6', '#a36', '#63a'].map(async (c, i) => ({ data: await picture(64, 32, c), title: `${name}${i}` })))
+      ctx.playlists.replace(playlist.id, { name, entries: uploads.map((_, i) => ({ type: 'image' as const, upload: i })) }, uploads)
+      return { id: playlist.id, images: ctx.playlists.entries(playlist).map((e) => e.image), ids: ctx.playlists.entries(playlist).map((e) => e.id) }
+    }
+    const MIN = 60_000
+
+    it('shows the next picture of the playlist, one per press, and the schedule goes on from there', async () => {
+      const { id, images } = await three('One')
+      ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'playlist', cron: '0 * * * *', playlist: id }] })
+      const first = ask(noon())
+      expect(pictureIn(first)).toBe(images[0])
+      press(noon() + 5 * MIN)
+      const second = ask(noon() + 5 * MIN + 3_000, first.file_id)
+      expect(pictureIn(second)).toBe(images[1])
+      // It stays, also through a boot, until the entry comes around.
+      expect(pictureIn(ask(noon() + 30 * MIN, second.file_id, 'start'))).toBe(images[1])
+      expect(pictureIn(ask(noon() + 60 * MIN, second.file_id))).toBe(images[2])
+      press(noon() + 70 * MIN)
+      press(noon() + 70 * MIN + 500)
+      expect(pictureIn(ask(noon() + 71 * MIN))).toBe(images[1]) // around the end
+    })
+
+    it('leaves out a skipped picture', async () => {
+      const { id, ids, images } = await three('One')
+      ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'playlist', cron: '0 * * * *', playlist: id }] })
+      ask(noon())
+      ctx.playlists.skip(panel.id, id, ids[1]!, true)
+      press(noon() + MIN)
+      expect(pictureIn(ask(noon() + 2 * MIN))).toBe(images[2])
+    })
+
+    it('does not move on again when the entry comes that was shown a little early', async () => {
+      const { id, images } = await three('One')
+      ctx.schedulers.replace(panel.id, { standby: 'deep', entries: [{ type: 'playlist', cron: '0 * * * *', playlist: id }] })
+      const first = ask(noon() - 5 * MIN, '', 'start')
+      ctx.conversation.report(panel.id, toReport({ event: 'shown', file_id: first.file_id }), noon() - 5 * MIN)
+      ask(noon() - 4 * MIN, first.file_id)
+      press(noon() - 3 * MIN)
+      expect(pictureIn(ask(noon() - 2 * MIN, first.file_id))).toBe(images[1])
+      expect(pictureIn(ask(noon() + MIN))).toBe(images[1])
+      expect(pictureIn(ask(noon() + 60 * MIN))).toBe(images[2])
+    })
+
+    it('changes only the playlist on the screen, and nothing while another picture is', async () => {
+      const one = await three('One')
+      const two = await three('Two')
+      ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'playlist', cron: '0 11 * * *', playlist: one.id }, { type: 'playlist', cron: '0 12 * * *', playlist: two.id }, { type: 'image', cron: '0 14 * * *', upload: 0 }] }, [{ data: PNG, title: 'Sunset' }])
+      ask(noon() - 30 * MIN)
+      ask(noon())
+      press(noon() + MIN)
+      ask(noon() + 2 * MIN)
+      expect(ctx.playlistRotation.position(panel.id, one.id)).toMatchObject({ cursor: 1 })
+      expect(ctx.playlistRotation.position(panel.id, two.id)).toMatchObject({ cursor: 2 })
+      const sunset = ask(noon() + 120 * MIN)
+      press(noon() + 121 * MIN)
+      expect(ask(noon() + 122 * MIN, sunset.file_id).file_id).toBe(sunset.file_id)
+      expect(ctx.playlistRotation.position(panel.id, two.id)).toMatchObject({ cursor: 2 })
+    })
+
+    it('is that key pressed, no other, and nothing before the panel ever asked', async () => {
+      const { id } = await three('One')
+      ctx.schedulers.replace(panel.id, { standby: 'wifi', entries: [{ type: 'playlist', cron: '0 * * * *', playlist: id }] })
+      press(noon() - MIN)
+      expect(ctx.playlistRotation.position(panel.id, id)).toMatchObject({ cursor: 0, lastTakenAt: null })
+      ask(noon())
+      press(noon(), { type: 'keyup', key: 'ArrowRight', key_code: 39 })
+      press(noon(), { type: 'keydown', key: 'Enter', key_code: 13 })
+      expect(ctx.playlistRotation.position(panel.id, id)).toMatchObject({ cursor: 1 })
+      press(noon(), { key: 5 })
+      expect(ctx.playlistRotation.position(panel.id, id)).toMatchObject({ cursor: 1 })
+    })
   })
 
   it('reading the status does not move a playlist on: only the panel asking does', async () => {

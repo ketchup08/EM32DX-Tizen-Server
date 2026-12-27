@@ -129,6 +129,19 @@ export class PlaylistRotation {
   }
 
   /**
+   * The next picture at once, by hand (the frame's "next" button), in place of
+   * the one the occurrence at `shownAt` brought: that one counts as taken, so
+   * the playlist moves on again when its entry next comes around, not before
+   * (`shownAt` may be a little ahead: the early window, scheduler/timeline.ts).
+   * False when the playlist has no picture.
+   */
+  forward(panelId: string, playlistId: number, downloads: Downloads, shownAt: number, now = this.clock.now()): boolean {
+    const next = this.next(panelId, playlistId, downloads)
+    if (next) this.repo.advance(panelId, playlistId, next.cursor, Math.max(shownAt, now))
+    return next !== null
+  }
+
+  /**
    * The picture the next take gives, and where the cursor goes after it: the
    * entry at the cursor, or the first after it with a picture — an entry
    * whose picture is gone (a stored one deleted, a url not downloaded) is

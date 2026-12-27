@@ -60,13 +60,26 @@ const Clock = z.object({
   after_s: z.number().optional(),
 })
 
-const KnownSchema = z.discriminatedUnion('event', [Sleep, Reboot, Progress, Shown, Displayed, Clock])
+/** A key reached the page: the frame's "next" button is ArrowRight (isNextKey), the others are only logged. */
+const Key = z.object({
+  event: z.literal('key'),
+  type: z.string().optional().catch(undefined),
+  key: z.string().optional().catch(undefined),
+  key_code: z.number().optional().catch(undefined),
+})
+
+const KnownSchema = z.discriminatedUnion('event', [Sleep, Reboot, Progress, Shown, Displayed, Clock, Key])
 export type KnownReport = z.output<typeof KnownSchema>
 export type KnownEvent = KnownReport['event']
 export type ReportOf<E extends KnownEvent> = Extract<KnownReport, { event: E }>
 /** The events that are only logged. */
-export type LogEvent = 'alarm' | 'auto-sleep' | 'battery' | 'error' | 'key' | 'launch' | 'probe' | 'standby' | 'visibility' | 'wifi'
+export type LogEvent = 'alarm' | 'auto-sleep' | 'battery' | 'error' | 'launch' | 'probe' | 'standby' | 'visibility' | 'wifi'
 const KNOWN_EVENTS: readonly string[] = KnownSchema.options.map((o) => o.shape.event.value)
+
+/** The "next" button was pressed, as the app tells it (keys.ts): it asks again right after this report. */
+export function isNextKey({ type, key, key_code: code }: ReportOf<'key'>): boolean {
+  return type === 'keydown' && (key === 'ArrowRight' || code === 39)
+}
 
 export interface Report {
   /** "" when the body had none. */

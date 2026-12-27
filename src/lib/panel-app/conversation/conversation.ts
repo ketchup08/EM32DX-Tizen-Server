@@ -1,6 +1,6 @@
 import type { AppState } from '../../api-schemas.js'
 import type { Clock } from '../../clock.js'
-import type { Panel } from '../../panels/registry.js'
+import type { Panel, PanelRegistry } from '../../panels/registry.js'
 import type { Rotation } from '../../rotation.js'
 import { toIso } from '../../time.js'
 import { decideNext, withDecision, withHello } from './decide.js'
@@ -13,7 +13,7 @@ import type { Transaction } from '../store/transaction.js'
 import type { PanelScreen } from '../pictures/panel-screen.js'
 import { type AnswerPicture, type NextAnswer, toWire } from '../protocol/answer.js'
 import { formatGap, type Hello, isFreshWake } from '../protocol/hello.js'
-import { type KnownReport, logChars, type Report, type ReportOf } from '../protocol/report.js'
+import { isNextKey, type KnownReport, logChars, type Report, type ReportOf } from '../protocol/report.js'
 import { nowEntry, type Scheduler, type SchedulerEntry } from '../scheduler/model.js'
 import type { SchedulerRepo } from '../store/scheduler-repo.js'
 import type { PlaylistRotation, PlaylistTake } from '../playlist/rotation.js'
@@ -31,6 +31,7 @@ import type { UrlPictureFetcher } from '../pictures/url-pictures.js'
  */
 
 export interface ConversationParts {
+  panels: PanelRegistry
   transaction: Transaction
   packages: AppPackages
   states: PanelStateStore
@@ -209,9 +210,30 @@ export class AppConversation {
       case 'clock':
         this.learnClockDrift(panelId, report, now)
         return
+      case 'key':
+        if (isNextKey(report)) this.nextPicture(panelId, now)
+        return
       default:
         report satisfies never
     }
+  }
+
+  /**
+   * The "next" button on the frame: while the panel shows a playlist, that
+   * goes on to its next picture, which the app gets with the question it asks
+   * after the report. Any other picture stays.
+   */
+  private nextPicture(panelId: string, now: number): void {
+    const { panels, states, screen, playlists, downloads, events, log } = this.p
+    const panel = panels.get(panelId)
+    const state = states.get(panelId)
+    if (!panel || !state.scheduler) return
+    const { current } = screen.evaluate(panel, state, state.scheduler, now).timeline
+    const list = playlists.list()
+    const id = current.from === 'entry' && current.entry.type === 'playlist' ? pickedPlaylist(list, current.entry.playlist) : null
+    if (current.from !== 'entry' || id === null) return log(panelId, 'the next button: the panel shows no playlist, its picture stays')
+    if (!playlists.forward(panelId, id, downloads.downloaded(panelId), current.at, now)) return
+    events.emit({ type: 'playlistStepped', panelId, what: `the playlist ${list.find((p) => p.id === id)!.name} forward (the next button)` })
   }
 
   /**
