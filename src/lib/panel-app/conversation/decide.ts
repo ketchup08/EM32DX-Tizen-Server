@@ -32,14 +32,25 @@ export interface Facts {
   reboot: { for: string | null; tries: number; at: number | null }
   /** The panel's clock: what it gains (a fraction, null before it is learned), when the app last set it right (ms). */
   clock: { gain: number | null; setAt: number | null }
+  /**
+   * The alarms set on the panel and still to ring (ms, the server's clock): the current plan's and older plans' the app did not
+   * cancel (panel_state.set_ms, committed with the last answer). They are what makes the app hold up past a plan change.
+   */
+  setMs: readonly number[]
+  /** Where Samsung's screen refresh is set (ms), from the last sleep plan; null when there is none (panel_state.refresh_ms). */
+  refreshMs: number | null
+  /** The wake of the sleep the panel woke from (ms), null when it did not sleep: the alarm that rang, so it is not an old one. */
+  lastWakeAt: number | null
+  /** Whether the app's question is a wake (it just came up): the alarm it woke for has rung. */
+  woken: boolean
 }
 
 /** What the app does next (protocol/answer.ts writes it out). */
 export type Decision =
   /** Restart the panel so the launcher installs `version`; the `tries`th reboot for it. */
   | { action: 'reboot'; version: string; tries: number }
-  /** Stay up on the charger; `alarms` (ms): set should the panel go to sleep by itself. */
-  | { action: 'stay'; alarms: number[] }
+  /** Stay up on the charger; `alarms` (ms): set should the panel go to sleep by itself. `parkMs` on a hold: where the panel's own screen refresh goes, 12 h out, so it never redraws after the change (Frame 98e80a). `trackMs`: what to record as set (what rings); `alarms` when not given — a hold arms the panel-clock alarm, which rings at the plan's wake. */
+  | { action: 'stay'; alarms: number[]; parkMs?: number; trackMs?: number[] }
   /** Draw what there is and ask again in `waitS`: a download is on its way, or the next entry is too close to sleep for. */
   | { action: 'wait'; waitS: number; why: 'download' | 'entry-soon' }
   /** Sleep until `wakeAt`; the alarm rings at `alarm` by the panel's clock; network standby kept or not. */
@@ -58,9 +69,44 @@ export function decideNext(f: Facts, t: Timings): Decision {
     // Too close to sleep for: stay up for it.
     return { action: 'wait', waitS: Math.min(60, Math.max(t.answer.retryS, Math.floor((wake - f.now) / 1000))), why: 'entry-soon' }
   }
+  // What the plan asks the panel to set: its wake, moved onto Samsung's refresh
+  // minute when the two are within a minute (Frame 98e80a), so the refresh is
+  // not a second event and a usual day needs no stay and no second draw.
+  const planned = snapToRefresh(wake, f.refreshMs, f.lastWakeAt, t)
   // One alarm: the app starts itself at it (its Tizen alarm), so every wake runs the app.
   const deep = f.scheduler.standby === 'deep'
-  return { action: 'sleep', wakeAt: wake, alarm: deep ? alarmOnPanel(f.clock, wake, f.now, t) : wake, standby: !deep }
+  const sleep: Decision = {
+    action: 'sleep',
+    wakeAt: planned,
+    alarm: deep ? alarmOnPanel(f.clock, planned, f.now, t) : planned,
+    standby: !deep,
+  }
+  // The panel may still carry alarms from an older plan (a plan change while
+  // it slept or was up) and Samsung's refresh at a minute the plan does not
+  // ride on. Hold up past them instead of sleeping through a stale alarm
+  // (Frame 434062), parking the panel's own refresh 12 h out while it does
+  // (98e80a). What has rung is dropped first: it is not an old alarm.
+  const plan = [planned, sleep.alarm]
+  const early = earlyMs(f.scheduler.standby, t.sleep)
+  const armed = forgetRung(f.setMs, plan, f.now, f.lastWakeAt, early, f.woken, t)
+  // The refresh the state holds is the last sleep plan's. Once the panel is up
+  // for that wake (it may have rung early), that sleep is over and the refresh
+  // will be set again by the next sleep — it is not an event left to hold for
+  // (Tizen moves it there on every sleep). Before that wake (or with no wake
+  // recorded) it is live: a plan change can leave the panel refreshing at a
+  // minute the new plan does not ride on, and the app stays up for it.
+  const upForWake = f.woken && f.lastWakeAt !== null && f.now >= f.lastWakeAt - early
+  const refresh = upForWake ? null : f.refreshMs
+  const held = holdUntil(armed, plan, refresh, f.now, t)
+  if (held !== null) {
+    // Stay for it, carrying the current plan's alarm so the panel has it set
+    // while it is up, and park its own refresh 12 h out (Frame 98e80a). What
+    // is recorded as set is the plan's wake: the panel-clock alarm the app
+    // arms for a deep sleep rings at the wake (its clock gains), not at the
+    // early value it was given.
+    return { action: 'stay', alarms: [sleep.alarm], trackMs: [sleep.wakeAt], parkMs: f.now + t.hold.parkMs }
+  }
+  return sleep
 }
 
 /**
@@ -83,8 +129,13 @@ export function withHello(state: AppState, hello: Hello, now: number): AppState 
   }
 }
 
-/** The state that goes with the decision. */
-export function withDecision(state: AppState, d: Decision, now: number): AppState {
+/**
+ * The state that goes with the decision. A hold stays up with the plan's
+ * alarms set and parks the panel's refresh (parkMs); a sleep is the plan's
+ * alarm, and the refresh the app moves to it. Either way the alarms still set
+ * are kept (setMs), minus what has rung, so the next answer can hold again.
+ */
+export function withDecision(state: AppState, d: Decision, now: number, t: Timings, lastWakeAt: number | null = null, woken = false): AppState {
   switch (d.action) {
     case 'reboot':
       return {
@@ -101,14 +152,171 @@ export function withDecision(state: AppState, d: Decision, now: number): AppStat
       }
     case 'stay':
       // The alarms set should the panel go to sleep by itself (unplugged, or its auto sleep).
-      return { ...state, wakes: d.alarms.map((a) => toIso(a)) }
+      // The ones still to ring from older plans stay in set_ms: the next answer
+      // holds past them rather than sleep through them (Frame 434062).
+      return {
+        ...state,
+        wakes: d.alarms.map((a) => toIso(a)),
+        setMs: tracked(
+          state.setMs ?? [],
+          d.trackMs ?? d.alarms,
+          now,
+          lastWakeAt,
+          state.scheduler ? earlyMs(state.scheduler.standby, t.sleep) : t.sleep.earlyMs,
+          woken,
+          t,
+        ),
+        refreshMs: state.refreshMs ?? null,
+      }
     case 'wait':
       return state
     case 'sleep':
-      return { ...state, asleep: true, wakeAt: toIso(d.wakeAt), wakes: [toIso(d.wakeAt)], standby: d.standby, sleptAt: toIso(now) }
+      // The sleep plan is what the panel sleeps on: its alarm, and the refresh
+      // the app moves to it (the same minute, snapped). set_ms holds when the
+      // alarms ring (the wake), not the panel-clock value the app arms for a
+      // deep sleep, which is early by the clock's gain and would look like an
+      // old alarm still to come. Older alarms are dropped — the hold above
+      // covered any of them due within the window.
+      return {
+        ...state,
+        asleep: true,
+        wakeAt: toIso(d.wakeAt),
+        wakes: [toIso(d.wakeAt)],
+        standby: d.standby,
+        sleptAt: toIso(now),
+        setMs: [d.wakeAt],
+        refreshMs: d.alarm,
+      }
     default:
       return d satisfies never
   }
+}
+
+/**
+ * The alarms set on the panel after this answer: this plan's, plus the ones
+ * still to ring from older plans — not past, and not the one the panel just
+ * woke at (they rang) — sorted. Frame 434062 keeps the older plans' alarms in
+ * its state and drops the ones that rang, so the next answer can hold past them.
+ */
+function tracked(
+  setMs: readonly number[],
+  emitted: readonly number[],
+  now: number,
+  lastWakeAt: number | null,
+  earlyMs: number,
+  woken: boolean,
+  t: Timings,
+): number[] {
+  return [...new Set([...emitted, ...forgetRung(setMs, emitted, now, lastWakeAt, earlyMs, woken, t)])].sort((a, b) => a - b)
+}
+
+/**
+ * The alarms that have rung and can be dropped: the wake the panel just came
+ * up for (within the early window, alarms ring early and a deep sleep's clock
+ * gains), and anything more than `hold.pastMs` in the past. What is still
+ * ahead and not the plan's stays: it is set on the panel, and the app must not
+ * sleep through it.
+ */
+function forgetRung(
+  setMs: readonly number[],
+  plan: readonly number[],
+  now: number,
+  lastWakeAt: number | null,
+  earlyMs: number,
+  woken: boolean,
+  t: Timings,
+): number[] {
+  const onPlan = new Set(plan)
+  return setMs.filter((ms) => {
+    if (onPlan.has(ms)) return true
+    // The alarm of the wake the panel just came up for — it may have rung up
+    // to `earlyMs` before the scheduled wake (alarms ring early, and a deep
+    // sleep's clock gains), so it is dropped however its value sits against
+    // now. Only a wake question means it came up for that wake; a poll from a
+    // panel that was already up leaves an alarm still to ring in place.
+    if (woken && lastWakeAt !== null && Math.abs(ms - lastWakeAt) <= earlyMs) return false
+    // One that rang more than a minute ago is gone; one still within that
+    // minute is holding (it is ringing, or late), and the hold covers it.
+    return ms > now - t.hold.pastMs
+  })
+}
+
+/**
+ * When the app has to stay up for something the plan does not cover: an alarm
+ * set on the panel from an older plan, or Samsung's own screen refresh at a
+ * minute the plan does not ride on (Frame 434062, 98e80a). Both hold only while
+ * they are due within `hold.mostMs` of now, and the answer is the latest of
+ * them; null when the panel can sleep. An old alarm already up to `hold.pastMs`
+ * in the past still holds (it is ringing), but nothing further back does.
+ */
+function holdUntil(armed: readonly number[], plan: readonly number[], refreshMs: number | null, now: number, t: Timings): number | null {
+  const onPlan = new Set(plan)
+  let until: number | null = null
+  const consider = (at: number) => {
+    if (at > now + t.hold.mostMs || at < now - t.hold.pastMs) return
+    until = until === null ? at : Math.max(until, at)
+  }
+  for (const ms of armed) if (!onPlan.has(ms)) consider(ms)
+  const refresh = nextRefresh(refreshMs, now, t)
+  if (refresh !== null && !plan.some((a) => sameMinute(a, refresh))) consider(refresh)
+  return until
+}
+
+/** The next Samsung refresh: the minute `refreshMs` is at, next time it comes (at or after now minus the ring tolerance). Null when there is no refresh. */
+function nextRefresh(refreshMs: number | null, now: number, t: Timings): number | null {
+  if (refreshMs === null) return null
+  const at = new Date(refreshMs)
+  const minutes = at.getHours() * 60 + at.getMinutes()
+  let next = minuteOfDay(now, minutes)
+  if (next < now - t.hold.pastMs) next = plusDay(next)
+  return next
+}
+
+/** `now` at a minute of day (hours and minutes, in the server's time zone, where the scheduler's cron is read). */
+function minuteOfDay(now: number, minutes: number): number {
+  const at = new Date(now)
+  at.setHours(0, 0, 0, 0)
+  at.setMinutes(minutes, 0, 0)
+  return at.getTime()
+}
+
+/** One day later at the same time, across a DST change. */
+function plusDay(at: number): number {
+  const d = new Date(at)
+  d.setDate(d.getDate() + 1)
+  return d.getTime()
+}
+
+/** Whether two times are in the same minute (the seconds do not matter for Samsung's refresh). */
+function sameMinute(a: number, b: number): boolean {
+  const x = new Date(a)
+  const y = new Date(b)
+  return x.getHours() === y.getHours() && x.getMinutes() === y.getMinutes()
+}
+
+/**
+ * The planned alarm, moved onto Samsung's refresh minute when the two are
+ * within `snap.sameMinuteMs` (Frame 98e80a): one event instead of an alarm plus
+ * a refresh, so there is nothing to stay up for and no second draw. The refresh
+ * is a daily minute, so the one nearest the alarm is used; null when there is
+ * no refresh to match (it was never set) or the alarm is further off than a
+ * minute, in which case it stays as it is.
+ */
+function snapToRefresh(alarm: number, refreshMs: number | null, lastWakeAt: number | null, t: Timings): number {
+  if (refreshMs === null) return alarm
+  // The refresh of the wake the panel just had is that wake's own alarm (the
+  // app moves it to the last alarm on sleep, deep sleep early by the clock
+  // gain): snapping to it would only move the wake by that lead, not join two
+  // events. A refresh from an earlier plan is a separate event and is snapped to.
+  if (lastWakeAt !== null && (Math.abs(refreshMs - lastWakeAt) <= t.hold.rungAheadMs || Math.abs(alarm - lastWakeAt) <= t.hold.rungAheadMs)) return alarm
+  const refresh = new Date(refreshMs)
+  const at = new Date(alarm)
+  at.setSeconds(0, 0)
+  at.setHours(refresh.getHours(), refresh.getMinutes(), 0, 0)
+  const day = 86_400_000
+  const candidates = [at.getTime(), at.getTime() - day, at.getTime() + day]
+  const nearest = candidates.reduce((best, c) => (Math.abs(c - alarm) < Math.abs(best - alarm) ? c : best))
+  return Math.abs(nearest - alarm) <= t.snap.sameMinuteMs ? nearest : alarm
 }
 
 /**

@@ -4,6 +4,7 @@ import { type Decision, decideNext, type Facts, withDecision, withHello } from '
 import type { Scheduler, Standby } from '../../../src/lib/panel-app/scheduler/model.js'
 import { TIMINGS } from '../../../src/lib/panel-app/timings.js'
 import { toIso } from '../../../src/lib/time.js'
+import { toWire } from '../../../src/lib/panel-app/protocol/answer.js'
 import { at } from '../../helpers/time.js'
 
 /*
@@ -34,6 +35,10 @@ function facts({ nextWakeIn = 2 * HOUR, standby = 'wifi' as Standby, ...f }: Par
     downloading: false,
     reboot: { for: null, tries: 0, at: null },
     clock: { gain: null, setAt: null },
+    setMs: [],
+    refreshMs: null,
+    lastWakeAt: null,
+    woken: false,
     ...f,
   }
 }
@@ -107,19 +112,21 @@ describe('the decision', () => {
 describe('the state that goes with it', () => {
   const state = { asleep: false, wakeAt: null, wakes: [], standby: true, sleptAt: null, shown: 'abc', rebootFor: null, rebootTries: 0, rebootAt: null } as unknown as AppState
 
-  it('sleeps: until when, with which standby, since now', () => {
+  it('sleeps: until when, with which standby, since now, and what it set', () => {
     const wakeAt = NOW + 2 * HOUR
-    expect(withDecision(state, { action: 'sleep', wakeAt, alarm: wakeAt, standby: false }, NOW)).toMatchObject({
+    expect(withDecision(state, { action: 'sleep', wakeAt, alarm: wakeAt, standby: false }, NOW, TIMINGS)).toMatchObject({
       asleep: true,
       wakeAt: toIso(wakeAt),
       wakes: [toIso(wakeAt)],
       standby: false,
       sleptAt: toIso(NOW),
+      setMs: [wakeAt],
+      refreshMs: wakeAt,
     })
   })
 
   it('reboots: back in a minute, the screen drawn over', () => {
-    expect(withDecision(state, { action: 'reboot', version: '1.0.4', tries: 2 }, NOW)).toMatchObject({
+    expect(withDecision(state, { action: 'reboot', version: '1.0.4', tries: 2 }, NOW, TIMINGS)).toMatchObject({
       rebootFor: '1.0.4',
       rebootTries: 2,
       rebootAt: toIso(NOW),
@@ -131,8 +138,13 @@ describe('the state that goes with it', () => {
   })
 
   it('stays with its spare alarms; waits without a change', () => {
-    expect(withDecision(state, { action: 'stay', alarms: [NOW + HOUR] }, NOW)).toEqual({ ...state, wakes: [toIso(NOW + HOUR)] })
-    expect(withDecision(state, { action: 'wait', waitS: 15, why: 'download' }, NOW)).toBe(state)
+    expect(withDecision(state, { action: 'stay', alarms: [NOW + HOUR] }, NOW, TIMINGS)).toEqual({
+      ...state,
+      wakes: [toIso(NOW + HOUR)],
+      setMs: [NOW + HOUR],
+      refreshMs: null,
+    })
+    expect(withDecision(state, { action: 'wait', waitS: 15, why: 'download' }, NOW, TIMINGS)).toBe(state)
   })
 })
 
@@ -147,5 +159,106 @@ describe('the state as the app asks', () => {
   it('keeps what it did not say as it was last; an empty shown is nothing on the screen', () => {
     expect(withHello(last, { reason: 'poll' }, NOW)).toEqual({ ...last, active: true, seenAt: toIso(NOW), asleep: false })
     expect(withHello(last, { reason: 'poll', build: '', shown: '' }, NOW)).toMatchObject({ build: '1.0.2', shown: null })
+  })
+})
+
+describe('holding past an older plan (Frame 434062)', () => {
+  /** The plan wakes at 19:10; anything the panel has that is not that alarm is from an older plan. */
+  const plan = (extra: Partial<Facts> = {}): Facts => facts({ nextWakeIn: 7 * HOUR, ...extra })
+
+  it('holds up past an old-plan alarm inside the window, with the plan alarms and the refresh parked 12 h out', () => {
+    const d = decideNext(plan({ setMs: [NOW + 5 * MIN] }), TIMINGS)
+    expect(d).toMatchObject({ action: 'stay', alarms: [NOW + 7 * HOUR], parkMs: NOW + 12 * HOUR })
+  })
+
+  it('sleeps once the old-plan alarm is further than the window', () => {
+    expect(decideNext(plan({ setMs: [NOW + 20 * MIN] }), TIMINGS)).toMatchObject({ action: 'sleep', wakeAt: NOW + 7 * HOUR })
+  })
+
+  it('holds while an old-plan alarm is ringing (inside the minute it is past)', () => {
+    expect(decideNext(plan({ setMs: [NOW - 30 * SEC] }), TIMINGS).action).toBe('stay')
+  })
+
+  it('does not hold for the alarm the panel just woke at, whose value is early by the clock gain', () => {
+    // A deep-sleep alarm is armed early and rings at the wake: its stored value
+    // can be minutes ahead of now while it has already rung.
+    expect(decideNext(plan({ setMs: [NOW + 1 * MIN], lastWakeAt: NOW - 1 * MIN, woken: true }), TIMINGS)).toMatchObject({ action: 'sleep', wakeAt: NOW + 7 * HOUR })
+  })
+
+  it('holds past the panel refresh minute the plan does not ride on', () => {
+    const d = decideNext(plan({ refreshMs: at('2026-10-28T12:20') }), TIMINGS) // 10 min ahead
+    expect(d).toMatchObject({ action: 'stay', parkMs: NOW + 12 * HOUR })
+  })
+
+  it('sleeps when the refresh minute is outside the window', () => {
+    expect(decideNext(plan({ refreshMs: at('2026-10-28T12:35') }), TIMINGS)).toMatchObject({ action: 'sleep', wakeAt: NOW + 7 * HOUR })
+  })
+
+  it('sleeps when the plan rides on the refresh minute', () => {
+    const d = decideNext(facts({ nextWakeIn: 10 * MIN, refreshMs: at('2026-10-28T12:20') }), TIMINGS)
+    expect(d).toMatchObject({ action: 'sleep', wakeAt: at('2026-10-28T12:20') })
+  })
+})
+
+describe('snapping the alarm onto Samsung refresh minute (Frame 98e80a)', () => {
+  it('snaps an alarm within a minute of the refresh minute onto it, and then holds for nothing', () => {
+    const d = decideNext(facts({ nextWakeIn: 10 * MIN + 30 * SEC, refreshMs: at('2026-10-28T12:20') }), TIMINGS)
+    expect(d).toMatchObject({ action: 'sleep', wakeAt: at('2026-10-28T12:20') })
+  })
+
+  it('does not snap an alarm two minutes off, and holds for the refresh instead', () => {
+    const d = decideNext(facts({ nextWakeIn: 10 * MIN + 2 * MIN, refreshMs: at('2026-10-28T12:20') }), TIMINGS)
+    // 12:22: the refresh at 12:20 is two minutes off, so no snap — and the refresh minute is within the hold window, so it holds with the plan's own alarm unsnapped.
+    expect(d).toMatchObject({ action: 'stay', alarms: [at('2026-10-28T12:22')] })
+  })
+
+  it('does not snap when the refresh minute is hours away, only within a minute of the alarm', () => {
+    // The refresh at 19:00 is far from now; the alarm at 19:02 is two minutes off it, so it stays.
+    const d = decideNext(facts({ nextWakeIn: 7 * HOUR + 2 * MIN, refreshMs: at('2026-10-28T19:00') }), TIMINGS)
+    expect(d).toMatchObject({ action: 'sleep', wakeAt: at('2026-10-28T19:12') })
+  })
+})
+
+describe('the alarms tracked in the state', () => {
+  const base = { asleep: false, wakeAt: null, wakes: [], standby: true, sleptAt: null, shown: 'abc', rebootFor: null, rebootTries: 0, rebootAt: null, setMs: [], refreshMs: null } as unknown as AppState
+
+  it('a sleep stores the wake it rings at and the refresh it moves to', () => {
+    const wakeAt = NOW + 2 * HOUR
+    expect(withDecision(base, { action: 'sleep', wakeAt, alarm: wakeAt, standby: false }, NOW, TIMINGS)).toMatchObject({ setMs: [wakeAt], refreshMs: wakeAt })
+  })
+
+  it('a stay keeps the older alarms still to ring and adds the plan', () => {
+    const hold = { action: 'stay' as const, alarms: [NOW + 7 * HOUR], parkMs: NOW + 12 * HOUR }
+    const d = withDecision(base, hold, NOW, TIMINGS)
+    expect(d.setMs).toEqual([NOW + 7 * HOUR])
+    expect(d.refreshMs).toBeNull() // a hold parks the refresh through the answer, not the plan
+    const withOld = withDecision({ ...base, setMs: [NOW + 5 * MIN], refreshMs: NOW + 3 * HOUR }, hold, NOW, TIMINGS)
+    expect(withOld.setMs).toEqual([NOW + 5 * MIN, NOW + 7 * HOUR])
+    expect(withOld.refreshMs).toBe(NOW + 3 * HOUR)
+  })
+
+  it('drops what rang, and the alarm that just woke the panel', () => {
+    const slept = withDecision(base, { action: 'sleep', wakeAt: NOW + 2 * HOUR, alarm: NOW + 2 * HOUR, standby: false }, NOW, TIMINGS)
+    expect(withDecision(slept, { action: 'stay', alarms: [NOW + 9 * HOUR] }, NOW + 3 * HOUR, TIMINGS).setMs).toEqual([NOW + 9 * HOUR])
+    // The one it woke at, a minute past, is gone even though its value was ahead.
+    expect(withDecision(slept, { action: 'stay', alarms: [NOW + 9 * HOUR] }, NOW + 3 * HOUR, TIMINGS).setMs).toEqual([NOW + 9 * HOUR])
+  })
+})
+
+describe('the answer on the wire', () => {
+  const picture = { fileId: 'f1', title: 'T', url: 'u', redraw: false }
+  const wire = (d: Decision) => toWire(d, picture, { code: 'c1', pollS: 10 })
+
+  it('carries park_ms and refresh_ms on a hold stay', () => {
+    expect(wire({ action: 'stay', alarms: [NOW + HOUR], parkMs: NOW + 12 * HOUR })).toMatchObject({ park_ms: NOW + 12 * HOUR, refresh_ms: NOW + 12 * HOUR, wake_ms: NOW + HOUR })
+  })
+
+  it('carries the alarm as refresh_ms on a sleep, and no park', () => {
+    expect(wire({ action: 'sleep', wakeAt: NOW + 2 * HOUR, alarm: NOW + 2 * HOUR, standby: false })).toMatchObject({ wake_ms: NOW + 2 * HOUR, refresh_ms: NOW + 2 * HOUR, park_ms: null })
+  })
+
+  it('moves neither on a wait or a reboot', () => {
+    expect(wire({ action: 'wait', waitS: 15, why: 'download' })).toMatchObject({ park_ms: null, refresh_ms: null })
+    expect(wire({ action: 'reboot', version: '2.0.0', tries: 1 })).toMatchObject({ park_ms: null, refresh_ms: null })
   })
 })

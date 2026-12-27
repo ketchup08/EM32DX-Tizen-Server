@@ -41,6 +41,30 @@ export const TIMINGS = {
     leadMs: 5 * MIN,
     count: 2,
   },
+  /**
+   * Holding the app up past something the current plan does not cover (Frame
+   * 434062, 98e80a): an alarm set on the panel from an older plan, or the
+   * minute Samsung's own screen refresh is at when the plan does not ride on
+   * it. The app stays up until it has passed them, so a plan change or a
+   * refresh the panel still has queued does not wake it on a stale alarm or
+   * draw the old picture a second time.
+   */
+  hold: {
+    /** Hold at most this long past now: an old alarm further off does not keep the app up. */
+    mostMs: 15 * MIN,
+    /** An alarm this far in the past has rung; the one that just rang is not an old alarm. */
+    pastMs: 1 * MIN,
+    /** An alarm this close ahead — or the one the panel just woke at — is its wake, not an old alarm. */
+    rungAheadMs: 2 * MIN,
+    /** Where a hold parks the panel's own screen refresh: 12 h out, so it never redraws after the change. */
+    parkMs: 12 * HOUR,
+  },
+  /**
+   * Snapping the planned alarm onto Samsung's refresh minute when it is this
+   * close (Frame 98e80a): the alarm and the refresh are then one event, so a
+   * usual day needs no stay and no second draw.
+   */
+  snap: { sameMinuteMs: 60 * SEC },
 
   /**
    * The panel's clock (the one its alarms go by) gains asleep with the Wi-Fi
