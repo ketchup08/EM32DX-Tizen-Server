@@ -20,7 +20,7 @@ const emit = defineEmits<{ set: [value: unknown] }>()
 /** Only in the panel's copy: seen in the previews with "Show raw". */
 const raw = computed(() => !props.option.targets.includes('view'))
 const title = computed(() =>
-  [props.option.description ?? props.option.label, raw.value ? 'Only in the panel\'s copy: tick "Show raw" to see it in the previews.' : '']
+  [props.option.description ?? props.option.label, raw.value ? 'Only in the panel\'s copy: "Show raw" in the Details card shows it in the previews.' : '']
     .filter(Boolean)
     .join('\n'),
 )

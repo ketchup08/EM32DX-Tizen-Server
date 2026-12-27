@@ -28,7 +28,7 @@ import { batteryLong, clock, panelStatus } from '../panel-status'
 import { panelPlaylists } from '../panel-playlists'
 import { onScreen, roomLuxIn, screenPictures, SHOWN_FROM, showingOptions } from '../panel-showing'
 import { TYPE_CHIPS, whenOf } from '../scheduler-entries'
-import { layered } from '../render-options'
+import { layered, showRaw } from '../render-options'
 import type { FrameCardModel } from '../frame-card'
 import { useStore } from '../store'
 
@@ -182,11 +182,14 @@ function upload(e: Event) {
 
           <div class="details__actions">
             <UploadButton :installed="!!data.status.state.installedAt" :disabled="busy" @upload="uploadInput?.click()" @install="install" />
+            <label class="toggle" title="Graded for the panel's inks, with the room's lift: as the panel gets it, for checking">
+              <input v-model="showRaw" type="checkbox" /> Show raw
+            </label>
             <input ref="uploadInput" class="sr-only" type="file" accept="image/png,image/jpeg" tabindex="-1" aria-hidden="true" @change="upload" />
           </div>
           <Note v-if="roomLux === null" class="details__lux">
             No room brightness is set, so in a dim room the dark parts of a picture can look like one flat black. Measure the light where the panel hangs with a
-            phone's light meter app and enter it under Edit panel.
+            phone's light meter app and enter it under Edit panel. "Show raw" shows the result in the preview.
           </Note>
         </Card>
 
@@ -332,7 +335,7 @@ function upload(e: Event) {
         </Note>
         <Note v-else>After a day on battery, what it used is checked against the estimate here.</Note>
         <Note>
-          Costs learnt from {{ battery.readings }} readings over {{ battery.hoursMeasured }} h on battery, starting from another EM32DX's. Ranges are the likely
+          Costs learnt from {{ battery.readings }} readings over {{ battery.hoursMeasured }} h on battery, starting from another panel's readings. Ranges are the likely
           80 %.
         </Note>
       </BatteryCard>
@@ -541,6 +544,26 @@ function upload(e: Event) {
   margin-top: $space-4;
   padding-top: $space-4;
   border-top: $border solid var(--ink);
+}
+
+// Show raw: a plain checkbox in the brutalist type.
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: $space-2;
+  margin-left: auto;
+  font-size: $fs-micro;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+
+  input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--ink);
+  }
 }
 
 // The missing lux reads as a notice, not small print (over Note's muted).
