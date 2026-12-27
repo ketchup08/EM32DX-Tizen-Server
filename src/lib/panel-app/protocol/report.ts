@@ -16,7 +16,7 @@ import { z } from '@hono/zod-openapi'
 /** The most of a report body read. */
 export const REPORT_BYTES = 64 * 1024
 
-/** The most of a report kept in the log: probes are long (the panel's APIs, written down once per app version). */
+/** The most of a report kept in the log: probes are long (the panel's APIs, written down once per firmware). */
 export function logChars(event: string): number {
   return event === 'probe' ? 12_000 : 2_000
 }

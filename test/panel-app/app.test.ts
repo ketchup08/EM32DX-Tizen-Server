@@ -388,6 +388,61 @@ describe('goes on', () => {
   })
 })
 
+describe('the probes', () => {
+  /** Which probes ran since the last call. */
+  const probes = (panel: PanelPage) => [...new Set(panel.reports.splice(0).filter((r) => r.event === 'probe').map((r) => (r.data.part === 'players' ? 'players' : 'panel')))].sort()
+
+  const probed = async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(HOUR)
+    expect(probes(panel)).toEqual(['panel', 'players'])
+    return panel
+  }
+
+  it('run once, not again for a new version of the app or its package', async () => {
+    const panel = await probed()
+    panel.serverCode = panel.pageCode = 'code-2'
+    panel.build = '2.0.1'
+    await panel.boot()
+    await panel.advance(HOUR)
+    expect(panel.hellos.at(-1)).toMatchObject({ code: 'code-2', build: '2.0.1' })
+    expect(probes(panel)).toEqual([])
+  })
+
+  it('run again on a new firmware, but not when it cannot be read', async () => {
+    const panel = await probed()
+    panel.device.broken.add('getFirmware')
+    await panel.boot()
+    await panel.advance(HOUR)
+    expect(probes(panel)).toEqual([])
+    panel.device.broken.clear()
+    panel.device.firmware = '1140.0'
+    await panel.boot()
+    await panel.advance(HOUR)
+    expect(probes(panel)).toEqual(['panel', 'players'])
+  })
+
+  it('run once in a page whose storage fails', async () => {
+    const panel = onCharger(() => stay('A'))
+    panel.storage.set = () => {
+      throw new Error('QuotaExceededError')
+    }
+    await panel.advance(HOUR)
+    expect(panel.reported('probe').filter((r) => r.part === 'epaper')).toHaveLength(1)
+  })
+
+  it('leave the panel’s alarms alone', async () => {
+    const panel = await probed()
+    expect(panel.device.alarmsSet).toBe(0)
+  })
+
+  it('of the panel’s APIs wait for the charger', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(23)))
+    await panel.advance(HOUR)
+    expect(probes(panel)).toEqual(['players'])
+  })
+})
+
 describe('without the panel’s APIs', () => {
   it('leaves the battery out of the question when it reads as nonsense, and rounds it', () => {
     const asking = (battery: unknown) => {

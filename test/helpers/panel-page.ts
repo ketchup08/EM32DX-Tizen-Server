@@ -59,12 +59,15 @@ class Device {
   battery: unknown = 80
   charger = false
   orientation = 'LANDSCAPE'
+  firmware = '1130.7'
   standby = 'ON'
   /** Minutes, 0 for off. */
   autoSleep = 20
   screenRefresh = { hour: 3, minute: 0 }
   /** The alarms set and still to come (ms, by the panel's clock). A wake drops them. */
   alarms: number[] = []
+  /** How many were ever set. */
+  alarmsSet = 0
   /** Tizen's alarms, which start the app (ms). */
   launchAlarms: number[] = []
   /** How far the panel's own clock is off (ms). */
@@ -397,10 +400,9 @@ export class PanelPage {
           const at = toMs(time)
           if (at <= clock.now() + device.clockOff) throw new Error('UnknownError')
           device.alarms.push(at)
+          device.alarmsSet++
           return at
         },
-        getScheduleWakeupTime: (id: number) => toPanelTime(id),
-        cancelScheduleWakeupTime: (id: number) => void (device.alarms = device.alarms.filter((at) => at !== id)),
         isScheduledPlayBootReason: () => (device.byAlarm ? 1 : 0),
         goToSleep: () => {
           events.push('goToSleep')
@@ -417,6 +419,7 @@ export class PanelPage {
         getOnScreenMenuOrientation: () => device.orientation,
         rebootDevice: () => void events.push('rebootDevice'),
       }),
+      productinfo: this.api({ getFirmware: () => device.firmware }),
       timer: this.api({
         getCurrentTime: () => toPanelTime(clock.now() + device.clockOff),
         setCurrentTime: (time: PanelTime) => void (device.clockOff = Math.round((toMs(time) - clock.now()) / 1000) * 1000 + 0),

@@ -7,6 +7,7 @@ export interface Saved {
   reloaded: number;
   plugged: boolean;
   clockSetAt: number;
+  /** The probes that ran: their version and the firmware (diagnostics/once.ts). */
   probed: string;
   players: string;
 }

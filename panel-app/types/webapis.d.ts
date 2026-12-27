@@ -21,8 +21,6 @@ interface EpaperApi {
   setScreenRefreshTime(time: { hour: number; minute: number }): void;
   /** Gives the alarm's id. */
   setScheduleWakeupTime(time: PanelTime): number;
-  getScheduleWakeupTime(id: number): unknown;
-  cancelScheduleWakeupTime(id: number): void;
   isScheduledPlayBootReason(): number | string | boolean;
   goToSleep(): void;
 }
@@ -58,7 +56,7 @@ interface WebApis {
   systemcontrol?: SystemControlApi;
   network?: NetworkApi;
   timer?: TimerApi;
-  productinfo?: object;
+  productinfo?: { getFirmware(): string };
   remotepower?: object;
 }
 

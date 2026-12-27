@@ -1,6 +1,7 @@
 import type { NextAnswer } from "../../src/lib/panel-app/protocol/answer.js";
 import type { HelloReason } from "../../src/lib/panel-app/protocol/hello.js";
 import { BUILD, CODE, SERVER } from "./config.js";
+import { isDue } from "./diagnostics/once.js";
 import { probe } from "./diagnostics/probe.js";
 import { drawnAt, note } from "./page.js";
 import { type AlarmResult, arm, forgetAlarms, launchAlarms, spare } from "./panel/alarms.js";
@@ -166,7 +167,7 @@ function act(answer: NextAnswer) {
   }
   // The probe only on the charger: "stay" is also a frame kept awake
   // from the iOS app on battery.
-  if (answer.action === "stay" && charging() && saved("probed") !== CODE) setTimeout(probe, 5000);
+  if (answer.action === "stay" && charging() && isDue("probed")) setTimeout(probe, 5000);
   // Started over MDC by the server: the launcher's install screen drew
   // over the picture this page remembers (2026-11-04, white after an
   // update of the server).

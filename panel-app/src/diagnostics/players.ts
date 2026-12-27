@@ -1,18 +1,17 @@
-import { BUILD, CODE } from "../config.js";
 import { tizenApis } from "../panel/apis.js";
 import { call } from "../panel/result.js";
 import { report } from "../server.js";
-import { saved } from "../storage.js";
+import { isDue, markRun } from "./once.js";
 import { plain } from "./plain.js";
 
 // Samsung's own players on the frame draw a picture without the navy
 // launch screen our app gets at every start (E2 against E20b): what they
-// declare, to copy (PLAN 2.6r). Read-only, once per code and package, on
-// any start.
+// declare, to copy (PLAN 2.6r). Read-only, once per firmware (once.ts),
+// on any start.
 const PLAYERS = ["PbHvnmrROv.VXPlayer", "com.samsung.ep.epd-cms-client"];
 export function probePlayers() {
-  if (saved("players") === CODE + BUILD) return;
-  saved("players", CODE + BUILD);
+  if (!isDue("players")) return;
+  markRun("players");
   const t = tizenApis;
   if (!t || !t.application) return report("probe", { part: "players", error: "no tizen.application" });
   const a = t.application;

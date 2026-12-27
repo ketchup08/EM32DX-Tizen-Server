@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { fileURLToPath } from 'node:url'
 import { build, normalizePath, type Plugin, type Rolldown } from 'vite'
 
@@ -44,6 +45,11 @@ export function panelApp(): Plugin {
       for (const file of files) this.addWatchFile(file)
       if (this.environment.mode === 'build') this.emitFile({ type: 'prebuilt-chunk', fileName: 'panel-app/app.js', code })
       return { code: `export default ${JSON.stringify(code)}`, moduleType: 'js' }
+    },
+    // Vitest keeps what it transformed for the next run and looks at app.ts alone, not at what it
+    // imports: the tests would run an older app after a change there.
+    configureVitest({ defineCacheKeyGenerator }) {
+      defineCacheKeyGenerator(({ id }) => (id === ENTRY + QUERY ? false : undefined))
     },
   }
 }
