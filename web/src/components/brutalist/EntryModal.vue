@@ -68,6 +68,13 @@ const stored = computed(() => {
 const downloaded = computed(() => props.urlPictures.find((p) => p.url === draft.value.url.trim()) ?? null)
 const options = computed(() => layered(props.panelOptions, draft.value.picture.options))
 
+/** What the rendering set here stands over, and what stands over it. */
+const overridesNote = computed(() => {
+  if (props.forPlaylist) return 'Only for this picture. Anything not set here comes from the schedule entry, then from the panel.'
+  if (draft.value.type === 'playlist') return 'For all pictures of the playlist, except where a picture has its own setting. Anything not set here comes from the panel.'
+  return 'Only for this entry. Anything not set here comes from the panel.'
+})
+
 /**
  * The picture as the entry shows it, with its options as they are typed: a
  * new or stored picture, a url's last download, a playlist's next picture
@@ -192,7 +199,7 @@ function asCron(on: boolean) {
         label="Playlist"
         :options="playlistChoices"
         :placeholder="playlists.length ? 'Pick a playlist' : 'No playlist yet'"
-        footer="Each time the entry comes, the playlist's next picture. The rendering here is under each picture's own (set in the playlist)."
+        footer="Each time the entry comes, the playlist's next picture."
       />
 
       <Note v-if="draft.type === 'playlist' && !playlists.length">Add a playlist on the <RouterLink to="/playlists">Playlists</RouterLink> page first.</Note>
@@ -228,7 +235,10 @@ function asCron(on: boolean) {
         v-if="draft.type !== 'wake'"
         v-model="draft.picture.options"
         level="entry"
+        legend="Rendering overrides"
+        :note="overridesNote"
         :below="[panelOptions]"
+        :below-unknown="panelId === null"
       />
       <div v-if="byHand && cropSrc" ref="cropBox">
         <CropEditor v-model="area" :src="cropSrc" :screen="screen" />

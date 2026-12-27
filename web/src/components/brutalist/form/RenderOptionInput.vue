@@ -9,10 +9,12 @@ import SelectField from './SelectField.vue'
  * One render option's field, by its input (render/describe.ts): a choice and
  * a toggle a select, a number a number field, a text a text field. `value` is what is set at this
  * level (undefined: nothing, `inherited` applies, the placeholder); an emptied
- * number or text sets nothing.
+ * number or text sets nothing, as does a select's first choice, which names
+ * what applies then. `unset`: whether that is the default, a value inherited
+ * from the levels below, or one not known here.
  */
 
-const props = defineProps<{ option: RenderOptionInfo; value: unknown; inherited: unknown; footer?: string; disabled?: boolean }>()
+const props = defineProps<{ option: RenderOptionInfo; value: unknown; inherited: unknown; unset: 'default' | 'inherit' | 'unknown'; footer?: string; disabled?: boolean }>()
 const emit = defineEmits<{ set: [value: unknown] }>()
 
 /** Only in the panel's copy: seen in the previews with "Show raw". */
@@ -22,16 +24,20 @@ const title = computed(() =>
     .filter(Boolean)
     .join('\n'),
 )
-const shown = computed(() => props.value ?? props.inherited)
-const placeholder = computed(() => (props.inherited === null || props.inherited === undefined || props.inherited === '' ? 'not set' : String(props.inherited)))
+const placeholder = computed(() => (props.unset === 'unknown' || props.inherited === null || props.inherited === undefined || props.inherited === '' ? 'not set' : String(props.inherited)))
 
-const choices = computed(() => {
+const values = computed(() => {
   const input = props.option.input
   if (input.kind === 'choice') return input.values.map((v) => ({ value: v, label: input.labels[v] ?? v }))
   return [
     { value: 'true', label: 'On' },
     { value: 'false', label: 'Off' },
   ]
+})
+const choices = computed(() => {
+  const below = values.value.find((v) => v.value === String(props.inherited))?.label
+  const word = props.unset === 'default' ? 'Default' : 'Not set'
+  return [{ value: '', label: below && props.unset !== 'unknown' ? `${word} (${below})` : word }, ...values.value]
 })
 </script>
 
@@ -69,8 +75,8 @@ const choices = computed(() => {
     :raw="raw"
     :footer="footer"
     :options="choices"
-    :model-value="String(shown ?? (option.input.kind === 'toggle' ? false : ''))"
+    :model-value="String(value ?? '')"
     :disabled="disabled"
-    @update:model-value="emit('set', option.input.kind === 'toggle' ? $event === 'true' : $event)"
+    @update:model-value="emit('set', !$event ? undefined : option.input.kind === 'toggle' ? $event === 'true' : $event)"
   />
 </template>
