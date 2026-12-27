@@ -103,6 +103,31 @@ describe('NastepneMenu', () => {
     expect(wrapper.text()).toContain('Red')
   })
 
+  it('keeps a long frame name and a long work title on one line with the detail under it', async () => {
+    vi.mocked(api.timeline).mockResolvedValue(
+      timeline({
+        upcoming: [{ pictureId: 'px', title: 'A very long work title that must not wrap in the menu' }],
+      }),
+    )
+    const wrapper = mount(NastepneMenu, {
+      props: { name: 'A very long frame name that stays on one line' },
+    })
+    await wrapper.find('.menu__trigger').trigger('click')
+    await flushPromises()
+
+    // The frame's name is in the menu head, on one line (ellipsis, never a wrap).
+    expect(wrapper.find('.menu__title').text()).toContain('A very long frame name')
+
+    // The entry: the label is its own line and the detail is the next block, so
+    // the detail line cannot push the label off.
+    const entry = wrapper.findAll('.entry')[1] // the first upcoming work
+    const label = entry.find('.entry__label')
+    const detail = entry.find('.entry__detail')
+    expect(label.text()).toContain('A very long work title')
+    expect(detail.text()).toContain('Show now')
+    expect(label.element.nextElementSibling).toBe(detail.element)
+  })
+
   it('says so when there is nothing to skip to, and keeps the timeline', async () => {
     vi.mocked(api.skipNext).mockRejectedValue(new ApiError(409, 'No next work'))
 

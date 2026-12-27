@@ -84,7 +84,7 @@ function at(iso: string): string {
 
     <div v-if="open" class="menu__panel" role="menu" aria-label="Następne">
       <div class="menu__head">
-        <span class="menu__title">Następne</span>
+        <span class="menu__title">Następne · {{ name }}</span>
         <button type="button" class="menu__close" aria-label="Close menu" @click="closeMenu(true)">✕</button>
       </div>
 
@@ -225,15 +225,20 @@ function at(iso: string): string {
   align-items: center;
   justify-content: space-between;
   gap: $space-2;
+  min-width: 0;
   padding: $space-1 $space-2 $space-2;
   border-bottom: $border-thin solid var(--ink);
 }
 
 .menu__title {
+  min-width: 0;
+  overflow: hidden;
   font-size: $fs-micro;
   font-weight: 900;
   letter-spacing: 0.1em;
+  text-overflow: ellipsis;
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .menu__close {

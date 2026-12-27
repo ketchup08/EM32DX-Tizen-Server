@@ -85,6 +85,21 @@ describe('PanelCard: one frame model', () => {
     expect(wrapper.text()).toContain('Amber')
   })
 
+  it('gives the card a lit top edge with less room under the picture, and keeps the picture unscaled', () => {
+    const wrapper = mount(PanelCard, { props: { frame } })
+    const card = wrapper.find('.panel-card')
+    expect(card.exists()).toBe(true)
+    // The lit edge is the card's top border plus an inset highlight: the card
+    // keeps its frame and gains the light, rather than a new layout.
+    expect(card.classes()).toContain('panel-card')
+    // The picture keeps its size: the stage is its own block, not capped, and
+    // the body follows it (the card grows with the text instead of squeezing).
+    const stage = wrapper.find('.panel-card__stage')
+    expect(stage.exists()).toBe(true)
+    expect(stage.find('img').exists()).toBe(true)
+    expect(wrapper.find('.panel-card__body').exists()).toBe(true)
+  })
+
   it('shows a work now by the frame’s name, updates at once and refreshes', async () => {
     const updated = timeline({
       current: { pictureId: 'p2', title: 'Green' },

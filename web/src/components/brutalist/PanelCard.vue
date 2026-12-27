@@ -78,7 +78,10 @@ defineEmits<{ upload: []; install: []; changed: [] }>()
   flex-direction: column;
   background: var(--card);
   border: $border solid var(--ink);
-  box-shadow: $shadow $shadow 0 var(--ink);
+  border-top-color: var(--head-bg); // lit from above
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.7), // the lit edge
+    $shadow $shadow 0 var(--ink);
   transition:
     transform 0.08s,
     box-shadow 0.08s;
@@ -95,7 +98,11 @@ defineEmits<{ upload: []; install: []; changed: [] }>()
 }
 
 // The card's border frames the wall: only a rule toward the body.
+// The picture keeps its size: the stage is never stretched or capped, and the
+// text area below adapts (the card grows) instead of squeezing it.
 .panel-card__stage {
+  flex: 0 0 auto;
+  max-height: none;
   border-bottom: $border solid var(--ink);
 }
 
@@ -103,7 +110,9 @@ defineEmits<{ upload: []; install: []; changed: [] }>()
   display: flex;
   flex-direction: column;
   flex: 1;
-  padding: $space-4;
+  min-width: 0;
+  // Less room under the picture: the gap starts a step smaller.
+  padding: $space-3 $space-4 $space-4;
 }
 
 // The work's card: the picture's title, with any waiting picture beside it.
