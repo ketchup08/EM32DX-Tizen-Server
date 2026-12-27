@@ -73,5 +73,6 @@ export class FakeClock implements Clock {
 
 /** Lets promises that are already settled run their callbacks. */
 async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i++) await Promise.resolve()
+  // As many turns as a chain of async functions may take (the panel's app).
+  for (let i = 0; i < 30; i++) await Promise.resolve()
 }

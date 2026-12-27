@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { fileURLToPath } from 'node:url'
 import { build, normalizePath, type Plugin, type Rolldown } from 'vite'
 
@@ -18,6 +19,9 @@ async function buildApp(): Promise<{ code: string; files: string[] }> {
       target: TARGET,
       minify: false,
       lib: { entry: ENTRY, formats: ['iife'], name: 'PanelApp', fileName: () => 'app.js' },
+      // Strict, as the modules are when they are checked. Inside the script's function: at its top it
+      // would not count, as the server puts a line in front (AppPackages.appCode).
+      rolldownOptions: { output: { strict: false, intro: '"use strict";' } },
     },
   })) as Rolldown.RolldownOutput[]
   const [chunk, ...others] = built.flatMap((b) => b.output)
@@ -44,6 +48,11 @@ export function panelApp(): Plugin {
       for (const file of files) this.addWatchFile(file)
       if (this.environment.mode === 'build') this.emitFile({ type: 'prebuilt-chunk', fileName: 'panel-app/app.js', code })
       return { code: `export default ${JSON.stringify(code)}`, moduleType: 'js' }
+    },
+    // Vitest keeps what it transformed for the next run and looks at app.ts alone, not at what it
+    // imports: the tests would run an older app after a change there.
+    configureVitest({ defineCacheKeyGenerator }) {
+      defineCacheKeyGenerator(({ id }) => (id === ENTRY + QUERY ? false : undefined))
     },
   }
 }

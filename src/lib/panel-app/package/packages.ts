@@ -19,7 +19,12 @@ import { type PackageRepo, WIDGET } from '../store/package-repo.js'
  * need no new package.
  */
 
-/** The app.js the server serves: a different one makes a running app load it at once. */
+/**
+ * The app.js the server serves: a different one makes a running app load it at
+ * once, and its picture is drawn again. It is the built script that counts: a
+ * comment or a type changed in panel-app/ makes no new version, but an update
+ * of Vite can, with the same source.
+ */
 export const CODE_VERSION = createHash('sha256').update(appJs).digest('hex').slice(0, 10)
 
 // The panel needs an icon; any small PNG will do (1x1 white).

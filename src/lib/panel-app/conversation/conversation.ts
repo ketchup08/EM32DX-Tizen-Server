@@ -151,33 +151,6 @@ export class AppConversation {
     if (known?.event === 'sleep' || known?.event === 'reboot') runtime.wentDown(now)
     else runtime.heard(now)
     if (known) this.onReport(panelId, known, now)
-    if (event === 'progress') {
-      // The app reports how far the picture download is; the web UI shows it as a progress bar.
-      const fileId = typeof report.data.file_id === 'string' ? report.data.file_id : null
-      const loaded = typeof report.data.loaded === 'number' ? report.data.loaded : null
-      const total = typeof report.data.total === 'number' && report.data.total > 0 ? report.data.total : null
-      if (fileId && loaded !== null) this.p.activity.progress(panelId, fileId, loaded, total)
-    } else if (event === 'shown') {
-      // "shown" is the picture on the page; the e-paper refresh is running.
-      const fileId = typeof report.data.file_id === 'string' ? report.data.file_id : null
-      const title = typeof report.data.title === 'string' ? report.data.title : undefined
-      if (fileId) this.p.activity.rendering(panelId, fileId, title)
-    } else if (event === 'displayed') {
-      // The e-paper finished the refresh: the picture is on the screen.
-      const fileId = typeof report.data.file_id === 'string' ? report.data.file_id : null
-      const title = typeof report.data.title === 'string' ? report.data.title : undefined
-      if (fileId) this.p.activity.displayed(panelId, fileId, title)
-    } else if (known?.event === 'reboot') {
-      this.p.activity.rebooting(panelId, null)
-    } else if (known?.event === 'sleep') {
-      // A lost "displayed" (or an older app) still slept after the refresh:
-      // don't leave the card on "rendering" when the panel goes down.
-      const activity = this.p.activity.get(panelId)
-      if (activity.phase === 'rendering') {
-        this.p.activity.displayed(panelId, activity.image?.fileId ?? '', activity.image?.title)
-      }
-      this.p.activity.sleeping(panelId, this.p.states.get(panelId).wakeAt)
-    }
   }
 
   /**
@@ -203,7 +176,7 @@ export class AppConversation {
 
   /** What a report the server understands changes. */
   private onReport(panelId: string, report: KnownReport, now: number): void {
-    const { states } = this.p
+    const { states, activity } = this.p
     switch (report.event) {
       case 'sleep': {
         // Down within `timings.wake.downAfterReportMs`; with the Wi-Fi off, Tizen's alarm starts the app at its wake.
@@ -211,13 +184,27 @@ export class AppConversation {
           selfStart: report.launch?.ok === true && (report.launch.set?.length ?? 0) > 0,
           refreshFor: report.refreshFor ?? null,
         })
+        // A lost "displayed" (or an older app) still slept after the refresh:
+        // don't leave the card on "rendering" when the panel goes down.
+        const { phase, image } = activity.get(panelId)
+        if (phase === 'rendering') activity.displayed(panelId, image?.fileId ?? '', image?.title)
+        activity.sleeping(panelId, states.get(panelId).wakeAt)
         return
       }
       case 'reboot':
+        activity.rebooting(panelId, null)
+        return
+      case 'progress':
+        // The web UI shows it as a progress bar.
+        activity.progress(panelId, report.file_id, report.loaded, report.total)
         return
       case 'shown':
         states.update(panelId, (s) => (s.shown = report.file_id))
         this.p.events.emit({ type: 'pictureDrawn', panelId, fileId: report.file_id })
+        activity.rendering(panelId, report.file_id, report.title)
+        return
+      case 'displayed':
+        activity.displayed(panelId, report.file_id, report.title)
         return
       case 'clock':
         this.learnClockDrift(panelId, report, now)

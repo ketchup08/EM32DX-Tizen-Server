@@ -39,6 +39,13 @@ describe('a report', () => {
     expect(toReport({ event: 'sleep', launch: 'no alarm API', refreshFor: 'soon' })).toMatchObject({ known: { event: 'sleep' }, problem: null })
   })
 
+  it('reads how far a picture is; a total or a title it cannot read is left out', () => {
+    expect(toReport({ event: 'progress', file_id: 'a', loaded: 5, total: 10 }).known).toEqual({ event: 'progress', file_id: 'a', loaded: 5, total: 10 })
+    for (const total of [undefined, 0, 'big']) expect(toReport({ event: 'progress', file_id: 'a', loaded: 5, total }).known).toMatchObject({ total: null })
+    expect(toReport({ event: 'shown', file_id: 'a', title: 'Sunset' }).known).toEqual({ event: 'shown', file_id: 'a', title: 'Sunset' })
+    expect(toReport({ event: 'displayed', file_id: 'a', title: 7 })).toMatchObject({ known: { event: 'displayed', file_id: 'a' }, problem: null })
+  })
+
   it('logs other events only, and a known one in a shape not understood with the reason', () => {
     expect(toReport({ event: 'wifi', ssid: 'x' })).toEqual({ event: 'wifi', data: { ssid: 'x' }, known: null, problem: null })
     expect(toReport({ event: 'shown', file_id: '' })).toMatchObject({ known: null, problem: expect.stringContaining('file_id') })

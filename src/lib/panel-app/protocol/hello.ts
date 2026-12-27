@@ -65,6 +65,12 @@ export type Hello = {
   gap?: number
 }
 
+/**
+ * The question as the app writes it: every field, undefined for what it
+ * cannot tell. A field missing or misspelled there does not compile.
+ */
+export type HelloQuery = { [K in Exclude<keyof Hello, 'unknownReason'>]-?: Hello[K] | undefined }
+
 function isHelloReason(reason: string): reason is HelloReason {
   return (HELLO_REASONS as readonly string[]).includes(reason)
 }
