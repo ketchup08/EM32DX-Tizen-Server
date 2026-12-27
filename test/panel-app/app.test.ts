@@ -1,41 +1,297 @@
-import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import appJs from '../../panel-app/app.ts?script'
+import { type Answer, PanelPage, type PanelPageOptions } from '../helpers/panel-page.js'
 
-/** The built app.js in a page with nothing of the panel's APIs: what it requested. */
-function start(window: Record<string, unknown>) {
-  const requests: { method: string; url: string }[] = []
-  class XMLHttpRequest {
-    open(method: string, url: string) {
-      requests.push({ method, url })
-    }
-    setRequestHeader() {}
-    send() {}
-  }
-  const page = {
-    XMLHttpRequest,
-    localStorage: { getItem: () => null, setItem: () => {} },
-    document: { addEventListener: () => {}, getElementById: () => null },
-    setTimeout: () => 0,
-    setInterval: () => 0,
-    clearTimeout: () => {},
-  }
-  Object.assign(window, { addEventListener: () => {}, innerWidth: 2560, innerHeight: 1440 })
-  runInNewContext(appJs, { ...page, window })
-  return requests
-}
+const MIN = 60_000
+const HOUR = 60 * MIN
 
-describe('the built app.js', () => {
-  it('is one plain script, which asks the server what to show', () => {
+const at = (hour: number, minute = 0) => new Date(2026, 11, 27, hour, minute).getTime()
+const sleepUntil = (picture: string, wakeAt: number, { deep = false, redraw = false } = {}): Answer => ({
+  action: 'sleep',
+  picture,
+  redraw,
+  wakeAt,
+  alarm: wakeAt,
+  standby: !deep,
+})
+const stay = (picture: string, alarms: number[] = []): Answer => ({ action: 'stay', picture, alarms })
+
+const onBattery = (answer: PanelPageOptions['answer']) => new PanelPage({ answer })
+const onCharger = (answer: PanelPageOptions['answer']) => new PanelPage({ answer, charger: true })
+const asks = (events: string[]) => events.filter((e) => e.startsWith('ask'))
+
+describe('the script', () => {
+  it('is one plain script', () => {
     expect(appJs).not.toMatch(/^\s*(import|export)\b/m)
-    const window: Record<string, unknown> = { FRAME_SERVER: 'http://server/p/1', FRAME_BUILD: '2.0.0', FRAME_CODE: 'abc' }
-    const asked = start(window).filter((r) => r.method === 'GET')
-    expect(asked).toHaveLength(1)
-    expect(asked[0]!.url).toMatch(/^http:\/\/server\/p\/1\/panel\/next\?reason=start&build=2\.0\.0&code=abc&screen=2560x1440@1&/)
-    expect(window.FrameApp).toMatchObject({ version: 'abc' })
+  })
+
+  it('says at the start what it runs and what the panel is like', () => {
+    const panel = onCharger(() => stay('A'))
+    expect(panel.hellos).toEqual([
+      {
+        reason: 'start',
+        build: '2.0.0',
+        code: 'code-1',
+        screen: '2560x1440@1',
+        orientation: 'LANDSCAPE',
+        battery: 80,
+        charging: true,
+        shown: '',
+        now: at(12),
+      },
+    ])
   })
 
   it('does not start twice (the copy in the package after the server’s)', () => {
-    expect(start({ FRAME_SERVER: 'http://server/p/1', FrameApp: {} })).toEqual([])
+    const panel = onCharger(() => stay('A'))
+    panel.runAgain()
+    expect(panel.events).toEqual(['ask start'])
+  })
+})
+
+describe('on battery', () => {
+  it('draws, lets the refresh finish, sets the alarm and sleeps', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18)))
+    await panel.untilAsleep()
+    expect(panel.events).toEqual(['ask start', 'download A', 'shown A', 'displayed A', 'ask poll', 'sleep', 'goToSleep'])
+    expect(panel.picture).toBe('A')
+    expect(panel.device.alarms).toEqual([at(18)])
+    expect(panel.device.screenRefresh).toEqual({ hour: 18, minute: 0 })
+    expect(panel.device.standby).toBe('ON')
+  })
+
+  it('does not sleep while the e-paper may still refresh, however late the picture came', async () => {
+    const panel = new PanelPage({ answer: () => sleepUntil('A', at(18)), downloadMs: 4 * MIN })
+    await panel.advance(4 * MIN + 85_000)
+    expect(panel.events).toEqual(['ask start', 'download A', 'shown A'])
+    await panel.untilAsleep()
+    expect(panel.events).toContain('displayed A')
+  })
+
+  it('asks again instead of sleeping when the next wake is too close', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(12, 5)))
+    await panel.advance(3 * MIN)
+    expect(asks(panel.events)).toContain('ask late')
+    expect(panel.events).not.toContain('goToSleep')
+  })
+
+  it('goes into deep sleep with a short auto sleep and an alarm that starts the app, and undoes both at the next start', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18), { deep: true }))
+    await panel.untilAsleep()
+    expect(panel.device).toMatchObject({ standby: 'OFF', autoSleep: 5, alarms: [at(18)], launchAlarms: [at(18) + 30_000] })
+    expect(panel.reports.find((r) => r.event === 'sleep')!.known).toMatchObject({ launch: { ok: true }, refreshFor: at(18) })
+    await panel.boot('alarm')
+    expect(panel.device).toMatchObject({ standby: 'ON', autoSleep: 20 })
+  })
+
+  it('sets the panel’s clock right before it sets the alarm', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18)))
+    panel.device.clockOff = -2 * 365 * 24 * HOUR
+    await panel.untilAsleep()
+    expect(panel.device).toMatchObject({ clockOff: 0, alarms: [at(18)] })
+    expect(panel.reported('clock')).toMatchObject([{ ok: true, after_s: 0 }])
+  })
+})
+
+describe('waking up', () => {
+  const asleep = async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18)))
+    await panel.untilAsleep()
+    panel.answer = () => sleepUntil('A', at(23))
+    await panel.advance(at(18) - panel.clock.now())
+    expect(panel.hellos).toHaveLength(2)
+    panel.take()
+    return panel
+  }
+
+  it('by its alarm: says so, and how long it slept', async () => {
+    const panel = await asleep()
+    await panel.wake('alarm')
+    expect(panel.take()).toEqual(['ask wake'])
+    expect(panel.hellos.at(-1)!.gap).toBeGreaterThan(5.9 * 3600)
+  })
+
+  it('by the button', async () => {
+    const panel = await asleep()
+    await panel.wake('button')
+    expect(panel.take()).toEqual(['ask resume'])
+  })
+
+  it('sets its alarm again after each wake, even for the same time', async () => {
+    const panel = await asleep()
+    panel.answer = () => sleepUntil('A', at(23))
+    await panel.wake('button')
+    await panel.untilAsleep()
+    await panel.advance(HOUR)
+    await panel.wake('button')
+    await panel.untilAsleep()
+    expect(panel.device.alarms).toEqual([at(23)])
+  })
+
+  it('asks when the panel stayed up although it was told to sleep', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18)))
+    panel.device.staysUp = true
+    await panel.advance(8 * MIN)
+    expect(asks(panel.events)).toEqual(['ask start', 'ask poll', 'ask up'])
+  })
+})
+
+describe('the picture', () => {
+  const again = async (change: (panel: PanelPage) => void) => {
+    const panel = onBattery(() => sleepUntil('A', at(18)))
+    await panel.untilAsleep()
+    panel.take()
+    change(panel)
+    await panel.boot('alarm')
+    await panel.advance(10_000)
+    return panel.take()
+  }
+
+  it('is not drawn again when it is on the screen, also after a new start', async () => {
+    expect(await again(() => {})).toEqual(['ask start'])
+  })
+
+  it('is drawn again when the server says so', async () => {
+    expect(await again((p) => (p.answer = () => sleepUntil('A', at(18), { redraw: true })))).toEqual(['ask start', 'download A', 'shown A'])
+  })
+
+  it('is drawn again when the screen was turned', async () => {
+    expect(await again((p) => (p.device.orientation = 'PORTRAIT'))).toEqual(['ask start', 'download A', 'shown A'])
+  })
+
+  it('is drawn again by a new package, whose install drew over it', async () => {
+    expect(await again((p) => (p.build = '2.0.1'))).toEqual(['ask start', 'download A', 'shown A'])
+  })
+})
+
+describe('on the charger', () => {
+  it('stays up, asks every 10 s, and reports its download', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(HOUR)
+    expect(panel.events).not.toContain('goToSleep')
+    expect(asks(panel.events).length).toBeGreaterThan(300)
+    expect(panel.events.filter((e) => e === 'download A')).toHaveLength(1)
+    expect(panel.reported('progress')).toEqual([{ file_id: 'A', loaded: 500, total: 1000 }])
+  })
+
+  it('keeps spare alarms, each set once', async () => {
+    const panel = onCharger(() => stay('A', [at(12, 30), at(13)]))
+    await panel.advance(10 * MIN)
+    expect(panel.device.alarms).toEqual([at(12, 30), at(13)])
+  })
+
+  it('asks soon after the “next” button', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    panel.answer = () => stay('B')
+    panel.take()
+    await panel.press()
+    await panel.advance(9_000)
+    expect(panel.take()).toEqual(expect.arrayContaining(['key', 'ask poll', 'download B', 'shown B']))
+  })
+})
+
+describe('without the server', () => {
+  it('on battery: tries 4 times, then sleeps, longer each time', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18)))
+    panel.server = 'unreachable'
+    await panel.boot()
+    panel.take()
+    const naps: number[] = []
+    for (let i = 0; i < 3; i++) {
+      const from = panel.clock.now()
+      await panel.untilAsleep()
+      naps.push(Math.round((panel.device.alarms[0]! - from) / MIN))
+      await panel.advance(panel.device.alarms[0]! - panel.clock.now())
+      await panel.wake('alarm')
+    }
+    expect(naps).toEqual([15, 30, 60])
+    expect(asks(panel.events).filter((e) => e === 'ask start')).toHaveLength(3)
+  })
+
+  it('on the charger: stays up and tries again, also when requests time out', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    panel.server = 'silent'
+    await panel.advance(30 * MIN)
+    expect(panel.events).not.toContain('goToSleep')
+    panel.server = 'up'
+    panel.answer = () => stay('B')
+    await panel.advance(7 * MIN)
+    expect(panel.picture).toBe('B')
+  })
+})
+
+describe('new code on the server', () => {
+  it('is loaded at once', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    panel.serverCode = panel.pageCode = 'code-2'
+    await panel.advance(HOUR)
+    expect(panel.events.filter((e) => e === 'reload')).toHaveLength(1)
+    expect(panel.hellos.at(-1)!.code).toBe('code-2')
+    // The new page starts white.
+    expect(panel.events.filter((e) => e === 'shown A')).toHaveLength(2)
+  })
+
+  it('is tried again only every 10 minutes when it does not load', async () => {
+    const panel = onCharger(() => stay('A'))
+    panel.serverCode = 'code-2'
+    await panel.advance(9 * MIN)
+    expect(panel.events.filter((e) => e === 'reload')).toHaveLength(1)
+    await panel.advance(3 * MIN)
+    expect(panel.events.filter((e) => e === 'reload')).toHaveLength(2)
+  })
+})
+
+describe('a reboot for a new package', () => {
+  const rebooting = async (change: (panel: PanelPage) => void = () => {}) => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(2 * MIN)
+    change(panel)
+    panel.answer = () => ({ action: 'reboot', picture: 'A', version: '2.0.1', tries: 1 })
+    await panel.advance(10_500)
+    panel.answer = () => stay('A')
+    return panel
+  }
+
+  it('is not followed by a question or a sleep while the panel goes down', async () => {
+    const panel = await rebooting()
+    expect(panel.take().slice(-2)).toEqual(['reboot', 'rebootDevice'])
+    await panel.press()
+    await panel.advance(4 * MIN)
+    expect(panel.take()).toEqual(['key'])
+  })
+
+  it('that failed: asks again after a minute', async () => {
+    const panel = await rebooting((p) => p.device.broken.add('rebootDevice'))
+    panel.take()
+    await panel.advance(MIN)
+    expect(panel.take()).toContain('ask retry')
+  })
+
+  // A known bug (panel-app-proposals/02-bugs.md, 5): nothing is scheduled after rebootDevice(), so it never asks.
+  // Once it is fixed this test fails: make it a plain `it` then.
+  it.fails('that did not happen: asks again after 5 minutes', async () => {
+    const panel = await rebooting()
+    panel.take()
+    await panel.advance(HOUR)
+    expect(panel.take()).toContain('ask retry')
+  })
+})
+
+describe('without the panel’s APIs', () => {
+  it('draws all the same', async () => {
+    const panel = new PanelPage({ answer: () => stay('A'), apis: false })
+    await panel.advance(MIN)
+    expect(panel.picture).toBe('A')
+    expect(panel.hellos[0]).not.toHaveProperty('battery')
+  })
+
+  it('sleeps as well as it can when one of them fails', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18), { deep: true }))
+    for (const name of ['setNetworkStandby', 'setAutoSleepTime', 'setScreenRefreshTime', 'getCurrentTime']) panel.device.broken.add(name)
+    await panel.untilAsleep()
+    expect(panel.device.alarms).toEqual([at(18)])
   })
 })
