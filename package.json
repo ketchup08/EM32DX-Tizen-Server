@@ -28,6 +28,7 @@
     "@hono/zod-openapi": "^1.6.4",
     "@scalar/hono-api-reference": "^0.12.31",
     "better-sqlite3": "^13.2.0",
+    "dejavu-fonts-ttf": "^2.37.3",
     "drizzle-orm": "^0.45.4",
     "drizzle-zod": "^0.8.3",
     "fflate": "^0.8.4",

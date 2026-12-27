@@ -3,6 +3,7 @@ import { choose } from './choose.js'
 import { describe, type OptionInfo } from './describe.js'
 import type { Target } from './options.js'
 import { newRender } from './pipeline.js'
+import { caption } from './tasks/caption.js'
 import { crease } from './tasks/crease.js'
 import { autoPick, AUTO_SHARES } from './tasks/auto.js'
 import { fill } from './tasks/fill.js'
@@ -27,6 +28,7 @@ import { activeOnly, layered, type Overrides, overridesSchema, type PipelineValu
  *   for its inks (it dithers the picture itself), the mat's shadow on it, and
  *   the mat in pure inks with paper grain and the crease, which the panel
  *   keeps 1:1. Mat-only tasks do nothing after `fill`.
+ * - Both: the picture's caption, in one of its corners.
  */
 
 export type { Target } from './options.js'
@@ -49,7 +51,7 @@ export const layout = choose(
   { options: AUTO_SHARES, auto: { value: 'auto', pick: autoPick } },
 )
 
-export const PIPELINE = [layout, lift, sharpen, grade, shadow, grain, ink, crease, jpeg] as const
+export const PIPELINE = [layout, lift, sharpen, grade, shadow, grain, ink, crease, caption, jpeg] as const
 
 /** Every option, described for clients (GET /api/render-options). */
 export const RENDER_OPTIONS: OptionInfo[] = describe(PIPELINE)

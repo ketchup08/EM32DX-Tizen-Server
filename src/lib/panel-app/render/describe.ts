@@ -12,6 +12,7 @@ export type OptionInput =
   | { kind: 'choice'; values: string[]; labels: Record<string, string> }
   | { kind: 'number'; min: number | null; max: number | null; integer: boolean; nullable: boolean }
   | { kind: 'toggle' }
+  | { kind: 'text'; max: number | null }
   /** A part of the picture (fill's crop by hand): `{ x, y, w, h }` in shares of it, or null. Set by the web UI's crop, not a field. */
   | { kind: 'area' }
 
@@ -58,7 +59,7 @@ function describeOption(o: RenderOption, at: string[], targets: readonly Target[
   }
 }
 
-type Json = { type?: string; enum?: unknown[]; minimum?: number; maximum?: number; anyOf?: Json[] }
+type Json = { type?: string; enum?: unknown[]; minimum?: number; maximum?: number; maxLength?: number; anyOf?: Json[] }
 
 function inputOf(schema: Json, key: string, labels: Record<string, string> = {}): OptionInput {
   if (schema.enum) {
@@ -74,6 +75,7 @@ function inputOf(schema: Json, key: string, labels: Record<string, string> = {})
   if (schema.type === 'number' || schema.type === 'integer') {
     return { kind: 'number', min: schema.minimum ?? null, max: schema.maximum ?? null, integer: schema.type === 'integer', nullable: false }
   }
+  if (schema.type === 'string') return { kind: 'text', max: schema.maxLength ?? null }
   if (schema.type === 'boolean') return { kind: 'toggle' }
   if (schema.type === 'object') return { kind: 'area' }
   throw new Error(`render option ${key}: no form field for its schema`)

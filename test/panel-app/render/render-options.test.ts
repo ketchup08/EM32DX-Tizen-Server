@@ -37,6 +37,7 @@ describe("the pipeline's options", () => {
       grain: { strength: 0.003 },
       ink: {},
       crease: {},
+      caption: { text: '', corner: 'bottom-right', size: 4, strength: 70 },
       jpeg: { quality: 95 },
     })
     expect(defaults(PIPELINE, 'view').jpeg).toEqual({ quality: 92 })
@@ -139,6 +140,7 @@ describe('the options, described for clients', () => {
     expect(byKey['layout.mat.margin']).toMatchObject({ input: { kind: 'number', min: 0, max: 100, integer: false }, unit: 'mm', when: { key: 'layout.type', is: 'mat' } })
     expect(byKey['layout.mat.colour']).toMatchObject({ input: { kind: 'choice', values: ['white', 'cream', 'grey', 'black', 'self'] } })
     expect(byKey['jpeg.quality']).toMatchObject({ input: { kind: 'number', integer: true }, default: { panel: 95, view: 92 }, levels: ['panel'] })
+    expect(byKey['caption.text']).toMatchObject({ input: { kind: 'text', max: 200 }, default: { panel: '', view: '' }, levels: ['entry'], ui: 'main' })
     expect(byKey['sharpen.amount']).toMatchObject({ ui: 'advanced', targets: ['panel'] })
   })
 })

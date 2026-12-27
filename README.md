@@ -29,6 +29,7 @@ This project is based on the phenomenal work of [Frame](https://github.com/artRy
   it stopped.
 - Put a passe-partout around the picture, with a bevel, in a colour you choose or made from the picture itself,
   blurred. There's also a bit of paper grain, and a setting for how bright the room is.
+- Add a small caption in a corner of the picture, like the copyright notice on a print.
 - Let the EM32DXs sleep as much as possible to save battery, and estimate how many days the battery has left.
 - Wake an EM32DX right away over Wake-on-LAN when you change something, if it's in Wi-Fi sleep (handy while it's on
   the charger).

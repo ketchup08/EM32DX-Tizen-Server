@@ -307,6 +307,7 @@ export const RenderOptionInfoSchema = z
         z.object({ kind: z.literal('choice'), values: z.array(z.string()), labels: z.record(z.string(), z.string()) }),
         z.object({ kind: z.literal('number'), min: z.number().nullable(), max: z.number().nullable(), integer: z.boolean(), nullable: z.boolean() }),
         z.object({ kind: z.literal('toggle') }),
+        z.object({ kind: z.literal('text'), max: z.number().nullable() }),
       ])
       .openapi({ description: 'The form field it takes, from its type and range' }),
     default: z.record(TargetSchema, z.unknown()).openapi({ description: 'Its value when nothing overrides it, for the panel and for the view (the previews)' }),

@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { RenderOptionInfo } from '../../../api'
+import InputField from './InputField.vue'
 import NumberField from './NumberField.vue'
 import SelectField from './SelectField.vue'
 
 /*
  * One render option's field, by its input (render/describe.ts): a choice and
- * a toggle a select, a number a number field. `value` is what is set at this
+ * a toggle a select, a number a number field, a text a text field. `value` is what is set at this
  * level (undefined: nothing, `inherited` applies, the placeholder); an emptied
- * number sets nothing.
+ * number or text sets nothing.
  */
 
 const props = defineProps<{ option: RenderOptionInfo; value: unknown; inherited: unknown; footer?: string; disabled?: boolean }>()
@@ -22,7 +23,7 @@ const title = computed(() =>
     .join('\n'),
 )
 const shown = computed(() => props.value ?? props.inherited)
-const placeholder = computed(() => (props.inherited === null || props.inherited === undefined ? 'not set' : String(props.inherited)))
+const placeholder = computed(() => (props.inherited === null || props.inherited === undefined || props.inherited === '' ? 'not set' : String(props.inherited)))
 
 const choices = computed(() => {
   const input = props.option.input
@@ -49,6 +50,17 @@ const choices = computed(() => {
     :step="option.input.integer ? 1 : 'any'"
     :disabled="disabled"
     @update:model-value="emit('set', $event)"
+  />
+  <InputField
+    v-else-if="option.input.kind === 'text'"
+    :label="option.label"
+    :title="title"
+    :footer="footer"
+    :model-value="(value as string | undefined) ?? ''"
+    :placeholder="placeholder"
+    :maxlength="option.input.max ?? undefined"
+    :disabled="disabled"
+    @update:model-value="emit('set', $event || undefined)"
   />
   <SelectField
     v-else
