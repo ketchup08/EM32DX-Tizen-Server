@@ -54,7 +54,7 @@ describe('a report', () => {
 describe('the answer', () => {
   const picture = { fileId: 'abc-fill-2560x1440', title: 'morning', url: 'https://server/p/1/panel/images/abc-fill-2560x1440.jpg', redraw: false }
   const wire = { code: 'c0de', pollS: 10 }
-  const base = { file_id: picture.fileId, image: picture.url, title: 'morning', code: 'c0de', redraw: false, standby: 'ON', wakes_ms: [] }
+  const base = { file_id: picture.fileId, image: picture.url, title: 'morning', code: 'c0de', redraw: false, standby: 'ON', wakes_ms: [], park_ms: null, refresh_ms: null }
 
   it('sleeps: the wake by the server clock, the alarm by the panel clock, the standby', () => {
     const wakeAt = Date.parse('2026-12-16T06:00:00Z')
@@ -65,6 +65,7 @@ describe('the answer', () => {
       wake_at: '2026-12-16T06:00:00Z',
       wake_ms: wakeAt - 30_000,
       standby: 'OFF',
+      refresh_ms: wakeAt - 30_000, // the refresh rides on the alarm
     })
   })
 

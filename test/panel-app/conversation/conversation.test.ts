@@ -1,5 +1,5 @@
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Context } from '../../../src/lib/context.js'
 import { rotationOf } from '../../../src/lib/panel-app/conversation/conversation.js'
 import { CODE_VERSION } from '../../../src/lib/panel-app/package/packages.js'
@@ -386,5 +386,48 @@ describe('the scheduler, as the panel follows it', () => {
     ctx.conversation.report(panel.id, toReport({ event: 'clock', ok: true, before_s: 200, after_s: 0 }), third + 3_600_000)
     ctx.conversation.report(panel.id, toReport({ event: 'clock', ok: true, before_s: 99999, after_s: 0 }), third + 9 * 3_600_000)
     expect(ctx.states.get(panel.id).clockGain).toBeCloseTo(0.0075)
+  })
+})
+
+describe('holding past an older plan, through the committed state', () => {
+  const TWELVE_HOURS = 12 * 60 * 60 * 1000
+  const deep = (...entries: Entry[]) => ctx.schedulers.replace(panel.id, { standby: 'deep', entries }, [TEST_PICTURE])
+
+  it('sleeps, records the wake and refresh it set, and commits that state once', () => {
+    const save = vi.spyOn(ctx.states, 'save')
+    deep(image('0 19 * * *'))
+    const answer = ctx.conversation.answer(panel, BATTERY, at('2026-10-28T12:00'))
+    expect(answer.action).toBe('sleep')
+    expect(answer.refresh_ms).toBe(answer.wake_ms) // the refresh rides on the alarm
+    // The state the server committed carries the alarms set and the refresh, and reads back from the database.
+    const stored = ctx.states.get(panel.id)
+    expect(stored.setMs).toEqual([at('2026-10-28T19:00')])
+    expect(stored.refreshMs).toBe(answer.wake_ms === undefined ? null : answer.refresh_ms)
+    expect(save).toHaveBeenCalledTimes(1) // one answer, one commit (the single-transaction commit)
+    save.mockRestore()
+  })
+
+  it('holds up past the old plan’s alarm inside the window, parks the refresh, and tracks both alarms', () => {
+    deep(image('0 19 * * *'))
+    const first = ctx.conversation.answer(panel, BATTERY, at('2026-10-28T12:00')) // sleeps, set with the 19:00 alarm
+    // The plan changes while the panel is up: the old 19:00 alarm is still set on it.
+    deep(image('30 19 * * *'))
+    // It is up and polling (not a fresh wake): the old alarm is still set and still to ring.
+    const held = ctx.conversation.answer(panel, { ...BATTERY, reason: 'poll' }, at('2026-10-28T18:55'))
+    expect(held.action).toBe('stay')
+    expect(held.park_ms).toBe(at('2026-10-28T18:55') + TWELVE_HOURS)
+    expect(held.refresh_ms).toBe(held.park_ms)
+    // The old alarm and the new one are both recorded as set, and the refresh parked is not the plan's.
+    const stored = ctx.states.get(panel.id)
+    expect(stored.setMs).toContain(at('2026-10-28T19:00')) // the old plan's alarm, still set
+    expect(stored.setMs).toContain(at('2026-10-28T19:30')) // the new plan's wake
+    expect(stored.refreshMs).toBe(first.refresh_ms) // still the last sleep plan's refresh, not the parked one
+  })
+
+  it('sleeps once the old-plan alarm is outside the window', () => {
+    deep(image('0 19 * * *'))
+    ctx.conversation.answer(panel, BATTERY, at('2026-10-28T12:00'))
+    deep(image('30 19 * * *'))
+    expect(ctx.conversation.answer(panel, BATTERY, at('2026-10-28T18:30')).action).toBe('sleep')
   })
 })
