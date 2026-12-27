@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import appJs from '../../../../panel-app/app.js?raw'
+import appJs from '../../../../panel-app/app.ts?script'
 import configXml from '../../../../panel-app/config.xml?raw'
 import indexHtml from '../../../../panel-app/index.html?raw'
 import type { PackageInfo } from '../../api-schemas.js'

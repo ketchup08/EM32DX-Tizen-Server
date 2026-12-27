@@ -1,3 +1,7 @@
+import type { NextAnswer } from "../src/lib/panel-app/protocol/answer.js";
+import type { HelloReason } from "../src/lib/panel-app/protocol/hello.js";
+import type { KnownEvent, ReportOf } from "../src/lib/panel-app/protocol/report.js";
+
 // Frame app for the panel (Samsung "Custom" source, docs/WAKE.md E16).
 //
 // At every start and every wake: ask the server what to show (/panel/next),
@@ -11,14 +15,190 @@
 // app only when there is something new (panel_app.py): so before it the app
 // sets the alarms for all the checks up to the next change, and a picture
 // already on the screen is never drawn again.
+
+// Only types are imported from the server (the protocol): the build
+// (panel-app/vite-plugin.ts) turns this file into the one app.js the panel
+// loads.
+
+declare global {
+  interface Window {
+    /** config.js in the package: the server's URL for this panel, and the package's version. */
+    FRAME_SERVER: string;
+    FRAME_BUILD?: string;
+    /** The version of this code, put in front of it by the server. */
+    FRAME_CODE?: string;
+    FrameApp?: { ask: (reason: HelloReason) => void; version: string };
+  }
+  interface Screen {
+    /** Tizen: takes the package's launch screen away. */
+    show?: () => void;
+  }
+  interface WindowEventMap {
+    tizenhwkey: KeyboardEvent;
+  }
+  interface KeyboardEvent {
+    /** Tizen's hardware keys ("tizenhwkey"). */
+    keyName?: string;
+  }
+}
+
+/** A date and time as webapis.timer and webapis.epaper take and give it. */
+interface PanelTime {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+// Samsung's and Tizen's APIs, as far as this app uses them. No published
+// typings cover webapis.epaper and webapis.deviced; a module can be missing
+// (an older firmware, a privilege not granted), so each one is optional.
+interface EpaperApi {
+  getNetworkStandby(): string;
+  setNetworkStandby(mode: string): void;
+  /** Minutes; the setter wants "20MIN" or "OFF". */
+  getAutoSleepTime(): number | string;
+  setAutoSleepTime(time: string): void;
+  getScreenRefreshTime(): { hour: number | string; minute: number | string };
+  setScreenRefreshTime(time: { hour: number; minute: number }): void;
+  /** Gives the alarm's id. */
+  setScheduleWakeupTime(time: PanelTime): number;
+  getScheduleWakeupTime(id: number): unknown;
+  cancelScheduleWakeupTime(id: number): void;
+  isScheduledPlayBootReason(): number | string | boolean;
+  goToSleep(): void;
+}
+
+interface DevicedApi {
+  getBatteryCapacity(): number | string;
+  getBatteryPowerSource(): string;
+  addBatteryCapacityListener(listener: (...args: unknown[]) => void): unknown;
+  addChargingStatusListener(listener: (...args: unknown[]) => void): unknown;
+}
+
+interface SystemControlApi {
+  getOnScreenMenuOrientation(): string;
+  rebootDevice(): void;
+}
+
+interface NetworkApi {
+  getWiFiSignalStrengthLevel(): number | string;
+  getWiFiSsid(): string;
+  getIp(): string;
+  getWiFiFrequency(): number | string;
+  getMac(): string;
+}
+
+interface TimerApi {
+  getCurrentTime(): Partial<PanelTime>;
+  setCurrentTime?(time: PanelTime): void;
+}
+
+interface WebApis {
+  epaper?: EpaperApi;
+  deviced?: DevicedApi;
+  systemcontrol?: SystemControlApi;
+  network?: NetworkApi;
+  timer?: TimerApi;
+  productinfo?: object;
+  remotepower?: object;
+}
+
+interface TizenApplicationInfo {
+  id: string;
+  packageId: string;
+}
+
+interface TizenApplicationApi {
+  getCurrentApplication(): {
+    appInfo: TizenApplicationInfo;
+    contextId: string;
+    getRequestedAppControl(): { appControl?: { operation: string }; callerAppId: string } | null;
+  };
+  getAppInfo(id: string): TizenApplicationInfo;
+  getAppsContext(ok: (contexts: { appId: string }[]) => void, fail: (error: unknown) => void): void;
+  getAppMetaData(id: string): { key: string; value: string }[];
+  getAppCerts(id: string): { type: string }[];
+}
+
+interface TizenWifi {
+  signalStrength: number;
+  ssid: string;
+  ipAddress: string;
+  status: string;
+}
+
+interface TizenSystemInfoApi {
+  getTotalMemory(): number;
+  getAvailableMemory(): number;
+  getPropertyValue(property: "WIFI_NETWORK", ok: (value: TizenWifi) => void, fail: (error?: { message?: string }) => void): void;
+  getPropertyValue(property: string, ok: (value: unknown) => void, fail: (error?: { message?: string }) => void): void;
+}
+
+interface Tizen {
+  application?: TizenApplicationApi;
+  alarm?: {
+    add(alarm: object, appId: string): void;
+    getAll(): { id: string; getNextScheduledDate?: () => Date | null }[];
+    removeAll(): void;
+  };
+  AlarmAbsolute: new (date: Date) => object;
+  systeminfo?: TizenSystemInfoApi;
+  sensorservice?: { getAvailableSensors(): string[] };
+  package: {
+    getPackageInfo(id: string): {
+      id: string;
+      name: string;
+      version: string;
+      type: string;
+      appIds: string[];
+      preloaded: boolean;
+      removable: boolean;
+      totalSize: number;
+    };
+  };
+}
+
+declare const webapis: WebApis;
+declare const tizen: Tizen;
+
+/** What a call of the panel's API gave: its value (null for none), or why it threw. */
+type Result<T = unknown> = { ok: true; value: T | null; error?: undefined } | { ok: false; error: string; value?: undefined };
+
+/** An alarm set, or not: `shift_s` when it was set by the panel's own clock. */
+type AlarmResult = Result<number | string> & { shift_s?: number; shifted_error?: string };
+
+/** What the app keeps across starts (localStorage, "frame." + key). */
+interface Saved {
+  screen: { file_id: string; build: string; orientation?: string } | null;
+  alarms: number[] | null;
+  autoSleep: string | null;
+  failures: number;
+  reloaded: number;
+  plugged: boolean;
+  clockSetAt: number;
+  probed: string;
+  players: string;
+}
+
+/** The reports the server only logs or shows; the ones it acts on are the protocol's (KnownEvent). */
+type LogEvent =
+  | "alarm" | "auto-sleep" | "battery" | "displayed" | "error" | "key" | "launch" | "probe" | "progress"
+  | "standby" | "visibility" | "wifi";
+
+type ReportData<E extends KnownEvent | LogEvent> = Record<string, unknown> &
+  (E extends KnownEvent ? Omit<ReportOf<E>, "event"> : unknown);
+
 (function () {
   if (window.FrameApp) return;
 
-  var SERVER = window.FRAME_SERVER;
-  var BUILD = window.FRAME_BUILD || "";
-  var CODE = window.FRAME_CODE || "local";
-  var HEARTBEAT_MS = 15000;
-  var ASLEEP_GAP_MS = 45000;
+  const SERVER = window.FRAME_SERVER;
+  const BUILD = window.FRAME_BUILD || "";
+  const CODE = window.FRAME_CODE || "local";
+  const HEARTBEAT_MS = 15000;
+  const ASLEEP_GAP_MS = 45000;
   // After a change of the screen the panel prepares ~10 s and redraws ~30 s.
   // The app cannot hear the e-paper finish, so it reports "shown" when the
   // picture is on the page and "displayed" DISPLAY_MS later, and sleeps only
@@ -26,23 +206,23 @@
   // the alarm (E16). DISPLAY_MS is a guard, not a measurement (a full
   // refresh on a weak panel can take longer); the sleep waits for the same
   // guard, so the two never disagree.
-  var DISPLAY_MS = 90000;
-  var SETTLE_MS = 90000;  // was 60 s: the sleep waits for the display guard
+  const DISPLAY_MS = 90000;
+  const SETTLE_MS = 90000;  // was 60 s: the sleep waits for the display guard
   // Started by the launcher (a cold start, or a start over MDC), the panel
   // first redraws Samsung's install screen and only then the page: the
   // picture shown 10 s after the start began to refresh 70 s later, and a
   // sleep 60 s after it cut the refresh short (2026-10-30, a purple, half
   // drawn picture). Sleep no sooner than this after the page loaded.
-  var START_SETTLE_MS = 150000;
+  const START_SETTLE_MS = 150000;
   // An alarm this close by the time the app may sleep: ask again instead.
   // JS runs up to ~130 s after goToSleep() and an alarm due before the
   // panel is really down is lost (E16), so keep a margin of 4 minutes.
-  var MIN_AHEAD_MS = 4 * 60000;
+  const MIN_AHEAD_MS = 4 * 60000;
   // A plan older than this when the app may finally sleep (it waited for the
   // refresh to settle, up to 150 s after a start): ask once more first. A
   // change time added meanwhile was missed (2026-11-06 21:14, 21:30 added a
   // minute after the start's answer, the sleep at 21:15 set 12:00).
-  var PLAN_FRESH_MS = 30000;
+  const PLAN_FRESH_MS = 30000;
   // Woken by an alarm with nothing new, the panel is left alone and goes
   // back to sleep after this much idleness (20 minutes as set by hand).
   // 5 minutes until 2026-11-05: an empty check cost ~1% of the battery
@@ -55,56 +235,56 @@
   // with UnknownError (23:48). Tried again twice per sleep (Mateusz
   // 2026-11-06: maybe a passing fault): not passing, both panels refused it
   // at every sleep (40 of 40, 2026-12-18 to 12-20), so 5 minutes it is.
-  var AUTO_SLEEP = "5MIN";
-  var AUTO_SLEEP_TRIES = 2;
-  var AUTO_SLEEP_FALLBACK = "10MIN";
-  var ATTEMPTS = 4;
-  var ATTEMPT_DELAY_MS = 5000;
+  const AUTO_SLEEP = "5MIN";
+  const AUTO_SLEEP_TRIES = 2;
+  const AUTO_SLEEP_FALLBACK = "10MIN";
+  const ATTEMPTS = 4;
+  const ATTEMPT_DELAY_MS = 5000;
   // On the charger without the server: ask again after 1, 2, ... minutes, at
   // most this many.
-  var OFFLINE_RETRIES = 5;
+  const OFFLINE_RETRIES = 5;
   // "wait" answers in a row before giving up on the server for now.
-  var MAX_WAITS = 30;
-  var RELOAD_EVERY_MS = 10 * 60000;
+  const MAX_WAITS = 30;
+  const RELOAD_EVERY_MS = 10 * 60000;
   // The panel's Wi-Fi is weak (60-215 KB/s, E16): a picture may take minutes.
-  var DOWNLOAD_TIMEOUT_MS = 5 * 60000;
-  var PROGRESS_EVERY_MS = 2000;
+  const DOWNLOAD_TIMEOUT_MS = 5 * 60000;
+  const PROGRESS_EVERY_MS = 2000;
   // The Wi-Fi is read at every start and wake, and on the charger this often.
-  var WIFI_EVERY_MS = 5 * 60000;
-  var WIFI_TIMEOUT_MS = 10000;
+  const WIFI_EVERY_MS = 5 * 60000;
+  const WIFI_TIMEOUT_MS = 10000;
 
   // A question with no answer this long (a request that never ended): ask
   // again instead of waiting for it forever.
-  var STUCK_MS = 2 * 60000;
+  const STUCK_MS = 2 * 60000;
   // Still running this long after goToSleep() (JS runs on up to ~130 s while
   // the panel goes down, E16): the panel stayed up, or magic packets woke it
   // again seconds after it went down, a gap too short to notice (2026-11-01,
   // a picture sent right after a status check: silent until the button).
   // Ask again instead of waiting for a wake that already happened.
-  var STILL_UP_MS = 4 * 60000;
+  const STILL_UP_MS = 4 * 60000;
 
-  var ep = (typeof webapis !== "undefined" && webapis.epaper) ? webapis.epaper : null;
-  var busy = false;
-  var rebooting = 0;  // rebootDevice() called (ms): the panel goes down
-  var REBOOT_WAIT_MS = 5 * 60000;  // still up after this: ask again
-  var busySince = 0;
-  var gap = 0;  // the last heartbeat gap: how long the panel was down
-  var waits = 0;
-  var timer = null;
-  var last = Date.now();
-  var drawnAt = 0;  // the last change of the screen
-  var displaying = false;  // the e-paper refresh after the last picture is running
-  var displayStartedAt = 0;
-  var displayTimer = null;
-  var displayToken = 0;
-  var plannedAt = 0;  // when the answer with the sleep plan came
-  var loadedAt = Date.now();
-  var wifiAt = 0;
-  var sleptAt = 0;  // goToSleep() called and no question since
+  const ep = (typeof webapis !== "undefined" && webapis.epaper) ? webapis.epaper : null;
+  let busy = false;
+  let rebooting = 0;  // rebootDevice() called (ms): the panel goes down
+  const REBOOT_WAIT_MS = 5 * 60000;  // still up after this: ask again
+  let busySince = 0;
+  let gap = 0;  // the last heartbeat gap: how long the panel was down
+  let waits = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let last = Date.now();
+  let drawnAt = 0;  // the last change of the screen
+  let displaying = false;  // the e-paper refresh after the last picture is running
+  let displayStartedAt = 0;
+  let displayTimer: ReturnType<typeof setTimeout> | null = null;
+  let displayToken = 0;
+  let plannedAt = 0;  // when the answer with the sleep plan came
+  const loadedAt = Date.now();
+  let wifiAt = 0;
+  let sleptAt = 0;  // goToSleep() called and no question since
 
-  function saved(key, value) {
+  function saved<K extends keyof Saved>(key: K, value?: Saved[K]): Saved[K] | null {
     try {
-      if (value === undefined) return JSON.parse(localStorage.getItem("frame." + key));
+      if (value === undefined) return JSON.parse(localStorage.getItem("frame." + key)!);
       localStorage.setItem("frame." + key, JSON.stringify(value));
     } catch (e) {
       return null;
@@ -116,33 +296,33 @@
   // app starts from scratch, and drawing the same picture again blinks the
   // e-paper for ~40 s for nothing. Only for this package: a new one comes
   // with the launcher's install screen.
-  var screen = saved("screen");
-  var shown = screen && screen.build === BUILD ? screen.file_id : null;
+  const screen = saved("screen");
+  let shown = screen && screen.build === BUILD ? screen.file_id : null;
   // The screen's orientation the picture on it was drawn for: turned since
   // (over MDC), it is drawn again.
-  var shownFor = screen ? screen.orientation || "" : "";
+  let shownFor = screen ? screen.orientation || "" : "";
 
   // The screen's orientation as the panel's menu has it ("LANDSCAPE",
   // "PORTRAIT"), set over MDC (0xC8 81): told to the server, which lays
   // pictures out for it. The page follows it (config.xml: auto-rotation);
   // turning the picture here as well put it on its side (2026-12-14).
-  function orientation() {
-    var sc = (typeof webapis !== "undefined" && webapis.systemcontrol) ? webapis.systemcontrol : null;
-    var r = sc ? call(function () { return sc.getOnScreenMenuOrientation(); }) : null;
+  function orientation(): string {
+    const sc = (typeof webapis !== "undefined" && webapis.systemcontrol) ? webapis.systemcontrol : null;
+    const r = sc ? call(function () { return sc.getOnScreenMenuOrientation(); }) : null;
     return r && r.ok && r.value ? String(r.value) : "";
   }
 
-  function call(fn) {
+  function call<T>(fn: () => T): Result<T> {
     try {
-      var value = fn();
+      const value = fn();
       return { ok: true, value: value === undefined ? null : value };
     } catch (e) {
       return { ok: false, error: String(e) };
     }
   }
 
-  function note(text) {
-    var el = document.getElementById("note");
+  function note(text: string) {
+    const el = document.getElementById("note");
     if (!el || el.textContent === (text || "")) return;
     el.textContent = text || "";
     drawnAt = Date.now();
@@ -153,7 +333,7 @@
   // page until this: called once the page has something to show, so the
   // panel draws the new picture without a launch screen before it (PLAN
   // 2.6r). A no-op without a launch screen and in older packages.
-  var revealed = false;
+  let revealed = false;
   function reveal() {
     if (revealed) return;
     revealed = true;
@@ -162,11 +342,11 @@
     } catch (e) {}
   }
 
-  function report(event, data, done) {
-    var body = { event: event, build: BUILD, code: CODE, at: new Date().toString() };
-    for (var k in data) body[k] = data[k];
+  function report<E extends KnownEvent | LogEvent>(event: E, data: ReportData<E>, done?: () => void) {
+    const body: Record<string, unknown> = { event: event, build: BUILD, code: CODE, at: new Date().toString() };
+    for (const k in data) body[k] = data[k];
     try {
-      var x = new XMLHttpRequest();
+      const x = new XMLHttpRequest();
       x.open("POST", SERVER + "/panel/report", true);
       x.setRequestHeader("Content-Type", "text/plain");
       x.timeout = 10000;
@@ -181,12 +361,12 @@
     report("error", { message: String(msg), src: src, line: line });
   };
 
-  function getJson(url, ok, fail) {
-    var x = new XMLHttpRequest();
+  function getJson<T>(url: string, ok: (data: T) => void, fail: (why: string) => void) {
+    const x = new XMLHttpRequest();
     x.timeout = 15000;
     x.onload = function () {
       if (x.status !== 200) return fail("HTTP " + x.status);
-      var data;
+      let data: T;
       try { data = JSON.parse(x.responseText); } catch (e) { return fail(String(e)); }
       ok(data);
     };
@@ -202,20 +382,20 @@
 
   // The battery from webapis.deviced (tizen.systeminfo fails on the panel,
   // and after a wake may never call back); without it the server reads MDC.
-  function battery() {
-    var d = (typeof webapis !== "undefined" && webapis.deviced) ? webapis.deviced : null;
+  function battery(): string {
+    const d = (typeof webapis !== "undefined" && webapis.deviced) ? webapis.deviced : null;
     if (!d) return "";
-    var level = call(function () { return d.getBatteryCapacity(); });
-    var source = call(function () { return d.getBatteryPowerSource(); });
-    var q = "";
+    const level = call(function () { return d.getBatteryCapacity(); });
+    const source = call(function () { return d.getBatteryPowerSource(); });
+    let q = "";
     if (level.ok && level.value !== null) q += "&battery=" + Number(level.value);
     if (source.ok && source.value) q += "&charging=" + (source.value !== "NO_CHARGER");
     return q;
   }
 
-  function onCharger() {
-    var d = (typeof webapis !== "undefined" && webapis.deviced) ? webapis.deviced : null;
-    var source = d ? call(function () { return d.getBatteryPowerSource(); }) : null;
+  function onCharger(): boolean {
+    const d = (typeof webapis !== "undefined" && webapis.deviced) ? webapis.deviced : null;
+    const source = d ? call(function () { return d.getBatteryPowerSource(); }) : null;
     return !!(source && source.ok && source.value && source.value !== "NO_CHARGER");
   }
 
@@ -224,14 +404,14 @@
   // and the auto sleep back to what it was.
   function wifiBack() {
     if (!ep) return;
-    var now = call(function () { return ep.getNetworkStandby(); });
+    const now = call(function () { return ep.getNetworkStandby(); });
     if (now.ok && now.value === "OFF") {
-      var r = call(function () { return ep.setNetworkStandby("ON"); });
+      const r = call(function () { return ep.setNetworkStandby("ON"); });
       report("standby", { restored: r });
     }
-    var before = saved("autoSleep");
+    const before = saved("autoSleep");
     if (before) {
-      var a = call(function () { return ep.setAutoSleepTime(before); });
+      const a = call(function () { return ep.setAutoSleepTime(before); });
       if (a.ok) saved("autoSleep", null);
       report("auto-sleep", { restored: before, result: a });
     }
@@ -239,20 +419,20 @@
 
   // getAutoSleepTime() says minutes (20), the setter wants "20MIN" or "OFF".
   function shortAutoSleep() {
-    var now = call(function () { return ep.getAutoSleepTime(); });
+    const now = call(function () { return ep!.getAutoSleepTime(); });
     if (!now.ok || now.value === null) return now;
-    var minutes = Number(now.value);
+    const minutes = Number(now.value);
     if (!saved("autoSleep")) saved("autoSleep", minutes > 0 ? minutes + "MIN" : "OFF");
-    var set, read, errors = [];
-    for (var i = 0; i < AUTO_SLEEP_TRIES; i++) {
-      set = call(function () { return ep.setAutoSleepTime(AUTO_SLEEP); });
-      read = call(function () { return ep.getAutoSleepTime(); });
+    let set: Result<void> | undefined, read: Result<number | string> | undefined, errors: unknown[] = [];
+    for (let i = 0; i < AUTO_SLEEP_TRIES; i++) {
+      set = call(function () { return ep!.setAutoSleepTime(AUTO_SLEEP); });
+      read = call(function () { return ep!.getAutoSleepTime(); });
       if (set.ok && read.ok && Number(read.value) === parseInt(AUTO_SLEEP, 10)) {
         return { ok: true, value: AUTO_SLEEP, tries: i + 1, errors: errors };
       }
       errors.push(set.ok ? "read " + (read.ok ? read.value : read.error) : set.error);
     }
-    var back = call(function () { return ep.setAutoSleepTime(AUTO_SLEEP_FALLBACK); });
+    const back = call(function () { return ep!.setAutoSleepTime(AUTO_SLEEP_FALLBACK); });
     return { ok: back.ok, value: AUTO_SLEEP_FALLBACK, refused: AUTO_SLEEP, errors: errors, read: read, error: back.error };
   }
 
@@ -263,13 +443,13 @@
   // Not a check with nothing new before it: that one is meant to go back to
   // sleep untouched, and a sleep mid-refresh left the screen a flat yellow
   // (2026-11-05 21:00, the refresh moved to an empty check).
-  function refreshAt(ms) {
-    var d = new Date(ms);
-    var now = call(function () { return ep.getScreenRefreshTime(); });
+  function refreshAt(ms: number): Result<void> | null {
+    const d = new Date(ms);
+    const now = call(function () { return ep!.getScreenRefreshTime(); });
     if (now.ok && now.value && Number(now.value.hour) === d.getHours() &&
         Number(now.value.minute) === d.getMinutes()) return null;
     return call(function () {
-      return ep.setScreenRefreshTime({ hour: d.getHours(), minute: d.getMinutes() });
+      return ep!.setScreenRefreshTime({ hour: d.getHours(), minute: d.getMinutes() });
     });
   }
 
@@ -282,18 +462,18 @@
   // panel's clock like the panel alarms (privilege alarm, package with it
   // on). Tizen's alarms, unlike the panel's, can be removed: the old ones
   // go first.
-  var LAUNCH_AFTER_MS = 30000;
+  const LAUNCH_AFTER_MS = 30000;
 
-  function launchAlarms(times) {
-    var t = typeof tizen !== "undefined" ? tizen : null;
+  function launchAlarms(times: number[]) {
+    const t = typeof tizen !== "undefined" ? tizen : null;
     if (!t || !t.alarm || !t.application) return { ok: false, error: "no tizen.alarm" };
-    var app = call(function () { return t.application.getCurrentApplication().appInfo.id; });
+    const app = call(function () { return t.application!.getCurrentApplication().appInfo.id; });
     if (!app.ok) return app;
-    var cleared = call(function () { return t.alarm.removeAll(); });
-    var shift = panelShift();
-    var set = times.map(function (ms) {
-      var at = new Date(ms + LAUNCH_AFTER_MS + shift);
-      var r = call(function () { return t.alarm.add(new t.AlarmAbsolute(at), app.value); });
+    const cleared = call(function () { return t.alarm!.removeAll(); });
+    const shift = panelShift();
+    const set = times.map(function (ms) {
+      const at = new Date(ms + LAUNCH_AFTER_MS + shift);
+      const r = call(function () { return t.alarm!.add(new t.AlarmAbsolute(at), app.value!); });
       return r.ok ? at.toTimeString().slice(0, 8) : r.error;
     });
     return { ok: true, app: app.value, cleared: cleared.ok ? true : cleared.error, set: set, shift_s: Math.round(shift / 1000) };
@@ -302,15 +482,15 @@
   // How this start came about, for the test of Tizen's alarms: the app
   // control it was started with and the alarms Tizen still holds.
   function launchReport() {
-    var t = typeof tizen !== "undefined" ? tizen : null;
+    const t = typeof tizen !== "undefined" ? tizen : null;
     if (!t || !t.application) return;
-    var r = {};
+    const r: Record<string, unknown> = {};
     r.control = call(function () {
-      var c = t.application.getCurrentApplication().getRequestedAppControl();
+      const c = t.application!.getCurrentApplication().getRequestedAppControl();
       return c && c.appControl ? { operation: c.appControl.operation, caller: c.callerAppId } : null;
     });
     r.alarms = t.alarm ? call(function () {
-      return t.alarm.getAll().map(function (a) {
+      return t.alarm!.getAll().map(function (a) {
         return a.getNextScheduledDate ? String(a.getNextScheduledDate()) : String(a.id);
       });
     }) : { ok: false, error: "no tizen.alarm" };
@@ -324,10 +504,10 @@
   // 1.2.0+), else from tizen.systeminfo (signal 0-1, no frequency).
   function wifi() {
     wifiAt = Date.now();
-    var data = {};
-    var n = (typeof webapis !== "undefined" && webapis.network) ? webapis.network : null;
+    const data: Record<string, unknown> = {};
+    const n = (typeof webapis !== "undefined" && webapis.network) ? webapis.network : null;
     if (n) {
-      var level = call(function () { return n.getWiFiSignalStrengthLevel(); });
+      const level = call(function () { return n.getWiFiSignalStrengthLevel(); });
       if (level.ok && level.value !== null) {
         data.via = "webapis";
         data.level = Number(level.value);
@@ -340,16 +520,16 @@
       }
       data.webapis_error = level.error;
     }
-    var sent = false;
-    var send = function (more) {
+    let sent = false;
+    const send = function (more: Record<string, unknown>) {
       if (sent) return;
       sent = true;
-      for (var k in more) data[k] = more[k];
+      for (const k in more) data[k] = more[k];
       report("wifi", data);
     };
-    var info = (typeof tizen !== "undefined" && tizen.systeminfo) ? tizen.systeminfo : null;
+    const info = (typeof tizen !== "undefined" && tizen.systeminfo) ? tizen.systeminfo : null;
     if (!info) return send({});
-    var r = call(function () {
+    const r = call(function () {
       info.getPropertyValue("WIFI_NETWORK", function (w) {
         send({ via: "systeminfo", signal: w.signalStrength, ssid: w.ssid, ip: w.ipAddress, status: w.status });
       }, function (e) {
@@ -361,9 +541,9 @@
     setTimeout(function () { send({ error: "no answer" }); }, WIFI_TIMEOUT_MS);
   }
 
-  function ask(reason) {
+  function ask(reason: HelloReason) {
     // Going down to install: no question, so no sleep either.
-    var left = rebooting ? rebooting + REBOOT_WAIT_MS - Date.now() : 0;
+    const left = rebooting ? rebooting + REBOOT_WAIT_MS - Date.now() : 0;
     if (left > 0) {
       clearTimeout(timer);
       timer = setTimeout(function () { ask("retry"); }, left);
@@ -378,7 +558,7 @@
     clearTimeout(timer);
     if (reason !== "poll" && reason !== "retry") wifiBack();
     if ((reason !== "poll" && reason !== "retry") || Date.now() - wifiAt > WIFI_EVERY_MS) wifi();
-    var q = "reason=" + reason + "&build=" + encodeURIComponent(BUILD) +
+    const q = "reason=" + reason + "&build=" + encodeURIComponent(BUILD) +
       "&code=" + encodeURIComponent(CODE) +
       "&screen=" + window.innerWidth + "x" + window.innerHeight + "@" + (window.devicePixelRatio || 1) +
       "&orientation=" + encodeURIComponent(orientation()) +
@@ -389,8 +569,8 @@
     attempt(q, 1);
   }
 
-  function attempt(q, n) {
-    getJson(SERVER + "/panel/next?" + q, function (answer) {
+  function attempt(q: string, n: number) {
+    getJson<NextAnswer>(SERVER + "/panel/next?" + q, function (answer) {
       busy = false;
       plannedAt = Date.now();
       saved("failures", 0);
@@ -408,15 +588,15 @@
   // The charger is in (getBatteryPowerSource); null when unknown.
   // On the charger, else the last reading: a failed one (the panel going
   // down for a reboot, 2026-11-04 19:00) is no reason to sleep there.
-  function plugged() {
-    var d = (typeof webapis !== "undefined" && webapis.deviced) ? webapis.deviced : null;
-    var source = d ? call(function () { return d.getBatteryPowerSource(); }) : null;
+  function plugged(): boolean | null {
+    const d = (typeof webapis !== "undefined" && webapis.deviced) ? webapis.deviced : null;
+    const source = d ? call(function () { return d.getBatteryPowerSource(); }) : null;
     if (source && source.ok && source.value) {
-      var now = source.value !== "NO_CHARGER";
+      const now = source.value !== "NO_CHARGER";
       saved("plugged", now);
       return now;
     }
-    var last = saved("plugged");
+    const last = saved("plugged");
     return typeof last === "boolean" ? last : null;
   }
 
@@ -425,8 +605,8 @@
   // so. A server restarted for an update is away ~50 s, and a sleep then
   // left the frame down with no alarm that rang (2026-11-03, 22:56: silent
   // until the button, "Na baterii, bez Wi-Fi" on the phone).
-  function offline(why) {
-    var failures = (saved("failures") || 0) + 1;
+  function offline(why: string) {
+    const failures = (saved("failures") || 0) + 1;
     saved("failures", failures);
     if (!shown) note("The panel cannot reach the server " + SERVER);
     if (plugged()) {
@@ -434,13 +614,13 @@
       timer = setTimeout(function () { ask("retry"); }, Math.min(failures, OFFLINE_RETRIES) * 60000);
       return;
     }
-    var minutes = Math.min(15 * Math.pow(2, failures - 1), 360);
+    const minutes = Math.min(15 * Math.pow(2, failures - 1), 360);
     sleep(Date.now() + minutes * 60000, null, "offline: " + why);
   }
 
-  function act(answer) {
+  function act(answer: NextAnswer) {
     if (answer.code && answer.code !== CODE) {
-      var reloaded = saved("reloaded") || 0;
+      const reloaded = saved("reloaded") || 0;
       if (Date.now() - reloaded > RELOAD_EVERY_MS) {
         saved("reloaded", Date.now());
         // The new page starts white and the panel redraws it: the picture
@@ -456,7 +636,7 @@
     // (or sleep on top of it) until its guard is over.
     if (displaying) {
       clearTimeout(timer);
-      var wait = Math.max(0, displayStartedAt + DISPLAY_MS - Date.now());
+      const wait = Math.max(0, displayStartedAt + DISPLAY_MS - Date.now());
       timer = setTimeout(function () { act(answer); }, wait);
       return;
     }
@@ -496,14 +676,14 @@
   // The whole picture is downloaded before it goes on the page: an <img>
   // loading while the e-paper refreshes was 4-10x slower (E16). The server
   // hears how far it is, for the progress bar in the iOS app.
-  function download(src, fileId, ok, fail) {
-    var x = new XMLHttpRequest();
-    var told = 0;
+  function download(src: string, fileId: string, ok: (blob: Blob) => void, fail: (why: string) => void) {
+    const x = new XMLHttpRequest();
+    let told = 0;
     x.open("GET", src, true);
     x.responseType = "blob";
     x.timeout = DOWNLOAD_TIMEOUT_MS;
     x.onprogress = function (e) {
-      var now = Date.now();
+      const now = Date.now();
       if (!e.lengthComputable || now - told < PROGRESS_EVERY_MS) return;
       told = now;
       report("progress", { file_id: fileId, loaded: e.loaded, total: e.total });
@@ -520,11 +700,11 @@
   // The e-paper refresh has no completion callback: the app tracks it and
   // reports "displayed" after DISPLAY_MS. A new picture replaces the guard;
   // a reboot stops it.
-  function startDisplay(fileId, title) {
+  function startDisplay(fileId: string, title: string) {
     if (displayTimer) clearTimeout(displayTimer);
     displaying = true;
     displayStartedAt = Date.now();
-    var token = ++displayToken;
+    const token = ++displayToken;
     displayTimer = setTimeout(function () {
       displayTimer = null;
       if (token !== displayToken) return;
@@ -544,37 +724,37 @@
     displayTimer = null;
   }
 
-  function draw(answer, done) {
-    var drawFor = orientation();
+  function draw(answer: NextAnswer, done: (drawn: boolean) => void) {
+    const drawFor = orientation();
     if (!answer.image || (answer.file_id === shown && drawFor === shownFor)) return done(false);
-    var started = Date.now();
+    const started = Date.now();
     download(answer.image, answer.file_id, function (blob) {
       // blob: URLs do not load from the app's file:// origin (E16): the
       // picture goes on the page as a data URL, decoded first and set once.
-      var reader = new FileReader();
+      const reader = new FileReader();
       reader.onload = function () {
-        var src = reader.result;
-        var img = new Image();
-        var put = function () {
+        const src = reader.result as string;  // readAsDataURL
+        const img = new Image();
+        const put = function () {
           // With base_screen_resolution "always" the page is 2560x1440 and
           // the panel's picture is shown pixel for pixel (E16). A package
           // without it has a 1920x1080 page: the picture is scaled to fit.
-          var w = window.innerWidth, h = window.innerHeight;
-          var exact = img.naturalWidth === w && img.naturalHeight === h;
+          const w = window.innerWidth, h = window.innerHeight;
+          const exact = img.naturalWidth === w && img.naturalHeight === h;
           // The decoded image itself replaces the old one: one change of the
           // page, with the whole picture ready, and the panel refreshes once.
           // The opacity nudge (0.99, back to 1 after 300 ms) was for an
           // <img> still loading when the page changed (E16); as a second
           // change moments after the first it can be drawn as a second
           // refresh of the same picture once the first one is over.
-          var old = document.getElementById("picture");
+          const old = document.getElementById("picture")!;
           img.id = "picture";
           img.alt = "";
           // The page's size, so it stays filled should the screen be turned
           // while the picture is up (the next question brings its new shape).
           img.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;display:block" +
             (exact ? ";image-rendering:pixelated" : "");
-          old.parentNode.replaceChild(img, old);
+          old.parentNode!.replaceChild(img, old);
           reveal();
           drawnAt = Date.now();
           note("");
@@ -590,7 +770,7 @@
           startDisplay(answer.file_id, answer.title);
           done(true);
         };
-        var failed = function () {
+        const failed = function () {
           report("error", { message: "image did not decode", image: answer.image });
           done(false);
         };
@@ -626,16 +806,16 @@
   // while the page knew the right time, an alarm at the right time failed
   // with UnknownError and one at the same distance on its clock was taken.
   // Within 2 minutes it counts as right: alarms go as they always did.
-  var CLOCK_RIGHT_MS = 2 * 60000;
+  const CLOCK_RIGHT_MS = 2 * 60000;
 
-  function panelShift() {
-    var t = (typeof webapis !== "undefined" && webapis.timer) ? webapis.timer : null;
+  function panelShift(): number {
+    const t = (typeof webapis !== "undefined" && webapis.timer) ? webapis.timer : null;
     if (!t) return 0;
-    var now = call(function () { return t.getCurrentTime(); });
-    var v = now.ok ? now.value : null;
+    const now = call(function () { return t.getCurrentTime(); });
+    const v = now.ok ? now.value : null;
     if (!v || !v.year || !v.month) return 0;
-    var at = new Date(v.year, v.month - 1, v.day || 1, v.hour || 0, v.minute || 0, v.second || 0);
-    var shift = at.getTime() - Date.now();
+    const at = new Date(v.year, v.month - 1, v.day || 1, v.hour || 0, v.minute || 0, v.second || 0);
+    const shift = at.getTime() - Date.now();
     return isNaN(shift) || Math.abs(shift) < CLOCK_RIGHT_MS ? 0 : shift;
   }
 
@@ -644,22 +824,22 @@
   // time (privilege devicetimer, package 2.0.6 on), at most once an hour;
   // the shift in arm() stays for a package without it or a clock that
   // does not take the time.
-  var CLOCK_SET_EVERY_MS = 60 * 60000;
+  const CLOCK_SET_EVERY_MS = 60 * 60000;
 
   function setClock() {
-    var t = (typeof webapis !== "undefined" && webapis.timer) ? webapis.timer : null;
+    const t = (typeof webapis !== "undefined" && webapis.timer) ? webapis.timer : null;
     if (!t || !t.setCurrentTime) return;
-    var before = panelShift();
+    const before = panelShift();
     if (!before || Date.now() - (saved("clockSetAt") || 0) < CLOCK_SET_EVERY_MS) return;
     saved("clockSetAt", Date.now());
-    var d = new Date();
-    var r = call(function () {
-      return t.setCurrentTime({
+    const d = new Date();
+    const r = call(function () {
+      return t.setCurrentTime!({
         year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(),
         hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds()
       });
-    });
-    var after = panelShift();
+    }) as Result<void> & ReportData<"clock">;
+    const after = panelShift();
     r.before_s = Math.round(before / 1000);
     r.after_s = Math.round(after / 1000);
     // Alarms set by the old clock are years back by the new one: they do
@@ -668,27 +848,27 @@
     report("clock", r);
   }
 
-  function setAlarm(d) {
+  function setAlarm(d: Date): AlarmResult {
     return call(function () {
-      return ep.setScheduleWakeupTime({
+      return ep!.setScheduleWakeupTime({
         year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(),
         hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds()
       });
     });
   }
 
-  function arm(ms) {
-    var now = Date.now();
+  function arm(ms: number): AlarmResult {
+    const now = Date.now();
     setClock();
-    var armed = (saved("alarms") || []).filter(function (t) { return t > now; });
+    const armed = (saved("alarms") || []).filter(function (t) { return t > now; });
     if (armed.indexOf(ms) >= 0) return { ok: true, value: "already set" };
-    var shift = panelShift();
-    var result = setAlarm(new Date(ms + shift));
+    const shift = panelShift();
+    let result = setAlarm(new Date(ms + shift));
     if (shift) {
       result.shift_s = Math.round(shift / 1000);
       // Its clock read wrong: the right time, as before, is worth a try.
       if (!result.ok) {
-        var plainTry = setAlarm(new Date(ms));
+        const plainTry = setAlarm(new Date(ms));
         plainTry.shift_s = 0;
         plainTry.shifted_error = result.error;
         result = plainTry;
@@ -701,10 +881,10 @@
     return result;
   }
 
-  function spare(times) {
-    var set = [];
+  function spare(times: number[]) {
+    const set: (string | undefined)[] = [];
     times.forEach(function (ms) {
-      var a = arm(ms);
+      const a = arm(ms);
       if (a.value !== "already set") {
         set.push(a.ok ? new Date(ms).toTimeString().slice(0, 5) + (a.shift_s ? " (panel clock " + a.shift_s + " s)" : "") : a.error);
       }
@@ -719,12 +899,12 @@
   // alarm, on the charger (2026-11-04 18:59, white until the button).
   function reboot() {
     stopDisplay();
-    var sc = (typeof webapis !== "undefined" && webapis.systemcontrol) ? webapis.systemcontrol : null;
+    const sc = (typeof webapis !== "undefined" && webapis.systemcontrol) ? webapis.systemcontrol : null;
     saved("screen", null);  // the boot and the install draw over it
     clearTimeout(timer);
     rebooting = Date.now();
     report("reboot", {}, function () {
-      var r = sc ? call(function () { return sc.rebootDevice(); }) : { ok: false, error: "no systemcontrol" };
+      const r = sc ? call(function () { return sc.rebootDevice(); }) : { ok: false, error: "no systemcontrol" };
       if (!r.ok) {
         rebooting = 0;
         report("error", { message: "rebootDevice failed", detail: r.error });
@@ -734,10 +914,10 @@
   }
 
   // Show, let the refresh finish, set the alarm, sleep: in this order.
-  function sleep(wakeMs, standby, why, more) {
+  function sleep(wakeMs: number | undefined, standby: NextAnswer["standby"] | null, why: string, more?: number[]) {
     // Wait for the e-paper refresh this picture started, not just the last
     // screen change: the sleep must not cut the refresh (E16).
-    var settle = Math.max(drawnAt + SETTLE_MS, displayStartedAt + DISPLAY_MS, loadedAt + START_SETTLE_MS) - Date.now();
+    const settle = Math.max(drawnAt + SETTLE_MS, displayStartedAt + DISPLAY_MS, loadedAt + START_SETTLE_MS) - Date.now();
     if (settle > 0) {
       clearTimeout(timer);
       timer = setTimeout(function () { sleep(wakeMs, standby, why, more); }, settle);
@@ -751,17 +931,17 @@
       ask("late");  // a long download: the next change is (almost) here
       return;
     }
-    var r = { why: why, wake: wakeMs ? new Date(wakeMs).toString() : null };
+    const r: ReportData<"sleep"> & { alarm?: AlarmResult } = { why: why, wake: wakeMs ? new Date(wakeMs).toString() : null };
     if (ep) {
       if (standby) {
-        var now = call(function () { return ep.getNetworkStandby(); });
+        const now = call(function () { return ep.getNetworkStandby(); });
         if (!now.ok || now.value !== standby) {
           r.standby = call(function () { return ep.setNetworkStandby(standby); });
         }
       }
       if (wakeMs) {
         r.alarm = arm(wakeMs);
-        var refreshFor = more && more.length ? more[more.length - 1] : wakeMs;
+        const refreshFor = more && more.length ? more[more.length - 1] : wakeMs;
         r.refresh = refreshAt(refreshFor);
         // The server puts an empty check to sleep over MDC only when it
         // knows no refresh rides on it.
@@ -769,7 +949,7 @@
       }
       if (more && more.length) {
         r.more = more.map(function (ms) {
-          var a = arm(ms);
+          const a = arm(ms);
           return a.ok ? new Date(ms).toTimeString().slice(0, 5) : a.error;
         });
         r.shift_s = r.alarm && r.alarm.shift_s;
@@ -788,13 +968,13 @@
       last = Date.now();
       if (!ep) return;
       sleptAt = Date.now();
-      var s = call(function () { return ep.goToSleep(); });
+      const s = call(function () { return ep.goToSleep(); });
       if (!s.ok) report("error", { message: "goToSleep failed", detail: s.error });
     });
   }
 
   function heartbeat() {
-    var now = Date.now();
+    const now = Date.now();
     gap = now - last;
     last = now;
     if (busy && now - busySince > STUCK_MS) {
@@ -802,7 +982,7 @@
       busy = false;
     }
     if (gap > ASLEEP_GAP_MS) {
-      var alarm = ep ? call(function () { return ep.isScheduledPlayBootReason(); }) : null;
+      const alarm = ep ? call(function () { return ep.isScheduledPlayBootReason(); }) : null;
       ask(alarm && alarm.ok && Number(alarm.value) === 1 ? "wake" : "resume");
     } else if (sleptAt && now - sleptAt > STILL_UP_MS) {
       ask("up");
@@ -817,26 +997,26 @@
 
   // A Tizen object as plain data: its values sit on getters of the
   // prototype, which JSON.stringify does not see.
-  function plain(value, depth) {
+  function plain(value: any, depth?: number): any {
     if (value === null || value === undefined) return null;
-    var kind = typeof value;
+    const kind = typeof value;
     if (kind === "function") return undefined;
     if (kind !== "object") return value;
     if ((depth || 0) > 2) return String(value);
     if (Array.isArray(value)) {
       return value.map(function (v) { return plain(v, (depth || 0) + 1); });
     }
-    var keys = [];
-    for (var k in value) keys.push(k);
+    let keys: string[] = [];
+    for (const k in value) keys.push(k);
     try {
-      for (var o = value; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+      for (let o: any = value; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
         keys = keys.concat(Object.getOwnPropertyNames(o));
       }
     } catch (e) { /* the keys for-in found */ }
-    var out = {};
+    const out: Record<string, unknown> = {};
     keys.forEach(function (key) {
       if (key === "constructor" || key in out) return;
-      var v;
+      let v;
       try { v = value[key]; } catch (e) { v = String(e); }
       if (typeof v !== "function") out[key] = plain(v, (depth || 0) + 1);
     });
@@ -845,15 +1025,15 @@
 
   // The names of what each webapis module offers: undocumented getters
   // (webapis.deviced is in no Samsung reference) show up here.
-  function methods() {
-    var out = {};
+  function methods(): Record<string, string> {
+    const out: Record<string, string> = {};
     if (typeof webapis === "undefined") return out;
-    for (var name in webapis) {
-      var module;
-      try { module = webapis[name]; } catch (e) { continue; }
+    for (const name in webapis) {
+      let module: any;
+      try { module = webapis[name as keyof WebApis]; } catch (e) { continue; }
       if (!module || typeof module !== "object") continue;
-      var list = [];
-      for (var k in module) {
+      const list: string[] = [];
+      for (const k in module) {
         try { if (typeof module[k] === "function") list.push(k); } catch (e) { /* skip */ }
       }
       out[name] = list.join(" ");
@@ -866,13 +1046,13 @@
   // alarm on the charger fails with UnknownError. One alarm 2 h ahead on
   // each clock, read back and cancelled at once (cancelling works within
   // the same awake period, E16); on the charger, so a stray one is harmless.
-  function alarmTest(w) {
+  function alarmTest(w: WebApis) {
     if (!ep) return;
-    var out = {};
-    var tv = w.timer ? call(function () { return w.timer.getCurrentTime(); }) : null;
+    const out: Record<string, unknown> = {};
+    const tv = w.timer ? call(function () { return w.timer!.getCurrentTime(); }) : null;
     out.tv_now = tv;
-    var tryAt = function (d) {
-      var r = { at: d.toString() };
+    const tryAt = function (d: Date) {
+      const r: Record<string, unknown> & { set?: Result<number> } = { at: d.toString() };
       r.set = call(function () {
         return ep.setScheduleWakeupTime({
           year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(),
@@ -880,15 +1060,15 @@
         });
       });
       if (r.set.ok && r.set.value !== null) {
-        r.read = call(function () { return plain(ep.getScheduleWakeupTime(r.set.value)); });
-        r.cancel = call(function () { return ep.cancelScheduleWakeupTime(r.set.value); });
+        r.read = call(function () { return plain(ep.getScheduleWakeupTime(r.set!.value!)); });
+        r.cancel = call(function () { return ep.cancelScheduleWakeupTime(r.set!.value!); });
       }
       return r;
     };
     out.real_clock = tryAt(new Date(Date.now() + 2 * 3600000));
     if (tv && tv.ok && tv.value && tv.value.year) {
-      var t = tv.value;
-      var base = new Date(t.year, t.month - 1, t.day, t.hour, t.minute, t.second || 0);
+      const t = tv.value as PanelTime;
+      const base = new Date(t.year, t.month - 1, t.day, t.hour, t.minute, t.second || 0);
       out.tv_clock = tryAt(new Date(base.getTime() + 2 * 3600000));
     }
     report("probe", { part: "alarm", alarm: out });
@@ -901,16 +1081,16 @@
   function probe() {
     if (saved("probed") === CODE) return;
     saved("probed", CODE);
-    var w = typeof webapis !== "undefined" ? webapis : {};
-    var get = function (module, names) {
-      var out = {};
+    const w: WebApis = typeof webapis !== "undefined" ? webapis : {};
+    const get = function (module: any, names: string[]) {
+      const out: Record<string, unknown> = {};
       if (!module) return { missing: true };
       names.forEach(function (n) {
         out[n] = call(function () { return plain(module[n]()); });
       });
       return out;
     };
-    var now = new Date();
+    const now = new Date();
     report("probe", { part: "time", date: now.toString(), utc_ms: now.getTime(),
       offset_min: now.getTimezoneOffset(),
       timer: get(w.timer, ["getCurrentTime", "getNTP", "getDST", "getSystemTimeSyncTimeout"]) });
@@ -926,7 +1106,7 @@
       "getSecondaryDns", "getMac", "getTVName", "getWiFiSsid", "getWiFiSignalStrengthLevel",
       "getWiFiFrequency", "getWiFiSecurityMode", "getWiFiEncryptionType"]) });
     // In pieces: the server's log keeps 4000 characters of a line.
-    var all = methods(), piece = {}, size = 0, n = 0;
+    let all = methods(), piece: Record<string, string> = {}, size = 0, n = 0;
     Object.keys(all).forEach(function (name) {
       if (size + all[name].length > 2500 && size > 0) {
         report("probe", { part: "methods", n: ++n, methods: piece });
@@ -941,29 +1121,29 @@
       "getVirtualStandbyMode", "getVirtualStandbyRebootTime", "getRemoteConfiguration"]),
       timer: get(w.timer, ["getVersion"]) });
     alarmTest(w);
-    var t = typeof tizen !== "undefined" ? tizen : null;
+    const t = typeof tizen !== "undefined" ? tizen : null;
     if (!t) return;
-    var info = t.systeminfo;
-    var system = {
+    const info = t.systeminfo;
+    const system: Record<string, unknown> = {
       memory_total: info ? call(function () { return info.getTotalMemory(); }) : null,
       memory_free: info ? call(function () { return info.getAvailableMemory(); }) : null,
-      sensors: t.sensorservice ? call(function () { return t.sensorservice.getAvailableSensors(); }) : { missing: true }
+      sensors: t.sensorservice ? call(function () { return t.sensorservice!.getAvailableSensors(); }) : { missing: true }
     };
-    var props = ["STORAGE", "MEMORY", "CPU", "DEVICE_ORIENTATION", "DISPLAY", "BUILD", "LOCALE"];
-    var left = props.length;
-    var sent = false;
-    var send = function () {
+    const props = ["STORAGE", "MEMORY", "CPU", "DEVICE_ORIENTATION", "DISPLAY", "BUILD", "LOCALE"];
+    let left = props.length;
+    let sent = false;
+    const send = function () {
       if (sent) return;
       sent = true;
       report("probe", { part: "systeminfo", systeminfo: system });
     };
     props.forEach(function (p) {
-      var done = function (value) {
+      const done = function (value: unknown) {
         if (system[p] !== undefined) return;
         system[p] = value;
         if (--left === 0) send();
       };
-      var r = info ? call(function () {
+      const r = info ? call(function () {
         info.getPropertyValue(p, function (v) { done(plain(v)); },
           function (e) { done({ error: String(e && e.message ? e.message : e) }); });
       }) : { ok: false, error: "no systeminfo" };
@@ -971,22 +1151,22 @@
     });
     // After a wake systeminfo may never call back (E16).
     setTimeout(send, 15000);
-    var a = t.application;
+    const a = t.application;
     if (!a) return;
-    var vxt = "PbHvnmrROv.VXPlayer";
-    var apps = {
+    const vxt = "PbHvnmrROv.VXPlayer";
+    const apps: Record<string, unknown> = {
       visibility: document.visibilityState,
-      self: call(function () { var c = a.getCurrentApplication(); return { info: plain(c.appInfo), context: c.contextId }; }),
+      self: call(function () { const c = a.getCurrentApplication(); return { info: plain(c.appInfo), context: c.contextId }; }),
       vxt: call(function () { return plain(a.getAppInfo(vxt)); })
     };
-    var told = false;
-    var tell = function (running) {
+    let told = false;
+    const tell = function (running: unknown) {
       if (told) return;
       told = true;
       apps.running = running;
       report("probe", { part: "apps", apps: apps });
     };
-    var r = call(function () {
+    const r = call(function () {
       a.getAppsContext(function (list) {
         tell(list.map(function (c) { return c.appId; }));
       }, function (e) { tell({ error: String(e) }); });
@@ -999,25 +1179,25 @@
   // launch screen our app gets at every start (E2 against E20b): what they
   // declare, to copy (PLAN 2.6r). Read-only, once per code and package, on
   // any start.
-  var PLAYERS = ["PbHvnmrROv.VXPlayer", "com.samsung.ep.epd-cms-client"];
+  const PLAYERS = ["PbHvnmrROv.VXPlayer", "com.samsung.ep.epd-cms-client"];
   function probePlayers() {
     if (saved("players") === CODE + BUILD) return;
     saved("players", CODE + BUILD);
-    var t = typeof tizen !== "undefined" ? tizen : null;
+    const t = typeof tizen !== "undefined" ? tizen : null;
     if (!t || !t.application) return report("probe", { part: "players", error: "no tizen.application" });
-    var a = t.application;
-    var own = call(function () { return a.getCurrentApplication().appInfo.id; });
-    [own.ok ? own.value : "FrmFrame01.Frame"].concat(PLAYERS).forEach(function (id) {
-      var info = call(function () { return plain(a.getAppInfo(id)); });
-      var meta = call(function () {
+    const a = t.application;
+    const own = call(function () { return a.getCurrentApplication().appInfo.id; });
+    [own.ok ? own.value! : "FrmFrame01.Frame"].concat(PLAYERS).forEach(function (id) {
+      const info = call(function () { return plain(a.getAppInfo(id)); });
+      const meta = call(function () {
         return a.getAppMetaData(id).map(function (m) { return [m.key, m.value]; });
       });
-      var pkg = call(function () {
-        var p = t.package.getPackageInfo(info.ok && info.value ? info.value.packageId : id.split(".")[0]);
+      const pkg = call(function () {
+        const p = t.package.getPackageInfo(info.ok && info.value ? info.value.packageId : id.split(".")[0]);
         return { id: p.id, name: p.name, version: p.version, type: p.type, appIds: p.appIds,
           preloaded: p.preloaded, removable: p.removable, totalSize: p.totalSize };
       });
-      var cert = call(function () {
+      const cert = call(function () {
         return a.getAppCerts(id).map(function (c) { return c.type; });
       });
       report("probe", { part: "players", app: id, info: info, meta: meta, package: pkg, certs: cert });
@@ -1028,9 +1208,9 @@
   // first (2026-11-04), to see whether they reach the page at all.
   // The "next" button comes as ArrowRight (E18): the server shows the next
   // work, and the app asks for it at once instead of at its next poll.
-  var keysTold = 0;
-  function onKey(e) {
-    var next = e.type === "keydown" && (e.key === "ArrowRight" || e.keyCode === 39);
+  let keysTold = 0;
+  function onKey(e: KeyboardEvent) {
+    const next = e.type === "keydown" && (e.key === "ArrowRight" || e.keyCode === 39);
     if (next) {
       report("key", { type: e.type, key: e.key, key_code: e.keyCode }, function () {
         setTimeout(function () { ask("poll"); }, 3000);
@@ -1044,16 +1224,16 @@
   document.addEventListener("keydown", onKey);
   window.addEventListener("tizenhwkey", onKey);
 
-  var batteryTold = 0;
+  let batteryTold = 0;
   function watchBattery() {
-    var d = (typeof webapis !== "undefined" && webapis.deviced) ? webapis.deviced : null;
+    const d = (typeof webapis !== "undefined" && webapis.deviced) ? webapis.deviced : null;
     if (!d) return;
-    var tell = function (what) {
+    const tell = function (what: string) {
       return function () {
         if (batteryTold >= 60) return;
         batteryTold++;
-        var args = [];
-        for (var i = 0; i < arguments.length; i++) args.push(plain(arguments[i]));
+        const args: unknown[] = [];
+        for (let i = 0; i < arguments.length; i++) args.push(plain(arguments[i]));
         report("battery", {
           what: what, args: args,
           level: call(function () { return d.getBatteryCapacity(); }).value,
@@ -1061,8 +1241,8 @@
         });
       };
     };
-    var a = call(function () { return d.addBatteryCapacityListener(tell("capacity")); });
-    var b = call(function () { return d.addChargingStatusListener(tell("charging")); });
+    const a = call(function () { return d.addBatteryCapacityListener(tell("capacity")); });
+    const b = call(function () { return d.addChargingStatusListener(tell("charging")); });
     if (!a.ok || !b.ok) report("battery", { what: "listen", capacity: a, charging: b });
   }
 

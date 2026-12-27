@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import devServer, { defaultOptions } from '@hono/vite-dev-server'
+import { panelApp } from './panel-app/vite-plugin.js'
 import { loadDotEnv } from './src/lib/env.js'
 import type { WebSocketHub } from './src/lib/websocket/hub.js'
 
@@ -34,6 +35,7 @@ export default defineConfig({
   root: 'web',
   plugins: [
     vue(),
+    panelApp(),
     websockets(),
     devServer({
       entry: fromRoot('src/app.ts'),

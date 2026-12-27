@@ -69,7 +69,7 @@ const idle = (): PanelActivityState => ({
   wakeAt: null,
 })
 
-/** The app's DISPLAY_MS / 1000 (panel-app/app.js), for the copy: keep the two in step. */
+/** The app's DISPLAY_MS / 1000 (panel-app/app.ts), for the copy: keep the two in step. */
 const DISPLAY_GUARD_S = 90
 /** A lost "displayed" must not stick: after this long, rendering reads as displayed. */
 const DISPLAY_TIMEOUT_MS = 120_000

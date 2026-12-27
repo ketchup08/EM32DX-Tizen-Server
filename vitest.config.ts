@@ -1,7 +1,9 @@
 import { defineConfig } from 'vitest/config'
+import { panelApp } from './panel-app/vite-plugin.js'
 
 // Separate from vite.config.ts, which is rooted in web/ and runs the Hono dev server.
 export default defineConfig({
+  plugins: [panelApp()],
   test: {
     include: ['test/**/*.test.ts'],
     environment: 'node',
