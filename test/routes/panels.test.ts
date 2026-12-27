@@ -26,8 +26,8 @@ afterEach(() => cleanup())
 const post = (path: string, body: unknown) =>
   app.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
-async function addPanel() {
-  const res = await post('/api/panels', { name: 'Hall', host: '10.0.0.5', pin: '1234' })
+async function addPanel(name = 'Hall') {
+  const res = await post('/api/panels', { name, host: '10.0.0.5', pin: '1234' })
   expect(res.status).toBe(201)
   return ((await res.json()) as { panel: { id: string; pinSet: boolean } }).panel
 }
@@ -354,7 +354,7 @@ describe('/api/panels', () => {
     expect(changed).toBe(true)
 
     // Another panel's playlist (or a gone one) is no playlist of this one.
-    const other = await addPanel()
+    const other = await addPanel('Other room')
     expect((await app.request(`/api/panels/${other.id}/playlists/${playlist.id}/shuffle`, { method: 'POST' })).status).toBe(404)
     expect((await app.request(`/api/panels/${panel.id}/playlists/999/shuffle`, { method: 'POST' })).status).toBe(404)
 
@@ -405,7 +405,7 @@ describe('/api/panels', () => {
   })
 
   it("keeps each panel's playlists to itself, with names unique per panel", async () => {
-    const [a, b] = [await addPanel(), await addPanel()]
+    const [a, b] = [await addPanel('Hall'), await addPanel('Kitchen')]
     const json = (method: string, path: string, body?: unknown) =>
       app.request(path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
     const create = async (panelId: string, name: string) => (await (await json('POST', `/api/panels/${panelId}/playlists`, { name })).json()) as { id: number }
@@ -441,6 +441,54 @@ describe('/api/panels', () => {
 
 })
 
+describe('panel names as identities', () => {
+  const put = (panelId: string, body: object) =>
+    app.request(`/api/panels/${panelId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+  it('refuses to create or rename to a name another panel has, ignoring case', async () => {
+    await addPanel('Hall')
+    await addPanel('Kitchen')
+
+    const dup = await post('/api/panels', { name: ' hAll ', host: '10.0.0.9' })
+    expect(dup.status).toBe(400)
+    expect(((await dup.json()) as { error: string }).error).toContain('already named "hAll"')
+    // Nothing was created by the refused add.
+    expect(await (await app.request('/api/panels')).json()).toHaveLength(2)
+  })
+
+  it('keeps a renamed panel reachable under its old name, and refuses to reuse that name', async () => {
+    const hall = await addPanel('Hall')
+    const renamed = (await (await put(hall.id, { name: 'Living room', host: '10.0.0.5' })).json()) as { panel: { id: string; name: string } }
+    expect(renamed.panel).toMatchObject({ id: hall.id, name: 'Living room' })
+
+    // By name in the path, and through the explicit lookup.
+    const byOld = await (await app.request('/api/panels/HALL')).json() as { panel: { id: string; name: string } }
+    expect(byOld.panel).toMatchObject({ id: hall.id, name: 'Living room' })
+    const byNew = await (await app.request('/api/panels/by-name/Living%20room')).json() as { panel: { id: string } }
+    expect(byNew.panel.id).toBe(hall.id)
+    expect((await app.request('/api/panels/by-name/room')).status).toBe(404)
+
+    // The old name is kept as an alias, so nobody else may take it.
+    expect((await post('/api/panels', { name: 'Hall', host: '10.0.0.9' })).status).toBe(400)
+    const kitchen = await addPanel('Kitchen')
+    expect((await put(kitchen.id, { name: 'Hall', host: '10.0.0.9' })).status).toBe(400)
+
+    // A send/subresource addresses the panel by its new name, like by id.
+    expect((await app.request('/api/panels/Living%20room/playlists')).status).toBe(200)
+    expect((await app.request('/api/panels/Nope/playlists')).status).toBe(404)
+  })
+
+  it('allows a rename to its own older name and a case-only change of its own', async () => {
+    const hall = await addPanel('Hall')
+    await put(hall.id, { name: 'Living room', host: '10.0.0.5' })
+    expect((await put(hall.id, { name: 'Hall', host: '10.0.0.5' })).status).toBe(200)
+    expect((await (await app.request('/api/panels/Hall')).json()).panel.name).toBe('Hall')
+
+    const other = await addPanel('Other')
+    expect((await put(other.id, { name: 'hall', host: '10.0.0.6' })).status).toBe(400)
+  })
+})
+
 describe('/p/<id>/panel (the panel’s app)', () => {
   it('serves the launcher, the logic and the answers for that panel only', async () => {
     const panel = await addPanel()
@@ -462,6 +510,34 @@ describe('/p/<id>/panel (the panel’s app)', () => {
     expect(next.headers.get('Access-Control-Allow-Origin')).toBe('*')
     expect(await next.json()).toMatchObject({ action: 'stay', wait_s: 10, code: CODE_VERSION })
     expect(ctx.states.get(panel.id)).toMatchObject({ active: true, battery: 80, charging: true, build: '2.0.0' })
+  })
+
+  it('resolves the panel by id, by name, and by the name the app sends', async () => {
+    const hall = await addPanel('Hall')
+    const living = await addPanel('Living room')
+    const ask = (path: string) => app.request(path)
+    const put = (panelId: string, body: object) =>
+      app.request(`/api/panels/${panelId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+    // The id, the name in the path, and the name in the question each reach that panel.
+    await ask(`/p/${hall.id}/panel/next?reason=start&battery=41`)
+    await ask('/p/Hall/panel/next?reason=start&battery=42')
+    await ask('/p/Living%20room/panel/next?reason=start&battery=43')
+    expect(ctx.states.get(hall.id)).toMatchObject({ battery: 42 })
+    expect(ctx.states.get(living.id)).toMatchObject({ battery: 43 })
+
+    // A URL with no id falls back to the name the app gives it; without one, 404.
+    await ask('/p/not-a-panel/panel/next?reason=start&name=Hall&battery=44')
+    expect(ctx.states.get(hall.id)).toMatchObject({ battery: 44 })
+    expect((await ask('/p/not-a-panel/panel/next?reason=start')).status).toBe(404)
+    expect((await ask('/p/not-a-panel/panel/next?reason=start&name=Kitchen&battery=0')).status).toBe(404)
+
+    // A rename keeps the old name resolvable for a device built on it.
+    await put(hall.id, { name: 'Studio', host: '10.0.0.5' })
+    await ask('/p/Hall/panel/next?reason=start&battery=51')
+    expect(ctx.states.get(hall.id)).toMatchObject({ battery: 51 })
+    await ask('/p/Studio/panel/next?reason=start&battery=52')
+    expect(ctx.states.get(hall.id)).toMatchObject({ battery: 52 })
   })
 
   it('serves the picture the answer names', async () => {

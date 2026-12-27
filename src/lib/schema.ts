@@ -11,26 +11,55 @@ import { PLAYLIST_TYPES } from './panel-app/playlist/model.js'
  * the migration into drizzle/; the server applies pending migrations at start.
  */
 
-export const panels = sqliteTable('panels', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  host: text('host').notNull(),
-  pin: text('pin'),
-  /** Read over MDC at install, for Wake-on-LAN. */
-  mac: text('mac'),
-  /**
-   * The screen's rotation, clockwise in degrees (0 and 180 landscape, 90 and
-   * 270 portrait), as last read or set over MDC; null until then.
-   */
-  rotation: integer('rotation').$type<Rotation>(),
-  /**
-   * The panel's render options (render/: those of level `panel`, as
-   * overrides of the defaults): the light where it hangs (`lift.roomLux`),
-   * and its look.
-   */
-  options: text('render_options', { mode: 'json' }).$type<RenderOptions>().notNull().default(sql`'{}'`),
-  createdAt: text('created_at').notNull(),
-})
+export const panels = sqliteTable(
+  'panels',
+  {
+    id: text('id').primaryKey(),
+    /**
+     * What the panel is called, and its identity: unique (ignoring case), so
+     * a device, a link or a send can name it without its id.
+     */
+    name: text('name').notNull(),
+    host: text('host').notNull(),
+    pin: text('pin'),
+    /** Read over MDC at install, for Wake-on-LAN. */
+    mac: text('mac'),
+    /**
+     * The screen's rotation, clockwise in degrees (0 and 180 landscape, 90 and
+     * 270 portrait), as last read or set over MDC; null until then.
+     */
+    rotation: integer('rotation').$type<Rotation>(),
+    /**
+     * The panel's render options (render/: those of level `panel`, as
+     * overrides of the defaults): the light where it hangs (`lift.roomLux`),
+     * and its look.
+     */
+    options: text('render_options', { mode: 'json' }).$type<RenderOptions>().notNull().default(sql`'{}'`),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [uniqueIndex('panels_unique_name').on(sql`${t.name} COLLATE NOCASE`)],
+)
+
+/**
+ * The names a panel had before it was renamed (one row per older name, the
+ * oldest first): a device or a link built on the old name keeps resolving,
+ * and no other panel may take that name while it is kept.
+ */
+export const panelNameAliases = sqliteTable(
+  'panel_name_aliases',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    panelId: text('panel_id')
+      .notNull()
+      .references(() => panels.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [
+    index('panel_name_aliases_by_panel').on(t.panelId),
+    uniqueIndex('panel_name_aliases_unique_panel_name').on(t.panelId, sql`${t.name} COLLATE NOCASE`),
+  ],
+)
 
 /** What the panel's app last said and was told. */
 export const panelState = sqliteTable('panel_state', {

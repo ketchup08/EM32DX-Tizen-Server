@@ -40,4 +40,19 @@ describe('the package', () => {
     withCerts()
     expect(ctx.packages.ensure(panel)!.version).toBe('2.0.2')
   })
+
+  it('gives the app the panel’s name on every load, and a rename does not rebuild the package', () => {
+    withCerts()
+    const oldName = panel.name
+    const first = ctx.packages.ensure(panel)!
+    // The app learns its name from the server on every load (the packaged copy
+    // stays name-less: a rename then reaches the app at its next start, and an
+    // offline app falls back to the panel id, as before).
+    expect(ctx.packages.appCode(panel)).toContain(`window.FRAME_PANEL_NAME = ${JSON.stringify(oldName)}`)
+    expect(ctx.packages.appCode(panel)).toContain('FRAME_PANEL_NAME')
+
+    const updated = ctx.panels.update(panel.id, { name: 'Studio', host: panel.host })
+    expect(ctx.packages.ensure(updated)!.version).toBe(first.version) // no rebuild needed for a rename
+    expect(ctx.packages.appCode(updated)).toContain('window.FRAME_PANEL_NAME = "Studio"')
+  })
 })

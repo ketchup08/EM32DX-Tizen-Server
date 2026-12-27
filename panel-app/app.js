@@ -383,6 +383,7 @@
       "&screen=" + window.innerWidth + "x" + window.innerHeight + "@" + (window.devicePixelRatio || 1) +
       "&orientation=" + encodeURIComponent(orientation()) +
       "&shown=" + encodeURIComponent(shown || "") +
+      (window.FRAME_PANEL_NAME ? "&name=" + encodeURIComponent(window.FRAME_PANEL_NAME) : "") +
       "&now=" + Date.now() +
       (reason === "resume" || reason === "wake" ? "&gap=" + Math.round(gap / 1000) : "") +
       battery();

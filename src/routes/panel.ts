@@ -6,7 +6,7 @@ import { WIDGET } from '../lib/panel-app/store/package-repo.js'
 import type { Panel } from '../lib/panels/registry.js'
 
 /**
- * What the panel's app and its launcher call, below /p/<panel id>/panel.
+ * What the panel's app and its launcher call, below /p/<panel id or name>/panel.
  * Not in the API docs: the app's protocol is Frame's, kept as it is.
  * The app's page is a file:// origin, so every answer allows any origin.
  */
@@ -14,7 +14,12 @@ export function panelRoutes(ctx: Context) {
   const routes = new Hono<{ Variables: { panel: Panel } }>()
 
   routes.use('*', async (c, next) => {
-    const panel = ctx.panels.get(c.req.param('panelId') ?? '')
+    // The panel id, or its name (an older name included); a device that
+    // identifies itself by name in the query still resolves when its URL has
+    // no id. Unupdated apps send neither: the id alone is the legacy path.
+    const path = c.req.param('panel') ?? c.req.param('panelId') ?? ''
+    const named = new URL(c.req.url).searchParams.get('name') ?? ''
+    const panel = ctx.panels.resolve(path) ?? (named ? ctx.panels.getByName(named) : null)
     if (!panel) return c.text('unknown panel', 404)
     c.set('panel', panel)
     await next()
@@ -41,13 +46,23 @@ export function panelRoutes(ctx: Context) {
   })
 
   // The app's logic, loaded by the signed package at every start.
-  routes.get('/app/app.js', (c) => c.body(ctx.packages.appCode(), 200, { 'Content-Type': 'application/javascript', 'Cache-Control': 'no-store' }))
+  routes.get('/app/app.js', (c) => c.body(ctx.packages.appCode(c.get('panel')), 200, { 'Content-Type': 'application/javascript', 'Cache-Control': 'no-store' }))
 
   routes.get('/next', async (c) => {
     const parsed = HelloSchema.safeParse(c.req.query())
     if (!parsed.success) return c.json({ error: 'Invalid input', issues: parsed.error.issues }, 422)
     const hello = parsed.data
     const panel = c.get('panel')
+    const said = hello.name?.trim()
+    if (said) {
+      const claimed = ctx.panels.getByName(said)
+      if (claimed && claimed.id !== panel.id) {
+        // The app's build names a panel it is not talking to (a stale package
+        // or a URL built for another panel): the URL names the panel, and the
+        // log says so instead of silently guessing.
+        ctx.panelLog.add(panel.id, 'panelNameMismatch', JSON.stringify({ says: said, id: panel.id }))
+      }
+    }
     // A url entry that has come gets its picture downloaded now, to be shown in this answer.
     await ctx.conversation.fetchDue(panel.id, { fresh: isFreshWake(hello.reason) })
     return c.json(ctx.conversation.answer(panel, hello))

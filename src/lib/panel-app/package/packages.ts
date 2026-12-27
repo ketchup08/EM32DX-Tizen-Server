@@ -49,9 +49,9 @@ export class AppPackages {
     return this.repo.read(panelId)
   }
 
-  /** The app's logic as the server serves it, with its version in front. */
-  appCode(): string {
-    return `window.FRAME_CODE = "${CODE_VERSION}";\n${appJs}`
+  /** The app's logic as the server serves it, with its version and the panel's own name in front: the app identifies itself by that name on every load. */
+  appCode(panel: Panel): string {
+    return `window.FRAME_CODE = "${CODE_VERSION}";\nwindow.FRAME_PANEL_NAME = ${JSON.stringify(panel.name)};\n${appJs}`
   }
 
   info(panelId: string): PackageInfo | null {

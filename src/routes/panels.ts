@@ -26,7 +26,20 @@ import {
 import { type RenderOptions, requestOptionsSchema, type Target } from '../lib/panel-app/render/index.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
 
-const Id = z.object({ id: z.string().openapi({ param: { name: 'id', in: 'path' }, example: '3f9a1c0b2e' }) })
+const Id = z
+  .object({
+    id: z
+      .string()
+      .min(1)
+      .openapi({
+        param: { name: 'id', in: 'path' },
+        description: 'The panel id, or its name (ignoring case; a name it had before a rename resolves too)',
+        example: '3f9a1c0b2e',
+      }),
+  })
+const PanelByName = z.object({
+  name: z.string().min(1).openapi({ param: { name: 'name', in: 'path' }, example: 'Living room' }),
+})
 const EntryId = Id.extend({ entryId: z.coerce.number().int().min(1).openapi({ param: { name: 'entryId', in: 'path' }, example: 12 }) })
 const PlaylistId = Id.extend({ playlistId: z.coerce.number().int().min(1).openapi({ param: { name: 'playlistId', in: 'path' }, example: 3 }) })
 const PlaylistEntryId = PlaylistId.extend({ entryId: z.coerce.number().int().min(1).openapi({ param: { name: 'entryId', in: 'path' }, example: 12 }) })
@@ -65,10 +78,35 @@ const getPanel = createRoute({
   method: 'get',
   path: '/{id}',
   summary: 'One panel with its app status',
+  description: 'The panel with this id, or with this name (ignoring case; an older name included).',
   tags,
   request: { params: Id },
   responses: { 200: json(PanelWithStatus, 'Panel'), ...errors },
 })
+
+/**
+ * Looking a panel up by its own path: /api/panels/by-name/<name>. Its own
+ * router and path, so the /{id} routes cannot shadow it (Hono would otherwise
+ * match "/by-name/<name>" as an id first).
+ */
+export function panelByNameRoutes(ctx: Context) {
+  const routes = createRouter<{ Variables: { panel: Panel } }>()
+  const lookup = createRoute({
+    method: 'get',
+    path: '/{name}',
+    summary: 'Look a panel up by its name',
+    description: 'The panel called this (ignoring case), or one of the older names it kept from a rename. 404 when no panel has it.',
+    tags,
+    request: { params: PanelByName },
+    responses: { 200: json(PanelWithStatus, 'Panel'), 404: json(ErrorSchema, 'No such panel') },
+  })
+  routes.openapi(lookup, (c) => {
+    const panel = ctx.panels.getByName(c.req.valid('param').name)
+    if (!panel) return c.json({ error: 'No such panel', issues: [] }, 404)
+    return c.json(panelWithStatus(ctx.status, panel), 200)
+  })
+  return routes
+}
 
 const updatePanel = createRoute({
   method: 'put',
@@ -395,9 +433,10 @@ export function panelsRoutes(ctx: Context) {
 
   const routes = createRouter<PanelEnv>()
 
-  // Every route below /{id} is about one panel: looked up once here, 404 when there is none.
+  // Every route below /{id} is about one panel: looked up once here (by id or by
+  // name), 404 when there is none.
   const lookUp: MiddlewareHandler<PanelEnv> = async (c, next) => {
-    const panel = ctx.panels.get(c.req.param('id') ?? '')
+    const panel = ctx.panels.resolve(c.req.param('id') ?? '')
     if (!panel) return c.json(notFound, 404)
     c.set('panel', panel)
     await next()
