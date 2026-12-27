@@ -16,7 +16,7 @@ interface OpenPicture {
  * skips and its order are this panel's alone.
  */
 export function usePlaylistPicture(
-  panelId: () => string,
+  panel: () => string,
   panels: Ref<PanelWithStatus[]>,
   playlists: Ref<Playlist[]>,
   run: (what: () => Promise<unknown>, done?: string) => Promise<boolean>,
@@ -25,7 +25,7 @@ export function usePlaylistPicture(
   const problem = computed(() => (open.value ? draftProblem(open.value.draft, () => true) : null))
   /** The names of the other panels that show the open picture's playlist. */
   const others = computed(() =>
-    open.value ? panelsShowing({ id: open.value.playlistId }, panels.value).filter((p) => p.panel.id !== panelId()).map((p) => p.panel.name) : [],
+    open.value ? panelsShowing({ id: open.value.playlistId }, panels.value).filter((p) => p.panel.id !== panel() && p.panel.name !== panel()).map((p) => p.panel.name) : [],
   )
 
   /** Opens a playlist entry by its id; false when there is none such. */
@@ -50,10 +50,10 @@ export function usePlaylistPicture(
   }
 
   /** A picture left out the next time this panel comes to it, or not after all. */
-  const skip = (playlistId: number, entryId: number, on: boolean) => run(() => api.skipPicture(panelId(), playlistId, entryId, on))
+  const skip = (playlistId: number, entryId: number, on: boolean) => run(() => api.skipPicture(panel(), playlistId, entryId, on))
 
   /** This panel's order of a playlist: a new random one, or the playlist's own. */
-  const setRandom = (playlistId: number, random: boolean) => run(() => api.orderPlaylist(panelId(), playlistId, random))
+  const setRandom = (playlistId: number, random: boolean) => run(() => api.orderPlaylist(panel(), playlistId, random))
 
   return { open, problem, others, edit, save, skip, setRandom }
 }

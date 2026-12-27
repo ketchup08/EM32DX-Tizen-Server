@@ -29,11 +29,12 @@ const activeNav = computed(() => {
   return route.name === 'home' || route.name === 'playlists' || route.name === 'certificates' ? route.name : undefined
 })
 
-const panelId = computed(() => (route.meta.panel ? String(route.params.id) : null))
+const panel = computed(() => (route.meta.panel ? String(route.params.panel) : null))
 
 const crumb = computed(() => {
-  if (panelId.value) {
-    const p = panels.value.find((p) => p.panel.id === panelId.value)
+  if (panel.value) {
+    const key = panel.value.toLowerCase()
+    const p = panels.value.find((p) => p.panel.id === key || p.panel.name.toLowerCase() === key)
     return `Home / ${p?.panel.name ?? '…'}`
   }
   switch (route.name) {
@@ -56,8 +57,8 @@ const barPanels = computed(() =>
   rows.value.map(({ p, status }) => ({
     name: p.panel.name,
     kind: status.kind,
-    href: `#/panels/${p.panel.id}`,
-    active: p.panel.id === panelId.value,
+    href: `#/panels/${encodeURIComponent(p.panel.name)}`,
+    active: p.panel.id === panel.value || p.panel.name.toLowerCase() === panel.value?.toLowerCase(),
   })),
 )
 </script>
@@ -67,8 +68,8 @@ const barPanels = computed(() =>
   <div class="shell">
     <Sidebar class="shell__sidebar" :items="navItems" :active="activeNav" @add="router.push({ name: 'home', query: { add: '1' } })">
       <template #panels>
-        <RouterLink v-for="{ p, status } in rows" :key="p.panel.id" :to="`/panels/${p.panel.id}`" class="shell__panel">
-          <PanelRow :name="p.panel.name" :kind="status.kind" :line="status.line" :battery="batteryShort(p)" :active="p.panel.id === panelId" />
+        <RouterLink v-for="{ p, status } in rows" :key="p.panel.id" :to="`/panels/${encodeURIComponent(p.panel.name)}`" class="shell__panel">
+          <PanelRow :name="p.panel.name" :kind="status.kind" :line="status.line" :battery="batteryShort(p)" :active="p.panel.id === panel || p.panel.name.toLowerCase() === panel?.toLowerCase()" />
         </RouterLink>
       </template>
       <template #footer>

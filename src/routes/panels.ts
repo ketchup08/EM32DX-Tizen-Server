@@ -87,6 +87,22 @@ const getPanel = createRoute({
  */
 export function panelByNameRoutes(ctx: Context) {
   const routes = createRouter<{ Variables: { panel: Panel } }>()
+  const missing = { error: 'No such panel', issues: [] }
+
+  /**
+   * The timeline under the lookup-by-name path: /api/panels/by-name/<name>/timeline
+   * (and its show/skip/back). The same actions as /api/panels/{id}/timeline,
+   * addressed by the frame's user-given name, an older name included.
+   */
+  const lookUpByName: MiddlewareHandler<PanelEnv> = async (c, next) => {
+    // Middleware runs before the route's params are validated: read the raw param.
+    const panel = ctx.panels.getByName(c.req.param('name') ?? '')
+    if (!panel) return c.json(missing, 404)
+    c.set('panel', panel)
+    await next()
+  }
+  routes.use('/:name/*', lookUpByName)
+
   const lookup = createRoute({
     method: 'get',
     path: '/{name}',
@@ -96,11 +112,59 @@ export function panelByNameRoutes(ctx: Context) {
     request: { params: PanelByName },
     responses: { 200: json(PanelWithStatus, 'Panel'), 404: json(ErrorSchema, 'No such panel') },
   })
+
+  const timelineByNameGet = createRoute({
+    method: 'get',
+    path: '/{name}/timeline',
+    summary: 'The panel’s timeline, looked up by its name',
+    description: 'The same timeline as /api/panels/{id}/timeline, for the panel called this name (ignoring case; an older name included).',
+    tags: timelineTags,
+    request: { params: PanelByName, query: timelineQuery },
+    responses: { 200: json(PanelTimeline, 'The timeline'), 404: json(ErrorSchema, 'No such panel') },
+  })
+
+  const timelineByNameShow = createRoute({
+    method: 'post',
+    path: '/{name}/timeline/show',
+    summary: 'Show a work now, on the panel called this name',
+    description: 'The same action as /api/panels/{id}/timeline/show, addressed by the panel’s name.',
+    tags: timelineTags,
+    request: { params: PanelByName, body: { required: true, content: { 'application/json': { schema: ShowWork } } } },
+    responses: { 200: json(PanelTimeline, 'The timeline after the action'), 404: json(ErrorSchema, 'No such panel'), 422: json(ErrorSchema, 'Invalid input') },
+  })
+
+  const timelineByNameSkip = createRoute({
+    method: 'post',
+    path: '/{name}/timeline/skip',
+    summary: 'Skip to the next work, on the panel called this name',
+    description: 'The same action as /api/panels/{id}/timeline/skip, addressed by the panel’s name.',
+    tags: timelineTags,
+    request: { params: PanelByName, body: { required: true, content: { 'application/json': { schema: z.object({}) } } } },
+    responses: { 200: json(PanelTimeline, 'The timeline after the action'), 404: json(ErrorSchema, 'No such panel'), 409: json(ErrorSchema, 'No next work') },
+  })
+
+  const timelineByNameBack = createRoute({
+    method: 'post',
+    path: '/{name}/timeline/back',
+    summary: 'Go back to the previous work, on the panel called this name',
+    description: 'The same action as /api/panels/{id}/timeline/back, addressed by the panel’s name.',
+    tags: timelineTags,
+    request: { params: PanelByName, body: { required: true, content: { 'application/json': { schema: z.object({}) } } } },
+    responses: { 200: json(PanelTimeline, 'The timeline after the action'), 404: json(ErrorSchema, 'No such panel'), 409: json(ErrorSchema, 'No previous work') },
+  })
+
   routes.openapi(lookup, (c) => {
     const panel = ctx.panels.getByName(c.req.valid('param').name)
     if (!panel) return c.json({ error: 'No such panel', issues: [] }, 404)
     return c.json(panelWithStatus(ctx.status, panel), 200)
   })
+  routes.openapi(timelineByNameGet, (c) => c.json(ctx.timeline.get(c.var.panel, c.req.valid('query')), 200))
+  routes.openapi(timelineByNameShow, (c) => {
+    const { workId, pictureId } = c.req.valid('json')
+    return c.json(ctx.timeline.show(c.var.panel, workId ?? pictureId!), 200)
+  })
+  routes.openapi(timelineByNameSkip, (c) => c.json(ctx.timeline.skip(c.var.panel), 200))
+  routes.openapi(timelineByNameBack, (c) => c.json(ctx.timeline.back(c.var.panel), 200))
   return routes
 }
 

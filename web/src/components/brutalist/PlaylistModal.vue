@@ -92,7 +92,7 @@ const hasOwn = (options: RenderOptions) => Object.keys(options).length > 0
             >
               <PreviewImage
                 v-if="entry.file || entry.image || downloaded(entry.url)"
-                :panel-id="null"
+                :panel="null"
                 :image="entry.file ? null : entry.type === 'url' ? downloaded(entry.url) : entry.image"
                 :file="entry.file"
                 :options="entry.options"

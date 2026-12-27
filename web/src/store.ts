@@ -33,8 +33,10 @@ export interface Store {
   loaded: Ref<boolean>
   /** The last load's error; '' when it went through. */
   error: Ref<string>
-  /** One panel, by its id; null while not there (not loaded, or no such panel). */
-  panel(id: () => string): ComputedRef<PanelWithStatus | null>
+  /** One panel, by its id or its user-given name (the UI passes names); null while not there (not loaded, or no such panel). */
+  panel(ref: () => string): ComputedRef<PanelWithStatus | null>
+  /** The panel called this name, refreshed in place (a timeline action changes what it shows). */
+  refreshPanel(name: string): Promise<void>
 }
 
 export const STORE: InjectionKey<Store> = Symbol('store')
@@ -148,7 +150,17 @@ export function createStore(): Store {
     renderOptions,
     loaded,
     error,
-    panel: (id) => computed(() => panels.value.find((p) => p.panel.id === id()) ?? null),
+    panel: (ref) => computed(() => {
+      const key = ref().trim().toLowerCase()
+      return panels.value.find((p) => p.panel.id === key || p.panel.name.toLowerCase() === key) ?? null
+    }),
+    /** The panel called this name, refreshed in place (a timeline action changes what it shows). */
+    refreshPanel: async (name) => {
+      const panel = await api.panel(name)
+      const i = panels.value.findIndex((p) => p.panel.id === panel.panel.id)
+      if (i === -1) panels.value.push(panel)
+      else panels.value[i] = panel
+    },
   }
 }
 

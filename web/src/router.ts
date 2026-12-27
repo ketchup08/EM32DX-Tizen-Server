@@ -6,7 +6,7 @@ declare module 'vue-router' {
   interface RouteMeta {
     /** The page's part of the tab title; a page can refine it with usePageTitle. */
     title?: string
-    /** A panel's page, or one of its dialogs (the panel's id in params.id). */
+    /** A panel's page, or one of its dialogs (the panel's name in params.panel). */
     panel?: boolean
   }
 }
@@ -21,10 +21,10 @@ export const router = createRouter({
     { path: '/', name: 'home', component: HomeView, meta: { title: 'Panels' } },
     { path: '/panels', redirect: '/' },
     {
-      path: '/panels/:id',
+      path: '/panels/:panel',
       component: () => import('./views/PanelView.vue'),
-      // Only the panel's id: the dialogs' params are read from the route (usePanelDialogs).
-      props: (to) => ({ id: String(to.params.id) }),
+      // Only the panel's user-given name: the dialogs' params are read from the route (usePanelDialogs).
+      props: (to) => ({ panel: String(to.params.panel) }),
       meta: { title: 'Panel', panel: true },
       children: [
         { path: '', name: 'panel', component: dialog },

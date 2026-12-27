@@ -30,8 +30,8 @@ import SelectField from './form/SelectField.vue'
 const draft = defineModel<Draft>({ required: true })
 const props = defineProps<{
   isNew: boolean
-  /** Null for a playlist's picture: of no panel in particular. */
-  panelId: string | null
+  /** The frame's user-given name (null for a playlist's picture: of no frame in particular). */
+  panel: string | null
   images: ImageInfo[]
   urlPictures: Pick<UrlPicture, 'url' | 'fileId' | 'fetchedAt'>[]
   playlists: Playlist[]
@@ -119,7 +119,7 @@ watch(
   { immediate: true },
 )
 onUnmounted(() => fileUrl.value && URL.revokeObjectURL(fileUrl.value))
-const cropSrc = computed(() => fileUrl.value ?? (stored.value ? originalUrl(props.panelId, stored.value.fileId) : null))
+const cropSrc = computed(() => fileUrl.value ?? (stored.value ? originalUrl(props.panel, stored.value.fileId) : null))
 const screen = computed(() => (props.portrait ? { width: 1440, height: 2560 } : { width: 2560, height: 1440 }))
 const area = computed({
   get: () => (valueAt(draft.value.picture.options, 'layout.fill.area') as Area | null | undefined) ?? null,
@@ -249,7 +249,7 @@ function asCron(on: boolean) {
     </form>
     <template v-if="preview" #aside>
       <span class="entry-preview" :class="{ 'entry-preview--portrait': portrait }">
-        <PreviewImage :panel-id="panelId" :image="preview.image" :file="preview.file" :options="preview.options" :portrait="portrait" :width="portrait ? 576 : 1024" />
+        <PreviewImage :panel="panel" :image="preview.image" :file="preview.file" :options="preview.options" :portrait="portrait" :width="portrait ? 576 : 1024" />
       </span>
       <p v-if="preview.caption" class="entry-preview__caption">{{ preview.caption }}</p>
     </template>

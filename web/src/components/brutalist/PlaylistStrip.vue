@@ -10,7 +10,7 @@ import PreviewImage from '../PreviewImage.vue'
  * Scrolls sideways.
  */
 
-const props = defineProps<{ panelId: string; coming: ComingPicture[]; more: number; portrait: boolean; disabled: boolean }>()
+const props = defineProps<{ panel: string; coming: ComingPicture[]; more: number; portrait: boolean; disabled: boolean }>()
 const emit = defineEmits<{ edit: [entryId: number]; skip: [entryId: number, on: boolean] }>()
 
 /** The next one to come. */
@@ -29,7 +29,7 @@ const canSkip = computed(() => props.more > 0 || props.coming.filter((c) => !c.s
     >
       <div class="strip__frame">
         <button type="button" class="strip__thumb" title="Edit picture" :aria-label="`Edit picture: ${item.when}`" @click="emit('edit', item.entryId)">
-          <PreviewImage v-if="item.picture" :panel-id="props.panelId" :image="item.picture.fileId" :options="item.picture.options" :width="props.portrait ? 120 : 280" />
+          <PreviewImage v-if="item.picture" :panel="props.panel" :image="item.picture.fileId" :options="item.picture.options" :width="props.portrait ? 120 : 280" />
           <span v-else class="strip__none">not downloaded yet</span>
         </button>
         <button

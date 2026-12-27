@@ -144,6 +144,19 @@ export const api = {
   /** The panel's own order of a playlist: a new random one, or the playlist's; other panels are not affected. */
   orderPlaylist: (id: string, playlistId: number, random: boolean) => request<PlaylistPosition>('POST', `/api/panels/${id}/playlists/${playlistId}/order`, { random }),
   events: (id: string) => request<LogEntry[]>('GET', `/api/panels/${id}/events?limit=30`),
+  /** The panel's timeline — the work shown, the works after it, the recent history — looked up by the frame's user-given name. */
+  timeline: (name: string, options: { upcoming?: number; recent?: number } = {}) =>
+    request<PanelTimeline>(
+      'GET',
+      `/api/panels/by-name/${encodeURIComponent(name)}/timeline?upcoming=${options.upcoming ?? 20}&recent=${options.recent ?? 10}`,
+    ),
+  /** Show one of the panel's works now, by its name (the server returns the timeline after the action). */
+  showWork: (name: string, workId: string) =>
+    request<PanelTimeline>('POST', `/api/panels/by-name/${encodeURIComponent(name)}/timeline/show`, { workId }),
+  /** Skip to the next work and show it, by name. */
+  skipNext: (name: string) => request<PanelTimeline>('POST', `/api/panels/by-name/${encodeURIComponent(name)}/timeline/skip`, {}),
+  /** Go back to the previous work, by name. */
+  back: (name: string) => request<PanelTimeline>('POST', `/api/panels/by-name/${encodeURIComponent(name)}/timeline/back`, {}),
   /** A new picture as the screen would show it, not stored: a JPEG. For no panel in particular (null), on a screen of `portrait`. */
   previewOf: async (id: string | null, file: File, options: RenderOptions, width: number, target: PreviewTarget = 'view', portrait = false) => {
     const form = new FormData()
@@ -185,21 +198,21 @@ function previewQuery(options: RenderOptions, width: number, target: PreviewTarg
 }
 
 /** Where a panel's pictures are served, or the playlists' (null), shown for no panel in particular. */
-const picturesOf = (panelId: string | null) => (panelId === null ? '/api/playlists' : `/api/panels/${panelId}`)
+const picturesOf = (panel: string | null) => (panel === null ? '/api/playlists' : `/api/panels/${panel}`)
 
 /**
  * A stored picture (or a default one) as the screen shows it with `options`
  * (over the panel's), `width` pixels wide. For no panel in particular (null):
  * a playlist's, on a screen of `portrait` (a panel's own is known).
  */
-export function previewUrl(panelId: string | null, fileId: string, options: RenderOptions, width: number, target: PreviewTarget = 'view', portrait = false): string {
-  const query = { ...previewQuery(options, width, target), ...(panelId === null && portrait ? { orientation: 'portrait' } : {}) }
-  return `${picturesOf(panelId)}/preview/${fileId}?${new URLSearchParams(query)}`
+export function previewUrl(panel: string | null, fileId: string, options: RenderOptions, width: number, target: PreviewTarget = 'view', portrait = false): string {
+  const query = { ...previewQuery(options, width, target), ...(panel === null && portrait ? { orientation: 'portrait' } : {}) }
+  return `${picturesOf(panel)}/preview/${fileId}?${new URLSearchParams(query)}`
 }
 
 /** A stored picture (or a default one) as uploaded, by its file id: for the crop by hand. */
-export function originalUrl(panelId: string | null, fileId: string): string {
-  return `${picturesOf(panelId)}/originals/${encodeURIComponent(fileId)}`
+export function originalUrl(panel: string | null, fileId: string): string {
+  return `${picturesOf(panel)}/originals/${encodeURIComponent(fileId)}`
 }
 
 /** The light at the panel, as its options say; null: not said. */

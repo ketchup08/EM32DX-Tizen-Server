@@ -145,6 +145,55 @@ const panelStates: PanelStatus[] = [
 ]
 const stateOf = (kind: PanelStatusKind) => panelStates.find((st) => st.kind === kind)!
 
+/** The frame cards as the one model: the same component HomeView uses for every frame. */
+const frames = computed(() => [
+  {
+    name: 'Living room',
+    ip: '192.168.1.21',
+    image: '/assets/harbor-fog.svg',
+    imageAlt: 'Current image: Harbor fog',
+    title: 'Harbor fog',
+    since: 'On screen since 16:05 · Harbor fog',
+    kind: stateOf('awake').kind,
+    label: stateOf('awake').label,
+    detail: stateOf('awake').detail,
+    battery: 72,
+    batteryText: '72% · 3.4 days',
+    nextAt: '18:40',
+    nextWhat: 'Snow on the pier',
+  },
+  {
+    name: 'Kitchen',
+    ip: '192.168.1.22',
+    image: '/assets/morning-window.svg',
+    imageAlt: 'Current image: Morning window',
+    title: 'Morning window',
+    since: 'Wakes 06:30 · last picture Morning window',
+    kind: stateOf('pending').kind,
+    label: stateOf('pending').label,
+    detail: stateOf('pending').detail,
+    battery: 41,
+    batteryText: '41% · 1.8 days',
+    nextAt: '07:15',
+    nextWhat: 'Morning window',
+  },
+  {
+    name: 'Hallway',
+    ip: '192.168.1.23',
+    image: '/assets/blue-hour.svg',
+    imageAlt: 'Current image: Blue hour',
+    title: 'Blue hour',
+    since: 'Last seen 17:01 · retrying',
+    kind: stateOf('late').kind,
+    label: stateOf('late').label,
+    detail: stateOf('late').detail,
+    battery: 58,
+    batteryText: '58% · 2.6 days',
+    nextAt: '21:10',
+    nextWhat: 'Blue hour',
+  },
+])
+
 const iconNames = [
   'home',
   'shield',
@@ -479,48 +528,7 @@ const batteryRows = [
     <section class="block">
       <h2>Home — your panels</h2>
       <div class="home-grid">
-        <PanelCard
-          name="Living room"
-          ip="192.168.1.21"
-          kind="awake"
-          :label="stateOf('awake').label"
-          :detail="stateOf('awake').detail"
-          image="/assets/harbor-fog.svg"
-          image-alt="Current image: Harbor fog"
-          since="On screen since 16:05 · Harbor fog"
-          :battery="72"
-          battery-text="72% · 3.4 days"
-          next-at="18:40"
-          next-what="Snow on the pier"
-        />
-        <PanelCard
-          name="Kitchen"
-          ip="192.168.1.22"
-          kind="pending"
-          :label="stateOf('pending').label"
-          :detail="stateOf('pending').detail"
-          image="/assets/morning-window.svg"
-          image-alt="Current image: Morning window"
-          since="Wakes 06:30 · last picture Morning window"
-          :battery="41"
-          battery-text="41% · 1.8 days"
-          next-at="07:15"
-          next-what="Morning window"
-        />
-        <PanelCard
-          name="Hallway"
-          ip="192.168.1.23"
-          kind="late"
-          :label="stateOf('late').label"
-          :detail="stateOf('late').detail"
-          image="/assets/blue-hour.svg"
-          image-alt="Current image: Blue hour"
-          since="Last seen 17:01 · retrying"
-          :battery="58"
-          battery-text="58% · 2.6 days"
-          next-at="21:10"
-          next-what="Blue hour"
-        />
+        <PanelCard v-for="frame in frames" :key="frame.name" :frame="frame" />
       </div>
     </section>
 

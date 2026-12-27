@@ -14,7 +14,7 @@ type OpenEntry = { id: number | null; draft: Draft; upload?: true }
  * The list: the now entry on top, the next one to come, each one's thumbnail.
  */
 export function useScheduleEditor(
-  panelId: () => string,
+  panel: () => string,
   data: ComputedRef<PanelWithStatus | null>,
   run: (what: () => Promise<unknown>, done?: string) => Promise<boolean>,
   /** The playlists: what a playlist entry picks. */
@@ -89,7 +89,7 @@ export function useScheduleEditor(
     if (!at || problem.value) return
     const { entry, file } = entryInput(at.draft)
     const saved = await run(
-      () => (at.id === null ? api.addEntry(panelId(), entry, file) : api.updateEntry(panelId(), at.id, entry, file)),
+      () => (at.id === null ? api.addEntry(panel(), entry, file) : api.updateEntry(panel(), at.id, entry, file)),
       at.id !== null
         ? 'Entry saved.'
         : at.draft.type === 'now'
@@ -100,7 +100,7 @@ export function useScheduleEditor(
   }
 
   function remove(entry: SchedulerEntry) {
-    return run(() => api.removeEntry(panelId(), entry.id), 'Entry removed.')
+    return run(() => api.removeEntry(panel(), entry.id), 'Entry removed.')
   }
 
   /** The sleep, saved with the scheduler's entries as they are. */
@@ -108,7 +108,7 @@ export function useScheduleEditor(
     const p = data.value
     if (!p || p.status.scheduler.standby === standby) return
     return run(
-      () => api.setScheduler(panelId(), schedulerInput(p.status.scheduler.entries, standby)),
+      () => api.setScheduler(panel(), schedulerInput(p.status.scheduler.entries, standby)),
       standby === 'deep' ? 'Deep sleep: changes reach the panel at its next wake.' : 'Wi-Fi sleep: changes wake the panel at once.',
     )
   }

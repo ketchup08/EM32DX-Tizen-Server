@@ -288,3 +288,35 @@ describe('timeline actions', () => {
     expect(back.current).toEqual({ pictureId: ids.red, title: 'red' })
   })
 })
+
+describe('timeline under the lookup-by-name path', () => {
+  it('reads, shows, skips and goes back by the panel’s name', async () => {
+    const { panel, ids } = await seed(['red', 'green', 'blue'], [
+      { type: 'image', cron: '10 9 * * *', color: 'red' },
+      { type: 'image', cron: '10 11 * * *', color: 'green' },
+      { type: 'image', cron: '10 12 * * *', color: 'blue' },
+    ])
+    const base = `/api/panels/by-name/${encodeURIComponent(panel.name)}`
+
+    const tl = await (await app.request(`${base}/timeline?upcoming=2`)).json()
+    expect(tl.current).toEqual({ pictureId: ids.red, title: 'red' })
+    expect(tl.upcoming.map((w: { pictureId: string }) => w.pictureId)).toEqual([ids.green, ids.blue])
+
+    const shown = await (await post(`${base}/timeline/show`, { workId: ids.green })).json()
+    expect(shown.current).toEqual({ pictureId: ids.green, title: 'green' })
+    expect((await ask(panel.id)).image).toContain(ids.green)
+
+    const skipped = await (await post(`${base}/timeline/skip`, {})).json()
+    expect(skipped.current).toEqual({ pictureId: ids.blue, title: 'blue' })
+
+    const back = await (await post(`${base}/timeline/back`, {})).json()
+    expect(back.current).toEqual({ pictureId: ids.green, title: 'green' })
+    expect(back.recent[0]).toMatchObject({ event: 'timeline', action: 'back', pictureId: ids.green })
+  })
+
+  it('answers 404 for an unknown name on the lookup-by-name timeline path', async () => {
+    const res = await app.request('/api/panels/by-name/nothing-here/timeline')
+    expect(res.status).toBe(404)
+    expect((await res.json()).error).toBe('No such panel')
+  })
+})

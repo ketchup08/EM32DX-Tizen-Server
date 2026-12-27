@@ -1,17 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { describeOptions, isPortrait, LIFT_GONE, ROTATION_LABELS, SETTABLE_ROTATIONS, type SchedulerEntry, type SettableRotation, when } from '../api'
+import { describeOptions, isPortrait, LIFT_GONE, ROTATION_LABELS, SETTABLE_ROTATIONS, type SchedulerEntry, type SettableRotation, when, previewUrl } from '../api'
 import BatteryCard from '../components/brutalist/BatteryCard.vue'
 import Button from '../components/brutalist/Button.vue'
 import UploadButton from '../components/brutalist/UploadButton.vue'
 import Card from '../components/brutalist/Card.vue'
-import Header from '../components/brutalist/Header.vue'
 import Hint from '../components/brutalist/Hint.vue'
 import Modal from '../components/brutalist/Modal.vue'
 import Note from '../components/brutalist/Note.vue'
-import PanelScreen from '../components/brutalist/PanelScreen.vue'
-import StatusLed from '../components/brutalist/StatusLed.vue'
-import PendingBox from '../components/brutalist/PendingBox.vue'
+import PanelCard from '../components/brutalist/PanelCard.vue'
 import PlaylistStrip from '../components/brutalist/PlaylistStrip.vue'
 import EntryModal from '../components/brutalist/EntryModal.vue'
 import ScheduleRow from '../components/brutalist/ScheduleRow.vue'
@@ -27,11 +24,12 @@ import { usePlaylistPicture } from '../composables/usePlaylistPicture'
 import { useStatusFavicon } from '../composables/useStatusFavicon'
 import { useScheduleEditor } from '../composables/useScheduleEditor'
 import { batteryFigures } from '../panel-battery'
+import { batteryLong, clock, panelStatus } from '../panel-status'
 import { panelPlaylists } from '../panel-playlists'
 import { onScreen, roomLuxIn, screenPictures, SHOWN_FROM, showingOptions } from '../panel-showing'
-import { panelStatus } from '../panel-status'
 import { TYPE_CHIPS, whenOf } from '../scheduler-entries'
-import { showRaw } from '../render-options'
+import { layered } from '../render-options'
+import type { FrameCardModel } from '../frame-card'
 import { useStore } from '../store'
 
 /*
@@ -42,12 +40,12 @@ import { useStore } from '../store'
  * panel-status (what it shows); here it is only wired to the template.
  */
 
-const props = defineProps<{ id: string }>()
-const { data, missing, busy, error, notice, run, wake, editing, form, formLift, edit, save, certsPresent, install } = usePanelActions(() => props.id)
-const { panels, playlists } = useStore()
-const schedule = useScheduleEditor(() => props.id, data, run, playlists)
-const picture = usePlaylistPicture(() => props.id, panels, playlists, run)
-usePanelDialogs(() => props.id, data, { editing, form, edit }, schedule, picture)
+const props = defineProps<{ panel: string }>()
+const { data, missing, busy, error, notice, run, wake, editing, form, formLift, edit, save, certsPresent, install } = usePanelActions(() => props.panel)
+const { panels, playlists, refreshPanel } = useStore()
+const schedule = useScheduleEditor(() => props.panel, data, run, playlists)
+const picture = usePlaylistPicture(() => props.panel, panels, playlists, run)
+usePanelDialogs(() => props.panel, data, { editing, form, edit }, schedule, picture)
 /** The playlists its schedule shows, with the pictures to come on this panel. */
 const shownPlaylists = computed(() => (data.value ? panelPlaylists(data.value, playlists.value, schedule.minute.value) : []))
 /** Under a row's time: its days, and the playlist it shows. */
@@ -77,6 +75,37 @@ const STANDBY = [
   { value: 'deep', label: 'Deep sleep' },
 ]
 const figures = computed(() => (battery.value && data.value ? batteryFigures(battery.value, data.value.status.state.battery) : null))
+
+/** The frame card this page's header is: the same model HomeView gives every frame. */
+const frame = computed<FrameCardModel | null>(() => {
+  const p = data.value
+  const s = status.value
+  if (!p || !s) return null
+  const current = p.status.showing
+  const shown = pictures.value?.current
+  return {
+    name: p.panel.name,
+    image: current && shown ? previewUrl(p.panel.name, current.image.fileId, layered(p.panel.options, shown.options), isPortrait(p) ? 576 : 1024) : undefined,
+    imageAlt: `Current image: ${current?.image.title || 'picture'}`,
+    title: current?.image.title ?? '',
+    pending: pictures.value?.pending?.title ?? null,
+    kind: s.kind,
+    label: s.label,
+    detail: s.detail,
+    battery: p.status.state.battery,
+    batteryText: batteryLong(p),
+    nextAt: clock(p.status.nextImageAt),
+    nextWhat: p.status.nextImageAt ? 'Scheduled picture' : 'No picture entry ahead',
+    ip: p.panel.host,
+    // The page owns the upload/install/wake/edit actions, not the header card.
+    showActions: false,
+  }
+})
+
+/** After a Następne action: refresh this frame in the store, so the card's picture is the new one. */
+async function onFrameChanged() {
+  if (data.value) await refreshPanel(data.value.panel.name)
+}
 
 /** The screen's rotations: those it can be set to, and one set from elsewhere it cannot (shown, not offered). */
 const rotations = computed(() => {
@@ -110,13 +139,13 @@ function upload(e: Event) {
   <div v-if="missing" class="callout callout--bad" role="alert">No such panel: it was removed, or the link is wrong.</div>
 
   <template v-if="data">
-    <Header class="page-head" :title="data.panel.name" :subheader="data.panel.host" />
+    <PanelCard v-if="frame" class="page-head" :frame="frame" @changed="onFrameChanged" />
 
     <div class="detail-grid">
       <div class="detail-main">
-        <Card v-if="data.status.showing" class="current">
+        <Card class="details">
           <template #header>
-            <h2 class="card-title">Current image</h2>
+            <h2 class="card-title">Details</h2>
             <Hint :title="roomLux === null ? 'The light at the panel is not set: no dim-room lift' : 'The light at the panel the picture is drawn for'">
               {{ roomLux === null ? 'lux not set' : `${roomLux} lux` }}
             </Hint>
@@ -132,58 +161,32 @@ function upload(e: Event) {
             <Button size="sm" icon="gear" title="Edit panel" aria-label="Edit panel" :disabled="busy" @click="edit" />
           </template>
 
-          <PanelScreen v-if="pictures" class="current__screen" :portrait="portrait">
-            <PreviewImage :key="props.id" :panel-id="props.id" :image="pictures.current.fileId" :options="pictures.current.options" :width="portrait ? 576 : 1024" />
-            <template v-if="pictures.pending" #overlay>
-              <PendingBox :portrait="portrait" :bare="pictures.bare" :title="`${pictures.pending.title || 'The new picture'}: shown from the panel's next wake`">
-                <PreviewImage
-                  v-if="!pictures.bare"
-                  :key="`${props.id}-pending`"
-                  :panel-id="props.id"
-                  :image="pictures.pending.fileId"
-                  :options="pictures.pending.options"
-                  :width="portrait ? 160 : 320"
-                />
-              </PendingBox>
-            </template>
-          </PanelScreen>
-
-          <div v-if="status" class="current__status">
-            <StatusLed :kind="status.kind" /> {{ status.detail }}
-            <span class="current__seen">Last seen {{ when(data.status.state.seenAt) }}</span>
-          </div>
-
-          <div class="current__info">
-            <div>
-              <div class="k">Picture</div>
-              <div class="v">
-                {{ data.status.showing.image.title || 'Picture' }}
-              </div>
-            </div>
+          <div class="details__info">
             <div>
               <div class="k">On the screen</div>
               <div class="v">{{ onScreen(data) ? 'Yes' : 'Not yet' }}</div>
             </div>
             <div>
               <div class="k">From</div>
-              <div class="v">{{ SHOWN_FROM[data.status.showing.from] }}</div>
+              <div class="v">{{ data.status.showing ? SHOWN_FROM[data.status.showing.from] : '—' }}</div>
             </div>
             <div>
               <div class="k">Layout</div>
-              <div class="v">{{ describeOptions(data.status.showing.options) }}</div>
+              <div class="v">{{ data.status.showing ? describeOptions(data.status.showing.options) : '—' }}</div>
+            </div>
+            <div>
+              <div class="k">Last seen</div>
+              <div class="v">{{ when(data.status.state.seenAt) }}</div>
             </div>
           </div>
 
-          <div class="current__actions">
+          <div class="details__actions">
             <UploadButton :installed="!!data.status.state.installedAt" :disabled="busy" @upload="uploadInput?.click()" @install="install" />
-            <label class="toggle" title="Graded for the panel's inks, with the room's lift: as the panel gets it, for checking">
-              <input v-model="showRaw" type="checkbox" /> Show raw
-            </label>
             <input ref="uploadInput" class="sr-only" type="file" accept="image/png,image/jpeg" tabindex="-1" aria-hidden="true" @change="upload" />
           </div>
-          <Note v-if="roomLux === null" class="current__lux">
+          <Note v-if="roomLux === null" class="details__lux">
             No room brightness is set, so in a dim room the dark parts of a picture can look like one flat black. Measure the light where the panel hangs with a
-            phone's light meter app and enter it under Edit panel. "Show raw" shows the result in the preview.
+            phone's light meter app and enter it under Edit panel.
           </Note>
         </Card>
 
@@ -217,8 +220,8 @@ function upload(e: Event) {
           >
             <PreviewImage
               v-if="schedule.thumbOf(entry)"
-              :key="props.id"
-              :panel-id="props.id"
+              :key="props.panel"
+              :panel="props.panel"
               :image="schedule.thumbOf(entry)!.fileId"
               :options="schedule.thumbOf(entry)!.options"
               :width="portrait ? 76 : 240"
@@ -263,8 +266,8 @@ function upload(e: Event) {
             </div>
             <PlaylistStrip
               v-if="list.coming.length"
-              :key="props.id"
-              :panel-id="props.id"
+              :key="props.panel"
+              :panel="props.panel"
               :coming="list.coming"
               :more="list.more"
               :portrait="portrait"
@@ -280,7 +283,7 @@ function upload(e: Event) {
           v-if="schedule.open.value"
           v-model="schedule.open.value.draft"
           :is-new="schedule.open.value.id === null"
-          :panel-id="props.id"
+          :panel="props.panel"
           :images="data.status.schedulerImages"
           :url-pictures="data.status.urlPictures"
           :playlists="playlists"
@@ -302,7 +305,7 @@ function upload(e: Event) {
           for-playlist
           saves-now
           :is-new="false"
-          :panel-id="props.id"
+          :panel="props.panel"
           :images="[]"
           :url-pictures="data.status.urlPictures"
           :playlists="[]"
@@ -510,27 +513,7 @@ function upload(e: Event) {
   text-transform: uppercase;
 }
 
-.current__screen {
-  border: $border solid var(--ink);
-}
-
-.current__status {
-  display: flex;
-  align-items: center;
-  gap: $space-2;
-  margin-top: $space-3;
-  font-size: $fs-emphasis;
-  font-weight: 800;
-}
-
-.current__seen {
-  margin-left: auto;
-  font-size: $fs-micro;
-  font-weight: 800;
-  color: var(--muted);
-}
-
-.current__info {
+.details__info {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: $space-4;
@@ -550,7 +533,7 @@ function upload(e: Event) {
   }
 }
 
-.current__actions {
+.details__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -560,28 +543,8 @@ function upload(e: Event) {
   border-top: $border solid var(--ink);
 }
 
-// Show raw: a plain checkbox in the brutalist type.
-.toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: $space-2;
-  margin-left: auto;
-  font-size: $fs-micro;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  cursor: pointer;
-
-  input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--ink);
-  }
-}
-
 // The missing lux reads as a notice, not small print (over Note's muted).
-.current .current__lux {
+.details .details__lux {
   color: var(--ink);
 }
 

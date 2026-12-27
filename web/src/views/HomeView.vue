@@ -11,10 +11,11 @@ import InputField from '../components/brutalist/form/InputField.vue'
 import { stashPicture } from '../pending-picture'
 import { batteryLong, clock, dayOf, panelStatus, type PanelStatusKind } from '../panel-status'
 import { layered } from '../render-options'
+import type { FrameCardModel } from '../frame-card'
 import { useStore } from '../store'
 
 // The panels and the settings come from the store at the root, kept up to date live (store.ts).
-const { panels, loaded, error: panelsError, settings } = useStore()
+const { panels, loaded, error: panelsError, settings, refreshPanel } = useStore()
 const route = useRoute()
 const router = useRouter()
 const ownError = ref('')
@@ -56,32 +57,34 @@ async function add() {
 // ---- A card's "Upload image": the picture opens in the panel page's entry dialog as a now entry, to
 // set how it is shown before it is sent. ("Install app" in its place while the app is not installed.)
 const fileInput = ref<HTMLInputElement | null>(null)
-const uploadFor = ref<PanelWithStatus | null>(null)
+const uploadFor = ref<string | null>(null)
 const uploading = ref<string | null>(null)
+const isUploading = (name: string) => uploading.value === name
 
-function pickUpload(p: PanelWithStatus) {
-  uploadFor.value = p
+function pickUpload(frame: FrameCardModel) {
+  uploadFor.value = frame.name
   fileInput.value?.click()
 }
 
 function upload(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
-  const p = uploadFor.value
+  const name = uploadFor.value
   input.value = ''
-  if (!file || !p) return
+  uploadFor.value = null
+  if (!file || !name) return
   stashPicture(file)
-  void router.push({ name: 'panel-entry-new', params: { id: p.panel.id, type: 'now' } })
+  void router.push({ name: 'panel-entry-new', params: { panel: name, type: 'now' } })
 }
 
-/** Points the panel's launcher at its app over MDC and starts it, as on the panel's page. */
-async function install(p: PanelWithStatus) {
-  uploading.value = p.panel.id
+/** Points the frame's launcher at its app over MDC and starts it, by its name. */
+async function install(name: string) {
+  uploading.value = name
   ownError.value = ''
   notice.value = ''
   try {
-    await api.install(p.panel.id)
-    notice.value = `${p.panel.name} was pointed at the app and started it.`
+    await api.install(name)
+    notice.value = `${name} was pointed at the app and started it.`
   } catch (err) {
     ownError.value = (err as Error).message
   } finally {
@@ -89,12 +92,17 @@ async function install(p: PanelWithStatus) {
   }
 }
 
+/** After a Następne action: refresh this frame in the store, so the card's picture is the new one. */
+async function refreshFrame(name: string) {
+  await refreshPanel(name)
+}
+
 // ---- What each card shows.
 function image(p: PanelWithStatus): string | undefined {
   const showing = p.status.showing
   if (showing.from === 'default') return undefined
   // About twice the size the card shows it at, for sharp high-DPI screens.
-  return previewUrl(p.panel.id, showing.image.fileId, layered(p.panel.options, showing.options), isPortrait(p) ? 360 : 640)
+  return previewUrl(p.panel.name, showing.image.fileId, layered(p.panel.options, showing.options), isPortrait(p) ? 360 : 640)
 }
 
 function nextWhat(p: PanelWithStatus): string {
@@ -104,6 +112,34 @@ function nextWhat(p: PanelWithStatus): string {
 
 /** Each panel with its status, worked out once per render. */
 const cards = computed(() => panels.value.map((p) => ({ p, status: panelStatus(p) })))
+
+/**
+ * The one card model, built once per frame: the same component for the main
+ * frame and every further frame, identified by the frame's user-given name.
+ */
+const frames = computed<FrameCardModel[]>(() =>
+  cards.value.map(({ p, status }) => {
+    const showing = p.status.showing
+    return {
+      name: p.panel.name,
+      image: showing ? image(p) : undefined,
+      imageAlt: `Current image: ${showing?.image.title || 'picture'}`,
+      title: showing?.image.title ?? '',
+      kind: status.kind,
+      label: status.label,
+      detail: status.detail,
+      battery: p.status.state.battery,
+      batteryText: batteryLong(p),
+      nextAt: clock(p.status.nextImageAt),
+      nextWhat: nextWhat(p),
+      href: `#/panels/${encodeURIComponent(p.panel.name)}`,
+      busy: isUploading(p.panel.name),
+      portrait: isPortrait(p),
+      installed: !!p.status.state.installedAt,
+      ip: p.panel.host,
+    }
+  }),
+)
 
 const subheader = computed(() => {
   if (!loaded.value) return 'Loading…'
@@ -139,31 +175,18 @@ const subheader = computed(() => {
 
   <div v-if="panels.length" class="grid">
     <PanelCard
-      v-for="{ p, status } in cards"
-      :key="p.panel.id"
-      :name="p.panel.name"
-      :ip="p.panel.host"
-      :kind="status.kind"
-      :label="status.label"
-      :detail="status.detail"
-      :image="image(p)"
-      :image-alt="`Current image: ${p.status.showing.image.title || 'picture'}`"
-      :battery="p.status.state.battery"
-      :battery-text="batteryLong(p)"
-      :next-at="clock(p.status.nextImageAt)"
-      :next-what="nextWhat(p)"
-      :href="`#/panels/${p.panel.id}`"
-      :busy="uploading === p.panel.id"
-      :portrait="isPortrait(p)"
-      :installed="!!p.status.state.installedAt"
-      @upload="pickUpload(p)"
-      @install="install(p)"
+      v-for="frame in frames"
+      :key="frame.name"
+      :frame="frame"
+      @upload="pickUpload(frame)"
+      @install="install(frame.name)"
+      @changed="refreshFrame(frame.name)"
     />
   </div>
 
   <div v-else-if="loaded" class="empty">
     <p class="empty__title">No panels yet</p>
-    <Note>Add an EM32DX by its address on your network; then install the app from its page.</Note>
+    <Note>Add a frame by its address on your network; then install the app from its page.</Note>
     <Button variant="primary" icon="plus" @click="openAdd">Add panel</Button>
   </div>
 

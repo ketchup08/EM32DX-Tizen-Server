@@ -4,70 +4,60 @@ import Bar from './Bar.vue'
 import UploadButton from './UploadButton.vue'
 import PanelScreen from './PanelScreen.vue'
 import StatusLed from './StatusLed.vue'
-import type { PanelStatusKind } from '../../panel-status'
+import NastepneMenu from './NastepneMenu.vue'
+import type { FrameCardModel } from '../../frame-card'
 
-interface Props {
-  name: string
-  ip?: string
-  /** From panelStatus(): the light, the badge's word, the line under the name. */
-  kind: PanelStatusKind
-  label: string
-  detail: string
-  /** The current picture; the box stays empty (placeholder colour) without one. */
-  image?: string
-  imageAlt?: string
-  // Optional caption at the image's foot, e.g. "On screen since 16:05".
-  since?: string
-  /** Percent for the bar; no bar while unknown. */
-  battery?: number | null
-  batteryText: string
-  nextAt?: string
-  nextWhat?: string
-  /** Where "Open panel" goes. */
-  href?: string
-  /** The upload or install is under way: the button waits. */
-  busy?: boolean
-  /** The panel's app was installed; if not, the button installs it instead of uploading. */
-  installed?: boolean
-  /** The screen stands upright: shown as a tall panel on the wall. */
-  portrait?: boolean
-}
-
-const props = withDefaults(defineProps<Props>(), { href: '#', nextAt: '—', installed: true })
-defineEmits<{ upload: []; install: [] }>()
-
+/**
+ * One frame, in the same card on HomeView and on the panel page's header: the
+ * frame's name, the picture it shows, the work's card (the picture's title),
+ * its status/battery/next update, and the Następne control (with its menu). The
+ * frame is identified by its user-given name, and every call the menu makes
+ * uses that name. Upload/install/open are the card's page actions; the model
+ * itself is the five things above.
+ */
+const props = defineProps<{ frame: FrameCardModel }>()
+defineEmits<{ upload: []; install: []; changed: [] }>()
 </script>
 
 <template>
   <article class="panel-card">
-    <PanelScreen class="panel-card__stage" :portrait="props.portrait">
-      <img v-if="props.image" :src="props.image" loading="lazy" :alt="props.imageAlt ?? ''" />
+    <PanelScreen class="panel-card__stage" :portrait="frame.portrait">
+      <img v-if="frame.image" :src="frame.image" loading="lazy" :alt="frame.imageAlt ?? ''" />
       <template #overlay>
-        <Badge><StatusLed :kind="props.kind" :size="8" /> {{ props.label }}</Badge>
-        <Badge v-if="props.since" at="bottom" :loud="false">{{ props.since }}</Badge>
+        <Badge><StatusLed :kind="frame.kind" :size="8" /> {{ frame.label }}</Badge>
+        <Badge v-if="frame.since" at="bottom" :loud="false">{{ frame.since }}</Badge>
       </template>
     </PanelScreen>
     <div class="panel-card__body">
-      <div class="panel-card__title">
-        <h2>{{ props.name }}</h2>
-        <span v-if="props.ip" class="panel-card__ip">{{ props.ip }}</span>
+      <div class="panel-card__work">
+        <span class="panel-card__work-k">Work</span>
+        <span class="panel-card__work-v">{{ frame.title || 'No title' }}</span>
+        <span v-if="frame.pending" class="panel-card__pending">Pending: {{ frame.pending }}</span>
       </div>
-      <div class="panel-card__state"><StatusLed :kind="props.kind" /> {{ props.detail }}</div>
+      <div class="panel-card__title">
+        <h2>{{ frame.name }}</h2>
+        <span v-if="frame.ip" class="panel-card__ip">{{ frame.ip }}</span>
+      </div>
+      <div class="panel-card__state"><StatusLed :kind="frame.kind" /> {{ frame.detail }}</div>
       <div class="panel-card__stats">
         <div>
           <div class="k">Battery</div>
-          <div class="v">{{ props.batteryText }}</div>
-          <Bar v-if="props.battery != null" class="panel-card__bar" :value="props.battery" height="10px" />
+          <div class="v">{{ frame.batteryText }}</div>
+          <Bar v-if="frame.battery != null" class="panel-card__bar" :value="frame.battery" height="10px" />
         </div>
         <div>
           <div class="k">Next update</div>
-          <div class="v">{{ props.nextAt }}</div>
-          <div v-if="props.nextWhat" class="s">{{ props.nextWhat }}</div>
+          <div class="v">{{ frame.nextAt }}</div>
+          <div v-if="frame.nextWhat" class="s">{{ frame.nextWhat }}</div>
         </div>
       </div>
       <div class="panel-card__actions">
-        <UploadButton size="sm" :installed="props.installed" :disabled="props.busy" @upload="$emit('upload')" @install="$emit('install')" />
-        <a class="panel-card__link" :href="props.href">Open panel →</a>
+        <NastepneMenu :name="frame.name" :busy="frame.busy" @changed="$emit('changed')" />
+        <template v-if="frame.showActions !== false">
+          <span class="panel-card__spacer" />
+          <UploadButton size="sm" :installed="frame.installed ?? true" :disabled="frame.busy" @upload="$emit('upload')" @install="$emit('install')" />
+          <a v-if="frame.href" class="panel-card__link" :href="frame.href">Open panel →</a>
+        </template>
       </div>
     </div>
   </article>
@@ -114,6 +104,46 @@ defineEmits<{ upload: []; install: [] }>()
   flex-direction: column;
   flex: 1;
   padding: $space-4;
+}
+
+// The work's card: the picture's title, with any waiting picture beside it.
+.panel-card__work {
+  display: flex;
+  align-items: baseline;
+  gap: $space-2;
+  min-width: 0;
+  padding-bottom: $space-2;
+  margin-bottom: $space-2;
+  border-bottom: $border-thin solid var(--ink);
+}
+
+.panel-card__work-k {
+  flex: none;
+  font-size: $fs-micro;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.panel-card__work-v {
+  min-width: 0;
+  overflow: hidden;
+  font-size: $fs-emphasis;
+  font-weight: 900;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-card__pending {
+  flex: none;
+  margin-left: auto;
+  overflow: hidden;
+  font-size: $fs-micro;
+  font-weight: 700;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .panel-card__title {
@@ -188,8 +218,12 @@ defineEmits<{ upload: []; install: [] }>()
   padding-top: $space-4;
 }
 
-.panel-card__link {
+// Pushes the page actions (upload/install, open) to the right, after the Następne control.
+.panel-card__spacer {
   margin-left: auto;
+}
+
+.panel-card__link {
   outline: none; // the card shows the focus
 
   // The whole card is the link: its overlay covers the card, under the buttons.

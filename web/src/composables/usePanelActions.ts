@@ -11,9 +11,9 @@ import { useActions } from './useActions'
  * (`notice` or `error`). What it changed comes back over the WebSocket into
  * the store (store.ts), which every view reads.
  */
-export function usePanelActions(id: MaybeRefOrGetter<string>) {
+export function usePanelActions(panel: MaybeRefOrGetter<string>) {
   const store = useStore()
-  const panelId = computed(() => toValue(id))
+  const panelId = computed(() => toValue(panel)) // the frame's user-given name (or id); the store resolves it
 
   /** The panel with its status, from the store, kept up to date live. */
   const data = store.panel(() => panelId.value)

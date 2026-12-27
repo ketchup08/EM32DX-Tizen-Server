@@ -96,7 +96,7 @@ const subheader = computed(() => {
     v-model="picture.draft"
     for-playlist
     :is-new="picture.index === null"
-    :panel-id="null"
+    :panel="null"
     :images="[]"
     :url-pictures="latest"
     :playlists="[]"

@@ -60,7 +60,7 @@ const target = computed(() => named.value ?? (!wanted.value && panels.value.leng
 function sendTo(p: PanelWithStatus) {
   if (!file.value) return
   stashPicture(file.value)
-  void router.replace({ name: 'panel-entry-new', params: { id: p.panel.id, type: 'now' } })
+  void router.replace({ name: 'panel-entry-new', params: { panel: p.panel.name, type: 'now' } })
 }
 
 watch([file, target], () => target.value && sendTo(target.value), { immediate: true })

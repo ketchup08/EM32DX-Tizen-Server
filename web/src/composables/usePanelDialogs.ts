@@ -12,24 +12,24 @@ import type { useScheduleEditor } from './useScheduleEditor'
  * one …/entries/new/{type}) and a playlist's picture (…/pictures/{id}).
  */
 export function usePanelDialogs(
-  panelId: () => string,
+  panel: () => string,
   data: ComputedRef<PanelWithStatus | null>,
   settings: { editing: Ref<boolean>; form: object; edit: () => void },
   schedule: ReturnType<typeof useScheduleEditor>,
   picture: ReturnType<typeof usePlaylistPicture>,
 ) {
   useDialogRoutes({
-    page: () => ({ name: 'panel', params: { id: panelId() } }),
+    page: () => ({ name: 'panel', params: { panel: panel() } }),
     ready: () => !!data.value,
     routeOfOpen: () => {
-      const id = panelId()
-      if (settings.editing.value) return { name: 'panel-settings', params: { id } }
-      if (picture.open.value) return { name: 'panel-picture', params: { id, entryId: String(picture.open.value.entryId) } }
+      const id = panel()
+      if (settings.editing.value) return { name: 'panel-settings', params: { panel: id } }
+      if (picture.open.value) return { name: 'panel-picture', params: { panel: id, entryId: String(picture.open.value.entryId) } }
       const entry = schedule.open.value
       if (!entry) return null
       return entry.id === null
-        ? { name: 'panel-entry-new', params: { id, type: entry.draft.type } }
-        : { name: 'panel-entry', params: { id, entryId: String(entry.id) } }
+        ? { name: 'panel-entry-new', params: { panel: id, type: entry.draft.type } }
+        : { name: 'panel-entry', params: { panel: id, entryId: String(entry.id) } }
     },
     draft: () => (settings.editing.value ? settings.form : (picture.open.value ?? schedule.open.value)),
     open: (route) => {

@@ -11,11 +11,11 @@ import { debounced, showRaw } from '../render-options'
  * The browser loads the picture only once it scrolls near view (loading="lazy").
  * With `localFiles` (for long lists of thumbnails), a new file is shown as it
  * is, from the browser, unrendered: no file is posted until it is saved.
- * Without a panel (`panelId` null) a playlist's picture, on a `portrait`
+ * Without a panel (`panel` null) a playlist's picture, on a `portrait`
  * screen or not (a panel's own is known to the server).
  */
 
-const props = defineProps<{ panelId: string | null; image: string | null; file?: File | null; options: RenderOptions; width: number; title?: string; localFiles?: boolean; portrait?: boolean }>()
+const props = defineProps<{ panel: string | null; image: string | null; file?: File | null; options: RenderOptions; width: number; title?: string; localFiles?: boolean; portrait?: boolean }>()
 
 const target = computed<PreviewTarget>(() => (showRaw.value ? 'panel' : 'view'))
 // The file itself is not compared as text: a new file is a new picture at once.
@@ -42,7 +42,7 @@ watch(
     const ask = ++count
     if (!file.value) {
       loading.value = !!image
-      return show(image ? previewUrl(props.panelId, image, options, width, to, portrait) : null)
+      return show(image ? previewUrl(props.panel, image, options, width, to, portrait) : null)
     }
     if (props.localFiles) {
       loading.value = true
@@ -50,7 +50,7 @@ watch(
     }
     loading.value = true
     try {
-      const blob = await api.previewOf(props.panelId, file.value, options, width, to, portrait)
+      const blob = await api.previewOf(props.panel, file.value, options, width, to, portrait)
       if (ask === count) show(URL.createObjectURL(blob), true)
     } catch (err) {
       if (ask === count) {

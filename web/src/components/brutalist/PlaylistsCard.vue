@@ -43,7 +43,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
             <td>
               <span class="pl-strip">
                 <span v-for="entry in list.entries.slice(0, STRIP)" :key="entry.id" class="pl-thumb" :class="{ 'pl-thumb--portrait': list.orientation === 'portrait' }">
-                  <PreviewImage v-if="entry.picture" :panel-id="null" :image="entry.picture" :options="entry.options" :portrait="list.orientation === 'portrait'" :width="list.orientation === 'portrait' ? 48 : 108" />
+                  <PreviewImage v-if="entry.picture" :panel="null" :image="entry.picture" :options="entry.options" :portrait="list.orientation === 'portrait'" :width="list.orientation === 'portrait' ? 48 : 108" />
                 </span>
                 <span class="pl-sub">{{ list.entries.length ? count(list.entries.length, 'picture', 'pictures') : 'empty' }} · {{ list.orientation }}</span>
               </span>
