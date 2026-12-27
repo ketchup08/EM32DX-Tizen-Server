@@ -177,6 +177,69 @@ describe('on the charger', () => {
     expect(panel.reported('progress')).toEqual([{ file_id: 'A', loaded: 500, total: 1000 }])
   })
 
+  it('starts the countdown of the auto sleep again, long before it is over, and leaves the setting alone', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(20 * MIN)
+    // Also without the server, when the app waits longest between its questions.
+    panel.server = 'silent'
+    await panel.advance(HOUR)
+    const resets = [at(12), ...panel.device.autoSleepResets, panel.clock.now()]
+    expect(Math.max(...resets.slice(1).map((t, i) => t - resets[i]!))).toBeLessThan(2 * MIN)
+    expect(resets.length).toBeLessThan(90)
+    expect(panel.device.autoSleep).toBe(20)
+    expect(panel.reports.filter((r) => r.event === 'auto-sleep')).toHaveLength(1)
+  })
+
+  it('starts the countdown again at once at a start and a wake: the panel may be up for a while already', async () => {
+    const panel = onCharger(() => stay('A'))
+    expect(panel.device.autoSleepResets).toEqual([at(12)])
+    panel.device.charger = false
+    panel.answer = () => sleepUntil('A', at(18))
+    await panel.untilAsleep()
+    await panel.advance(HOUR)
+    panel.device.charger = true
+    panel.device.autoSleepResets = []
+    await panel.wake('button')
+    expect(panel.device.autoSleepResets).toEqual([panel.clock.now()])
+  })
+
+  it('lets the auto sleep run once it is unplugged or told to sleep', async () => {
+    const panel = onCharger(() => stay('A'))
+    await panel.advance(5 * MIN)
+    panel.device.charger = false
+    panel.device.autoSleepResets = []
+    await panel.advance(5 * MIN)
+    expect(panel.device.autoSleepResets).toEqual([])
+    panel.device.charger = true
+    panel.device.goingDownMs = 2 * MIN
+    panel.answer = () => sleepUntil('A', at(18))
+    while (!panel.events.includes('goToSleep')) await panel.advance(1_000)
+    panel.device.autoSleepResets = []
+    await panel.advance(MIN)
+    expect(panel.device.autoSleepResets).toEqual([])
+  })
+
+  it('says once that the countdown cannot be started again', async () => {
+    const panel = onCharger(() => stay('A'))
+    panel.device.broken.add('resetAutoSleepTime')
+    await panel.advance(HOUR)
+    expect(panel.reports.filter((r) => r.event === 'auto-sleep').map((r) => r.data)).toMatchObject([{ reset: { ok: true } }, { reset: { ok: false } }])
+    expect(panel.picture).toBe('A')
+  })
+
+  it('puts the auto sleep back to 20 minutes when the panel refuses its old value', async () => {
+    const panel = onBattery(() => sleepUntil('A', at(18), { deep: true }))
+    panel.device.autoSleep = 65
+    await panel.untilAsleep()
+    expect(panel.device.autoSleep).toBe(5)
+    await panel.boot('alarm')
+    expect(panel.device.autoSleep).toBe(20)
+    expect(panel.reports.filter((r) => r.event === 'auto-sleep')).toHaveLength(1)
+    await panel.untilAsleep()
+    await panel.boot('alarm')
+    expect(panel.device.autoSleep).toBe(20)
+  })
+
   it('keeps spare alarms, each set once', async () => {
     const panel = onCharger(() => stay('A', [at(12, 30), at(13)]))
     await panel.advance(10 * MIN)

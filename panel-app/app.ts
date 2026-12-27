@@ -3,7 +3,7 @@ import { ask } from "./src/cycle.js";
 import { watchBattery } from "./src/diagnostics/battery-events.js";
 import { launchReport } from "./src/diagnostics/launch.js";
 import { probePlayers } from "./src/diagnostics/players.js";
-import { heartbeat } from "./src/heartbeat.js";
+import { heartbeat, stayAwake } from "./src/heartbeat.js";
 import { keyListener } from "./src/keys.js";
 import { forgetAlarms } from "./src/panel/alarms.js";
 import { report } from "./src/server.js";
@@ -54,6 +54,7 @@ function start() {
 
   forgetAlarms();  // those of the last awake period
   window.FrameApp = { ask: ask, version: CODE };
+  stayAwake();
   setInterval(heartbeat, HEARTBEAT_MS);
   ask("start");
   setTimeout(probePlayers, 20000);

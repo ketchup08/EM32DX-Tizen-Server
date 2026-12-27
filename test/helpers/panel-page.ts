@@ -63,6 +63,8 @@ class Device {
   standby = 'ON'
   /** Minutes, 0 for off. */
   autoSleep = 20
+  /** When its countdown was started again (ms). */
+  autoSleepResets: number[] = []
   screenRefresh = { hour: 3, minute: 0 }
   /** The alarms set and still to come (ms, by the panel's clock). A wake drops them. */
   alarms: number[] = []
@@ -427,6 +429,7 @@ export class PanelPage {
           if (!AUTO_SLEEP_TIMES.includes(time)) throw new Error('TypeMismatchError')
           device.autoSleep = parseInt(time, 10) || 0
         },
+        resetAutoSleepTime: () => void device.autoSleepResets.push(clock.now()),
         getScreenRefreshTime: () => ({ ...device.screenRefresh }),
         setScreenRefreshTime: ({ hour, minute }: { hour: number; minute: number }) => void (device.screenRefresh = { hour, minute }),
         setScheduleWakeupTime: (time: PanelTime) => {

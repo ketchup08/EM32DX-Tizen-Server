@@ -17,6 +17,9 @@ import { call, type Result } from "./result.js";
 const AUTO_SLEEP = "5MIN";
 const AUTO_SLEEP_TRIES = 2;
 const AUTO_SLEEP_FALLBACK = "10MIN";
+// Restored when the panel refuses its own old value: one read 65 minutes,
+// and "65MIN" threw TypeMismatchError at every wake (2026-12-27).
+const AUTO_SLEEP_USUAL = "20MIN";
 
 // The battery from webapis.deviced (tizen.systeminfo fails on the panel,
 // and after a wake may never call back); without it the server reads MDC.
@@ -58,12 +61,27 @@ export function standbyBack(): Result<void> | null {
 }
 
 // ...and the auto sleep back to what it was. Null when it was not changed.
-export function autoSleepBack(): { restored: string; result: Result<void> } | null {
+export function autoSleepBack(): { restored: string; result: Result<void>; refused?: string } | null {
   const before = ep ? saved("autoSleep") : null;
   if (!before) return null;
-  const a = call(function () { return ep!.setAutoSleepTime(before); });
-  if (a.ok) saved("autoSleep", null);
-  return { restored: before, result: a };
+  let restored = before;
+  let result = call(function () { return ep!.setAutoSleepTime(before); });
+  if (!result.ok) {
+    restored = AUTO_SLEEP_USUAL;
+    result = call(function () { return ep!.setAutoSleepTime(AUTO_SLEEP_USUAL); });
+  }
+  if (result.ok) saved("autoSleep", null);
+  return restored === before ? { restored: restored, result: result } : { restored: restored, result: result, refused: before };
+}
+
+// Up on the charger: the countdown of the auto sleep starts again, or it takes
+// the panel down under the running app, the Wi-Fi off, until the next spare
+// alarm (2026-12-27: 5 minutes after every wake). The setting stays as it is:
+// unplugged, or without the app, the panel still goes to sleep by itself. Null
+// when it is not on the charger, or does not say.
+export function keepAwake(): Result<void> | null {
+  if (!ep || !charging()) return null;
+  return call(function () { return ep!.resetAutoSleepTime(); });
 }
 
 // The network standby for a sleep; null when it is that already.

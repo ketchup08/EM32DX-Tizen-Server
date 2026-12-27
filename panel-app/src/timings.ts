@@ -49,3 +49,4 @@ export const CRASH_RETRY_MS = 60000;
 // Asked this long after the "next" button was reported.
 export const KEY_ASK_MS = 3000;
 export const REBOOT_WAIT_MS = 5 * 60000;  // still up after this: ask again
+export const AWAKE_EVERY_MS = 60000;     // on the charger: start the auto sleep countdown again

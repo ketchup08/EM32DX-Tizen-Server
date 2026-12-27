@@ -17,6 +17,8 @@ interface EpaperApi {
   /** Minutes; the setter wants "20MIN" or "OFF". */
   getAutoSleepTime(): number | string;
   setAutoSleepTime(time: string): void;
+  /** Starts its countdown again. */
+  resetAutoSleepTime(): void;
   getScreenRefreshTime(): { hour: number | string; minute: number | string };
   setScreenRefreshTime(time: { hour: number; minute: number }): void;
   /** Gives the alarm's id. */
