@@ -66,6 +66,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The Retry-After header, when the answer has one (a busy preview). */
+    readonly retryAfter?: string,
   ) {
     super(message)
   }
@@ -145,7 +147,7 @@ export const api = {
     const res = await fetch(`${picturesOf(id)}/preview`, { method: 'POST', body: form })
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string }
-      throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`)
+      throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`, res.headers.get('retry-after') ?? undefined)
     }
     return res.blob()
   },

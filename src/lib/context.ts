@@ -12,7 +12,8 @@ import { PanelDevice } from './panel-app/device/panel-device.js'
 import { PanelScreen } from './panel-app/pictures/panel-screen.js'
 import { PictureLibrary } from './panel-app/pictures/library.js'
 import { PicturePruner } from './panel-app/pictures/pruner.js'
-import { RenderCache } from './panel-app/pictures/render-cache.js'
+import { RenderCache, type RenderCacheOptions } from './panel-app/pictures/render-cache.js'
+import { PreviewBusyError, previewLimits } from './panel-app/pictures/render-limiter.js'
 import { RenderSpecs } from './panel-app/pictures/render-specs.js'
 import { SchedulerEditor } from './panel-app/scheduler/editor.js'
 import { PlaylistEditor } from './panel-app/playlist/editor.js'
@@ -112,6 +113,12 @@ export interface PanelAppOptions {
   clock?: Clock
   /** For tests: how a url entry's picture is downloaded. */
   download?: (url: string, signal: AbortSignal) => Promise<Uint8Array>
+  /** For tests: how many previews may render at once and how many may wait. Default: PREVIEW_CONCURRENCY/PREVIEW_QUEUE. */
+  previewLimits?: RenderCacheOptions['limits']
+  /** For tests: replace the renderer (a slow or throwing one). Default: the real one. */
+  render?: RenderCacheOptions['render']
+  /** For tests/logs: where the preview lines go. Default: console.log. */
+  previewLog?: RenderCacheOptions['log']
   log?: (panelId: string, message: string) => void
 }
 
@@ -131,7 +138,10 @@ export function createContext(options: ContextOptions = {}): Context {
   const settings = new Settings(env)
   const certs = new CertificateStore(db, dataDir)
   const panels = new PanelRegistry(db)
-  const app = panelApp(db, dataDir, settings, certs, panels, options.app)
+  const app = panelApp(db, dataDir, settings, certs, panels, {
+    ...options.app,
+    previewLimits: options.app?.previewLimits ?? previewLimits(env),
+  })
   return {
     dataDir,
     db,
@@ -169,7 +179,11 @@ export function panelApp(
   const playlistRepo = new PlaylistRepo(db)
   const downloads = new UrlPictureRepo(db)
   const renderSpecs = new RenderSpecs(panels, schedulerRepo, playlistRepo, states, downloads, pictures)
-  const renders = new RenderCache(dataDir, pictures, renderSpecs)
+  const renders = new RenderCache(dataDir, pictures, renderSpecs, {
+    limits: options.previewLimits,
+    render: options.render,
+    log: options.previewLog,
+  })
   const schedulers = new SchedulerEditor(schedulerRepo, playlistRepo, transaction, pictures, clock, events)
   const playlists = new PlaylistEditor(playlistRepo, transaction, pictures, events)
   const playlistRotation = new PlaylistRotation(playlistRepo, pictures, clock)

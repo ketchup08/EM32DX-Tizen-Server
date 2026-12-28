@@ -123,6 +123,9 @@ const removeEntry = createRoute({
 const Orientation = PreviewOptions.extend({
   orientation: z.enum(ORIENTATIONS).default('landscape').openapi({ description: 'The screen it is laid out for', example: 'landscape' }),
 })
+/** The preview queue was full: not a failure, retry in a moment (the header says how long). */
+const busy = json(ErrorSchema, 'Busy: the preview queue is full; retry in a moment')
+
 const previewDescription = "For no panel in particular: without any panel's own options."
 
 const previewStored = createRoute({
@@ -132,7 +135,7 @@ const previewStored = createRoute({
   description: `A preview of one of the playlists' pictures, with render options. ${previewDescription}`,
   tags: ['preview'],
   request: { params: FileId, query: Orientation },
-  responses: { 200: JPEG, 404: json(ErrorSchema, 'No such picture'), 422: json(ErrorSchema, 'Invalid input') },
+  responses: { 200: JPEG, 404: json(ErrorSchema, 'No such picture'), 422: json(ErrorSchema, 'Invalid input'), 503: busy },
 })
 
 const previewNew = createRoute({
@@ -151,7 +154,7 @@ const previewNew = createRoute({
       },
     },
   },
-  responses: { 200: JPEG, 400: errors[400], 422: errors[422] },
+  responses: { 200: JPEG, 400: errors[400], 422: errors[422], 503: busy },
 })
 
 export function playlistsRoutes(ctx: Context) {

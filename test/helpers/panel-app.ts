@@ -1,6 +1,7 @@
 import sharp from 'sharp'
 import type { Clock } from '../../src/lib/clock.js'
 import { type Context, createContext } from '../../src/lib/context.js'
+import type { RenderCacheOptions } from '../../src/lib/panel-app/pictures/render-cache.js'
 import type { MatColour } from '../../src/lib/panel-app/render/mat-board.js'
 import { FILL_OPTIONS, type RenderOptions } from '../../src/lib/panel-app/render/index.js'
 import type { Hello } from '../../src/lib/panel-app/protocol/hello.js'
@@ -52,15 +53,37 @@ export interface AppTest {
   cleanup: () => void
 }
 
+/** Options for `setup`: what the test controls (renderer, limiter, log). */
+export interface AppTestOptions {
+  /** For tests: how a url entry's picture is downloaded. */
+  download?: (url: string, signal: AbortSignal) => Promise<Uint8Array>
+  /** For tests: the time and timers (default: the system's). */
+  clock?: Clock
+  /** For tests: how many previews may render at once and how many may wait. */
+  previewLimits?: RenderCacheOptions['limits']
+  /** For tests: replace the renderer (a slow or throwing one). */
+  render?: RenderCacheOptions['render']
+  /** For tests: collect the preview log lines. */
+  previewLog?: (message: string) => void
+}
+
 /** A fresh server in a temporary folder, with one panel; `download`: how url entries download their pictures. */
-export function setup({ download, clock }: { download?: (url: string) => Promise<Uint8Array>; clock?: Clock } = {}): AppTest {
+export function setup(options: AppTestOptions = {}): AppTest {
   const tmp = tempDir()
   const env: NodeJS.ProcessEnv = { PUBLIC_URL: URL_ }
   const ctx = createContext({
     dataDir: tmp.dir,
     dbPath: ':memory:',
     env,
-    app: { mdc: { commandIntervalMs: 0, timeoutMs: 1000 }, log: () => {}, clock, download: download ?? (() => Promise.reject(new Error('no downloads here'))) },
+    app: {
+      mdc: { commandIntervalMs: 0, timeoutMs: 1000 },
+      log: () => {},
+      clock: options.clock,
+      download: options.download ?? (() => Promise.reject(new Error('no downloads here'))),
+      previewLimits: options.previewLimits,
+      render: options.render,
+      previewLog: options.previewLog ?? (() => {}),
+    },
   })
   const panel = ctx.panels.add({ name: 'Living room', host: '127.0.0.1', pin: '0000' })
   return { ctx, env, panel, cleanup: tmp.cleanup }

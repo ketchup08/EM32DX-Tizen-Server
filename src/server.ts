@@ -2,6 +2,7 @@ import { Scalar } from '@scalar/hono-api-reference'
 import { AuthorChangedError, CertificateError } from './lib/certificates/store.js'
 import type { Context } from './lib/context.js'
 import { MdcError } from './lib/mdc/index.js'
+import { PreviewBusyError } from './lib/panel-app/pictures/render-limiter.js'
 import { NoSuchEntry, NoSuchPanel, PanelAppError } from './lib/panel-app/errors.js'
 import { PanelError } from './lib/panels/registry.js'
 import { createRouter } from './lib/router.js'
@@ -25,6 +26,11 @@ export function createApp(ctx: Context) {
   app.route('/p/:panelId/panel', panelRoutes(ctx))
 
   app.onError((err, c) => {
+    if (err instanceof PreviewBusyError) {
+      // Busy is not a failure: the queue was full, so the client should ask again.
+      c.header('Retry-After', err.retryAfter)
+      return c.json({ error: 'Busy: previews are queued, try again in a moment', issues: [] }, 503)
+    }
     const status = errorStatus(err)
     if (status === 500) console.error(err)
     return c.json({ error: status === 500 ? 'Internal error' : err.message, issues: [] }, status)

@@ -32,6 +32,8 @@ const errors = {
   404: json(ErrorSchema, 'No such panel'),
   422: json(ErrorSchema, 'Invalid input'),
 }
+/** The preview queue was full: not a failure, retry in a moment (the header says how long). */
+const busy = json(ErrorSchema, 'Busy: the preview queue is full; retry in a moment')
 
 const tags = ['panels']
 const schedulerTags = ['scheduler']
@@ -220,7 +222,7 @@ const previewStored = createRoute({
   description: `A preview of one of the panel's pictures, or a default one, with render options. ${previewDescription}`,
   tags: previewTags,
   request: { params: FileId, query: PreviewOptions },
-  responses: { 200: JPEG, 404: json(ErrorSchema, 'No such panel or picture'), 422: json(ErrorSchema, 'Invalid input') },
+  responses: { 200: JPEG, 404: json(ErrorSchema, 'No such panel or picture'), 422: json(ErrorSchema, 'Invalid input'), 503: busy },
 })
 
 const previewNew = createRoute({
@@ -240,7 +242,7 @@ const previewNew = createRoute({
       },
     },
   },
-  responses: { 200: JPEG, ...errors },
+  responses: { 200: JPEG, ...errors, 503: busy },
 })
 
 type PanelEnv = { Variables: { panel: Panel } }
