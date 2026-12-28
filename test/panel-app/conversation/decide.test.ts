@@ -185,10 +185,38 @@ describe('holding past an older plan (Frame 434062)', () => {
     const base = NOW - 30 * SEC
     const setMs = [base, base + 15_200, base + 15_800, base + 20_700]
     const holding = decideNext(plan({ setMs }), TIMINGS)
-    expect(holding).toMatchObject({ action: 'stay', parkMs: NOW + 12 * HOUR, cancelAlarms: true })
+    expect(holding).toMatchObject({ action: 'stay', parkMs: NOW + 12 * HOUR })
     // 91 s after the last alarm, the hold is over and nothing else is due: sleep.
     const later = base + 20_700 + 91 * SEC
     expect(decideNext(facts({ now: later, nextWakeIn: 7 * HOUR, setMs }), TIMINGS)).toMatchObject({ action: 'sleep', wakeAt: NOW + 7 * HOUR })
+  })
+
+  it('holds an old alarm 61-90 s past ringing until it rang + 90 s, not a minute (Frame c9d6101)', () => {
+    // The old-alarm lookback must reach `hold.pastMs` (60 s) plus the tail, or
+    // the hold ends a minute after the alarm and never covers the second
+    // occurrence of a duplicated minute. The state still drops it at 60 s.
+    const base = NOW - 30 * SEC
+    const setMs = [base]
+    const at = (offset: number) => facts({ now: base + offset * SEC, setMs, nextWakeIn: 7 * HOUR })
+    expect(decideNext(at(59), TIMINGS).action).toBe('stay')
+    expect(decideNext(at(61), TIMINGS).action).toBe('stay')
+    expect(decideNext(at(89), TIMINGS).action).toBe('stay')
+    expect(decideNext(at(91), TIMINGS).action).toBe('sleep')
+  })
+
+  it('holds to the later of two occurrences 11 min apart + 90 s, then sleeps (the clock shift)', () => {
+    // The clock was set back ~11 min (17.11, 27.12): the same minute came round
+    // again. The later occurrence is what the hold must cover, not the old one.
+    const first = NOW - 12 * MIN
+    const second = first + 11 * MIN
+    const setMs = [first, second]
+    const at = (offsetMs: number) => facts({ now: second + offsetMs, setMs, nextWakeIn: 7 * HOUR })
+    // Before the later one: held for it, not stranded on the old alarm.
+    expect(decideNext(at(-60 * SEC), TIMINGS).action).toBe('stay')
+    // 89 s after the later one: still within its tail.
+    expect(decideNext(at(89 * SEC), TIMINGS).action).toBe('stay')
+    // 91 s after: the hold is over, and the old first one is long gone.
+    expect(decideNext(at(91 * SEC), TIMINGS).action).toBe('sleep')
   })
 
   it('does not hold for the alarm the panel just woke at, whose value is early by the clock gain', () => {

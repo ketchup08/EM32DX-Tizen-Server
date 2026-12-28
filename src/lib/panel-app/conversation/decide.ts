@@ -49,8 +49,8 @@ export interface Facts {
 export type Decision =
   /** Restart the panel so the launcher installs `version`; the `tries`th reboot for it. */
   | { action: 'reboot'; version: string; tries: number }
-  /** Stay up on the charger; `alarms` (ms): set should the panel go to sleep by itself. `parkMs` on a hold: where the panel's own screen refresh goes, 12 h out, so it never redraws after the change (Frame 98e80a); the app then cancels Tizen's alarms (`launchAlarms([])`, Frame c9d6101) — the stale one that would wake it again. `trackMs`: what to record as set (what rings); `alarms` when not given — a hold arms the panel-clock alarm, which rings at the plan's wake. `cancelAlarms`: the hold parks, so the app clears Tizen's alarms (rides on `parkMs`). */
-  | { action: 'stay'; alarms: number[]; parkMs?: number; trackMs?: number[]; cancelAlarms?: boolean }
+  /** Stay up on the charger; `alarms` (ms): set should the panel go to sleep by itself. `parkMs` on a hold: where the panel's own screen refresh goes, 12 h out, so it never redraws after the change (Frame 98e80a); the app then cancels Tizen's alarms (`launchAlarms([])`, Frame c9d6101) — the stale one that would wake it again. `trackMs`: what to record as set (what rings); `alarms` when not given — a hold arms the panel-clock alarm, which rings at the plan's wake. */
+  | { action: 'stay'; alarms: number[]; parkMs?: number; trackMs?: number[] }
   /** Draw what there is and ask again in `waitS`: a download is on its way, or the next entry is too close to sleep for. */
   | { action: 'wait'; waitS: number; why: 'download' | 'entry-soon' }
   /** Sleep until `wakeAt`; the alarm rings at `alarm` by the panel's clock; network standby kept or not. */
@@ -88,7 +88,12 @@ export function decideNext(f: Facts, t: Timings): Decision {
   // (98e80a). What has rung is dropped first: it is not an old alarm.
   const plan = [planned, sleep.alarm]
   const early = earlyMs(f.scheduler.standby, t.sleep)
-  const armed = forgetRung(f.setMs, plan, f.now, f.lastWakeAt, early, f.woken, t)
+  // The hold reaches `hold.tailMs` past an alarm, so its lookback reaches too:
+  // an alarm that rang 61-90 s ago still holds the panel up (both occurrences
+  // of a minute the clock set back). The state still drops rung alarms at
+  // `hold.pastMs` (withDecision/tracked); the hold itself ends at each alarm
+  // + the tail.
+  const heldArmed = forgetRung(f.setMs, plan, f.now, f.lastWakeAt, early, f.woken, t, t.hold.pastMs + t.hold.tailMs)
   // The refresh the state holds is the last sleep plan's. Once the panel is up
   // for that wake (it may have rung early), that sleep is over and the refresh
   // will be set again by the next sleep — it is not an event left to hold for
@@ -97,7 +102,7 @@ export function decideNext(f: Facts, t: Timings): Decision {
   // minute the new plan does not ride on, and the app stays up for it.
   const upForWake = f.woken && f.lastWakeAt !== null && f.now >= f.lastWakeAt - early
   const refresh = upForWake ? null : f.refreshMs
-  const held = holdUntil(armed, plan, refresh, f.now, t)
+  const held = holdUntil(heldArmed, plan, refresh, f.now, t)
   if (held !== null) {
     // Stay for it, carrying the current plan's alarm so the panel has it set
     // while it is up, and park its own refresh 12 h out (Frame 98e80a). What
@@ -110,7 +115,6 @@ export function decideNext(f: Facts, t: Timings): Decision {
       alarms: [sleep.alarm],
       trackMs: [sleep.wakeAt],
       parkMs: f.now + t.hold.parkMs,
-      cancelAlarms: held.cancelAlarms,
     }
   }
   return sleep
@@ -232,6 +236,7 @@ function forgetRung(
   earlyMs: number,
   woken: boolean,
   t: Timings,
+  pastMs: number = t.hold.pastMs,
 ): number[] {
   const onPlan = new Set(plan)
   return setMs.filter((ms) => {
@@ -242,22 +247,23 @@ function forgetRung(
     // now. Only a wake question means it came up for that wake; a poll from a
     // panel that was already up leaves an alarm still to ring in place.
     if (woken && lastWakeAt !== null && Math.abs(ms - lastWakeAt) <= earlyMs) return false
-    // One that rang more than a minute ago is gone; one still within that
-    // minute is holding (it is ringing, or late), and the hold covers it.
-    return ms > now - t.hold.pastMs
+    // One that rang more than `pastMs` ago is gone; one still within that
+    // minute is holding (it is ringing, or late), and the hold covers it. The
+    // hold asks with `pastMs + tail`, so an alarm 61-90 s old still reaches
+    // it; the state drops it at the plain `pastMs`.
+    return ms > now - pastMs
   })
 }
 
 /**
  * When the app has to stay up for something the plan does not cover: an alarm
  * set on the panel from an older plan, or Samsung's own screen refresh at a
- * minute the plan does not ride on (Frame 434062, 98e80a, c9d6101). Both hold
- * only while they are due within `hold.mostMs` of now, and the answer is the
- * latest of them plus `hold.tailMs` (90 s: when the panel's clock was set back
- * a minute comes round twice, and both occurrences have to pass); null when
- * the panel can sleep. The hold also cancels Tizen's alarms (the park): a
- * stale one would wake the panel again, and the app sets its own on the next
- * sleep.
+ * minute the plan does not ride on (Frame 434062, 98e80a, c9d6101). The hold
+ * runs to `hold.tailMs` (90 s) past the latest of them, so a minute the clock
+ * was set back has both occurrences behind it before the panel sleeps; null
+ * when the panel can sleep. The app cancels Tizen's alarms on the park the
+ * hold brings (Frame c9d6101): a stale one would wake the panel again, and the
+ * app sets its own on the next sleep.
  */
 function holdUntil(
   armed: readonly number[],
@@ -265,36 +271,35 @@ function holdUntil(
   refreshMs: number | null,
   now: number,
   t: Timings,
-): { until: number; cancelAlarms: boolean } | null {
+): number | null {
   const onPlan = new Set(plan)
   const windowEnd = now + t.hold.mostMs
-  let until: number | null = null
-  let cancelAlarms = false
-  const consider = (at: number, end: number) => {
-    if (at < now || at > end) return
-    if (until === null || at > until) until = at
-    cancelAlarms = true
-  }
   const tail = t.hold.tailMs
+  let until: number | null = null
+  const consider = (at: number) => {
+    if (at < now || at > windowEnd + tail) return
+    until = until === null ? at : Math.max(until, at)
+  }
   const old = armed.filter((ms) => !onPlan.has(ms))
-  // The old alarms that are due or ringing: hold past each one + the tail, so
-  // a duplicated minute (the clock set back) has both occurrences behind it.
+  // Each old alarm holds the panel up to `tail` past it: an alarm that rang
+  // 61-90 s ago still holds, though `hold.pastMs` alone would drop it. The
+  // armed list reaches `pastMs + tail` back, so the hold sees it; the hold
+  // itself ends at the alarm + the tail.
   for (const ms of old) {
-    if (ms < now - t.hold.pastMs || ms > windowEnd) continue
-    consider(ms + tail, windowEnd + tail)
+    if (ms > windowEnd) continue
+    consider(ms + tail)
   }
   // A duplicated minute: several old alarms within a minute or two of each
   // other, the same minute coming round again. Hold past the last of them + the
-  // tail (not only the window), so the last occurrence has passed.
-  const duplicated = duplicatedMinute(old.filter((ms) => ms >= now - t.hold.pastMs && ms <= windowEnd), tail)
-  if (duplicated !== null) consider(duplicated + tail, windowEnd + tail)
+  // tail, so the last occurrence has passed (not only the window).
+  const duplicated = duplicatedMinute(old.filter((ms) => ms <= windowEnd), tail)
+  if (duplicated !== null) consider(duplicated + tail)
   // The refresh the plan will ride on: hold past its minute + the tail.
   const refresh = nextRefresh(refreshMs, now, t)
-  if (refresh !== null && refresh > now - t.hold.pastMs && refresh <= windowEnd && !plan.some((a) => sameMinute(a, refresh))) {
-    consider(refresh + tail, windowEnd + tail)
+  if (refresh !== null && refresh <= windowEnd && !plan.some((a) => sameMinute(a, refresh))) {
+    consider(refresh + tail)
   }
-  if (until === null) return null
-  return { until, cancelAlarms }
+  return until
 }
 
 /**
