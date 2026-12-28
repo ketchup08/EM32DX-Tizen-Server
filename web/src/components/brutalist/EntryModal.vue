@@ -238,7 +238,7 @@ function asCron(on: boolean) {
         legend="Rendering overrides"
         :note="overridesNote"
         :below="[panelOptions]"
-        :below-unknown="panelId === null"
+        :below-unknown="panel === null"
       />
       <div v-if="byHand && cropSrc" ref="cropBox">
         <CropEditor v-model="area" :src="cropSrc" :screen="screen" />

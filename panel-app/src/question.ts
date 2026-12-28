@@ -12,6 +12,14 @@ import { wifiBack } from "./wifi-back.js";
 
 export type Reply = { answer: NextAnswer; why?: undefined } | { answer?: undefined; why: string };
 
+declare global {
+  interface Window {
+    /** Set by the server in front of the app code (AppPackages.appCode). */
+    FRAME_PANEL_NAME?: string
+  }
+}
+
+
 // Since when a question is on its way, all its attempts included; 0 for none.
 export let askingSince = 0;
 let latest = 0;
