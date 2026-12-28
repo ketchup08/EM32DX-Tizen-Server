@@ -42,6 +42,16 @@ export interface AppRuntime {
   wokenFor: string | null
   /** The alarm (ISO) the app was last noted to have missed. */
   missedWake: string | null
+  /**
+   * The unplanned-wake attend (Frame c9d6101's `_attend`): how many starts
+   * over MDC it has tried for the current wake, when the last was, and when
+   * the four stop (null while the schedule is running, `t` when it is used up).
+   */
+  attendTries: number
+  attendTriedAt: number | null
+  attendUntil: number | null
+  /** The sleep-time re-check (Frame's `_look_again`): when to look again after the panel is down for sure, null when none is scheduled. */
+  lookAgainAt: number | null
 }
 
 /** A runtime's data as it starts (for tests that build one by hand). */
@@ -67,6 +77,14 @@ export interface PanelRuntime extends Readonly<AppRuntime> {
   silentStartTried(t: number): void
   /** A start (or install) went out over MDC; the launcher's question right after it needs none. */
   startSent(t: number): void
+  /** An attend try of the unplanned-wake start (Frame's `_attend`): one of four, 45 s apart. */
+  attendTried(t: number): void
+  /** The app asked, or the panel went down again: the attend for the wake is over. */
+  attendOver(): void
+  /** The sleep-time re-check (Frame's `_look_again`) is scheduled for `t`. */
+  lookAgainAfter(t: number): void
+  /** The scheduled sleep-time re-check is dealt with (done or replaced). */
+  lookAgainOver(): void
   /** Looked for over MDC: the button may have woken it. */
   buttonLooked(t: number): void
   /** Installed and started because it is lost. */
@@ -97,6 +115,10 @@ class Runtime implements PanelRuntime {
   reinstallPending = false
   wokenFor: string | null = null
   missedWake: string | null = null
+  attendTries = 0
+  attendTriedAt: number | null = null
+  attendUntil: number | null = null
+  lookAgainAt: number | null = null
 
   asked(t: number): void {
     this.questionsAnswered++
@@ -107,6 +129,7 @@ class Runtime implements PanelRuntime {
     this.sleepReportedAt = null
     this.selfStart = false
     this.refreshFor = null
+    this.attendOver()
   }
 
   heard(t: number): void {
@@ -121,6 +144,7 @@ class Runtime implements PanelRuntime {
     this.sleepReportedAt = t
     this.selfStart = selfStart
     this.refreshFor = refreshFor
+    this.attendOver()  // a new sleep: the wake's attend is over
   }
 
   startTried(t: number): void {
@@ -135,6 +159,26 @@ class Runtime implements PanelRuntime {
   startSent(t: number): void {
     this.unanswered++
     this.startTriedAt = t
+  }
+
+  attendTried(t: number): void {
+    this.attendTries++
+    this.attendTriedAt = t
+    if (this.attendTries >= 4) this.attendUntil = t  // used up: the ordinary supervision takes over
+  }
+
+  attendOver(): void {
+    this.attendTries = 0
+    this.attendTriedAt = null
+    this.attendUntil = null
+  }
+
+  lookAgainAfter(t: number): void {
+    this.lookAgainAt = t
+  }
+
+  lookAgainOver(): void {
+    this.lookAgainAt = null
   }
 
   buttonLooked(t: number): void {

@@ -138,3 +138,16 @@ export function launchAlarm(wakeMs: number) {
   const set = [r.ok ? at.toTimeString().slice(0, 8) : r.error];  // a list: the server counts them
   return { ok: true, app: app.value, cleared: cleared.ok ? true : cleared.error, set: set, shift_s: Math.round(shift / 1000) };
 }
+
+// A hold parks the panel's screen refresh and must not leave Tizen's own alarm
+// on the list: the stale one (from a sleep before the clock was set back, or
+// from a plan the app has moved past) would wake the panel again by itself —
+// 2026-12-27 21:10:41, the wake the app was already up for. Frame c9d6101
+// calls launchAlarms([]) on a park; Tizen's alarms can be removed, so clear
+// them (sleep() sets the right one again before the panel goes down).
+export function cancelTizenAlarms(): { ok: boolean; error?: string } {
+  const t = tizenApis;
+  if (!t || !t.alarm) return { ok: false, error: "no tizen.alarm" };
+  const cleared = call(function () { return t.alarm!.removeAll(); });
+  return cleared.ok ? { ok: true } : { ok: false, error: cleared.error };
+}

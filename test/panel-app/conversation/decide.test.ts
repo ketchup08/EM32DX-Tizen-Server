@@ -179,6 +179,18 @@ describe('holding past an older plan (Frame 434062)', () => {
     expect(decideNext(plan({ setMs: [NOW - 30 * SEC] }), TIMINGS).action).toBe('stay')
   })
 
+  it('holds past a minute that came round twice until the last of them + 90 s, and parks 12 h out (Frame c9d6101)', () => {
+    // Four old alarms a minute or two apart: the clock was set back and the
+    // minute came round again. The hold runs past the last of them + 90 s.
+    const base = NOW - 30 * SEC
+    const setMs = [base, base + 15_200, base + 15_800, base + 20_700]
+    const holding = decideNext(plan({ setMs }), TIMINGS)
+    expect(holding).toMatchObject({ action: 'stay', parkMs: NOW + 12 * HOUR, cancelAlarms: true })
+    // 91 s after the last alarm, the hold is over and nothing else is due: sleep.
+    const later = base + 20_700 + 91 * SEC
+    expect(decideNext(facts({ now: later, nextWakeIn: 7 * HOUR, setMs }), TIMINGS)).toMatchObject({ action: 'sleep', wakeAt: NOW + 7 * HOUR })
+  })
+
   it('does not hold for the alarm the panel just woke at, whose value is early by the clock gain', () => {
     // A deep-sleep alarm is armed early and rings at the wake: its stored value
     // can be minutes ahead of now while it has already rung.

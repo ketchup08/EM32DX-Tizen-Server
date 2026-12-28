@@ -49,6 +49,19 @@ export interface Facts {
   buttonWake: boolean
   /** Up now for Samsung's daily screen refresh, not an alarm. */
   refreshWake: boolean
+  /**
+   * Up, or a wake that is no plan check is due or ringing (Samsung's refresh,
+   * an alarm of an older plan): the app should be running. Not the button, not
+   * settling, not going down — those have their own rules (Frame c9d6101:
+   * every wake that is no plan check gets the app).
+   */
+  unplannedWake: boolean
+  /** The sleep-time re-check (Frame's `_look_again`) is due: the launcher asked while the panel went down and the time has come. */
+  lookAgainDue: boolean
+  /** Starts without an answer have reached the reinstall point (frozenStarts): the frozen path owns an awake panel. */
+  frozen: boolean
+  /** The unplanned-wake attend is running (it has tried at least once) and should keep its schedule. */
+  attendRunning: boolean
   /** Just told to sleep: still going down, or restarted by the launcher as it does. */
   settling: boolean
   /** An alarm about to ring or just rung. */
@@ -70,7 +83,7 @@ export interface Facts {
   /** That alarm is the sleep's last and Tizen's own alarm starts the app (~30 s after its time). */
   selfStartCovers: boolean
   /** Whether each kind of attempt is due again. */
-  due: { start: boolean; install: boolean; buttonLook: boolean; reinstall: boolean }
+  due: { start: boolean; install: boolean; buttonLook: boolean; reinstall: boolean; attend: boolean }
 }
 
 export function observe({ state, runtime, schedulerPending, msUntilSurelyDown, startedAt, clockGain, now }: SupervisorInput, timings: Timings['supervisor']): Facts {
@@ -87,6 +100,39 @@ export function observe({ state, runtime, schedulerPending, msUntilSurelyDown, s
   const nearAlarm = alarms(state).some((a) => a - timings.strayBeforeMs <= now && now <= a + timings.strayAfterMs)
   const refreshWake = isRefreshWake(state, runtime, now, nearAlarm, clockGain, timings)
   const buttonWake = state.asleep && !(state.standby && !schedulerPending) && !refreshWake && !(settling || nearAlarm)
+  const goingDown = msUntilSurelyDown > 0
+
+  /**
+   * An alarm of an older plan, due or ringing (not one of the current sleep's,
+   * which the panel may have set early by its clock's gain): a wake that is no
+   * plan check. The window is the supervisor's stray one: it rang, or is about
+   * to ring, and the panel may have woken by it without the app.
+   */
+  const currentWakes = alarms(state)
+  const oldAlarmDue = state.setMs.some((a) => {
+    if (currentWakes.some((c) => Math.abs(c - a) <= timings.strayBeforeMs)) return false
+    return a >= now - timings.strayAfterMs && a <= now + timings.strayBeforeMs
+  })
+  const nonPlanWake = oldAlarmDue || refreshWake
+  /**
+   * The panel is up, or a wake that is no plan check is due or ringing (an
+   * old alarm, Samsung's refresh): the app should be running. Such a wake is
+   * attended even if the button is possible too — the alarm/refresh is a wake
+   * the app did not ask for. A plan check (nearAlarm), settling and going down
+   * have their own rules and are left alone (Frame c9d6101: every wake that is
+   * no plan check gets the app).
+   */
+  const unplannedWake = !nearAlarm && !settling && !goingDown && (nonPlanWake || !state.asleep)
+  /** The attend (Frame's `_attend`): the first try, or one `attendEveryMs` after the last, up to `attendTries`. */
+  const attendDue =
+    runtime.attendTries < timings.attendTries &&
+    (runtime.attendTriedAt === null || now - runtime.attendTriedAt >= timings.attendEveryMs) &&
+    (runtime.attendUntil === null || now <= runtime.attendUntil)
+  /** Starts without an answer have reached the reinstall point: the frozen path, not an attend, owns an awake panel. */
+  const frozen = runtime.unanswered >= timings.frozenStarts
+  /** The attend is running: it has tried, and keeps its 45 s schedule even if the wake has moved out of the stray window. */
+  const attendRunning = runtime.attendTries > 0
+  const lookAgainDue = runtime.lookAgainAt !== null && now >= runtime.lookAgainAt
 
   const launcherAlarm = lastAlarmAtOrBefore(state, now + timings.ringEarlyMs)
   const all = alarms(state)
@@ -105,9 +151,13 @@ export function observe({ state, runtime, schedulerPending, msUntilSurelyDown, s
     backingOff: isBackingOff(state, runtime, now, timings),
     buttonWake,
     refreshWake,
+    unplannedWake,
+    lookAgainDue,
+    frozen,
+    attendRunning,
     settling,
     nearAlarm,
-    goingDown: msUntilSurelyDown > 0,
+    goingDown,
     heardRecently: runtime.heardAt !== null && now - runtime.heardAt < timings.heardEveryMs,
     quietSinceStart: now - (runtime.heardAt ?? startedAt) >= timings.heardEveryMs,
     silentStartsLeft: runtime.silentStarts < timings.silentStarts,
@@ -120,6 +170,7 @@ export function observe({ state, runtime, schedulerPending, msUntilSurelyDown, s
       install: isDue(runtime.installTriedAt, timings.installEveryMs, now),
       buttonLook: isDue(runtime.buttonLookedAt, timings.buttonLookEveryMs, now),
       reinstall: isDue(runtime.reinstalledAt, timings.reinstallEveryMs, now),
+      attend: attendDue,
     },
   }
 }

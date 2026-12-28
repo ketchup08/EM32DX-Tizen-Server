@@ -687,7 +687,7 @@ describe('the alarms of the plan (the alarm-scheduling port)', () => {
     await panel.advance(110)
     // The refresh was moved to the park, not left at 03:00, and the app says so.
     expect(panel.device.screenRefresh).toEqual({ hour: 0, minute: 0 })
-    expect(panel.reported('parked')).toEqual([{ until: new Date(park).toString(), refresh: { ok: true, value: null } }])
+    expect(panel.reported('parked')).toEqual([{ until: new Date(park).toString(), refresh: { ok: true, value: null }, tizen: { ok: true } }])  // the park also cancels Tizen's alarms (c9d6101)
     // The plan’s alarms were set, including the spare, and it stayed up.
     expect(panel.device.alarms).toEqual([at(13), at(13) + DAY])
     expect(panel.events).not.toContain('goToSleep')

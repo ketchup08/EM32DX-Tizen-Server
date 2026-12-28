@@ -185,6 +185,88 @@ describe('the launcher asking', () => {
   })
 })
 
+describe('an unplanned wake (Frame c9d6101: every wake that is no plan check gets the app)', () => {
+  const START_COUNT = () => sent().length
+
+  it('starts the app on an old-plan alarm wake, four tries 45 s apart, then stops', async () => {
+    await setup()
+    const t0 = Date.now()
+    // Asleep in the current sleep (its wake is hours off); an older plan's alarm rang a minute ago.
+    given({
+      asleep: true,
+      standby: false,
+      charging: true,  // not on battery: the battery-saver rule must not stop the attend
+      wakes: [iso(t0 + 8 * 60 * MIN)],
+      wakeAt: iso(t0 + 8 * 60 * MIN),
+      sleptAt: iso(t0 - 10 * MIN),
+      setMs: [t0 - 60_000],
+    })
+    const tickAt = async (t: number) => { await supervisor.tick(t) }
+    await tickAt(t0)
+    expect(sent()).toEqual(START)  // the first attend, immediately
+    const baseline = sent().length
+    for (const dt of [45_000, 90_000, 135_000]) await tickAt(t0 + dt)  // tries 2-4 at 45 s apart
+    // Four tries at 45 s, then the schedule is used up.
+    expect(sent()).toHaveLength(baseline + 3 * START.length)
+    // The app still has not answered: the frozen-start reinstall takes over
+    // (not a fifth attend) — 2 commands, the install and the start.
+    await tickAt(t0 + 181_000)
+    expect(sent()).toHaveLength(baseline + 3 * START.length + 2)  // the reinstall, not a fifth attend
+  })
+
+  it('starts the app on Samsung’s screen refresh wake, the same way', async () => {
+    await setup()
+    const t0 = Date.now()
+    const day = 86_400_000 / (1 + TIMINGS.clock.gain)
+    const refreshFor = t0 + 3_600_000
+    const moment = refreshFor - day  // the refresh comes round a panel's day before the alarm it rides on
+    given({
+      asleep: true,
+      standby: false,  // deep sleep: the refresh is what wakes it
+      sleptAt: iso(moment - 10 * MIN),
+      seenAt: iso(moment - 60 * MIN),
+      wakes: [iso(t0 + 8 * 60 * MIN)],
+      wakeAt: iso(t0 + 8 * 60 * MIN),
+      setMs: [],
+      refreshMs: null,
+    })
+    // Reported the sleep long before the refresh: the panel is down for sure and not "going down" at the wake.
+    ctx.states.runtime(panel.id).sleepReported(moment - 10 * MIN, { selfStart: false, refreshFor })
+    await supervisor.tick(moment)
+    expect(sent()).toEqual(START)
+    await supervisor.tick(moment + 45_000)
+    expect(sent()).toHaveLength(START.length * 2)
+  })
+
+  it('leaves a plan check (an alarm of the current sleep) alone', async () => {
+    await setup()
+    const now = Date.now()
+    given({
+      asleep: true,
+      standby: false,
+      wakes: [iso(now - 30_000)],
+      wakeAt: iso(now - 30_000),
+      sleptAt: iso(now - 10 * MIN),
+      setMs: [now - 30_000],
+    })
+    await tick()
+    expect(sent()).toEqual([])  // the alarm rule starts it only a minute after, and the attend does not touch a plan check
+  })
+
+  it('looks again once the panel is down for sure when the launcher asked while it went down', async () => {
+    await setup()
+    const now = Date.now()
+    // The panel went down 3 min 10 s ago (so it is down for sure now), and the
+    // launcher asked 3 min 1 s ago, while it was still going down: the
+    // look-again is scheduled, and the tick now is past it with the panel down.
+    given({ asleep: true, standby: false, wakes: [iso(now + 8 * 60 * MIN)], sleptAt: iso(now - 3 * 60_000 - 10_000), setMs: [] })
+    await supervisor.launcherAsked(panel, now - 3 * 60_000 + 1_000)  // still going down then: scheduled, nothing sent
+    expect(sent()).toEqual([])
+    await supervisor.tick(now)  // down for sure and past the look-again: the panel is up, start it
+    expect(sent()).toEqual(START)
+  })
+})
+
 describe('going down', () => {
   it('sends nothing while the panel goes to sleep: no start, and Wake-on-LAN waits until it is down', async () => {
     await setup()

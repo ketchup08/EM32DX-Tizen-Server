@@ -114,6 +114,30 @@ describe('what the supervisor sees', () => {
     expect(observeAt(asleep({ standby: true, sleptAt: iso('2026-10-26T22:00') }), runtime, moment).refreshWake).toBe(false) // in the network: no refresh
   })
 
+  it('a wake that is no plan check is unplanned: a refresh, an old alarm, or the panel up without its app — not a plan check, the button, or going down', () => {
+    // Samsung's refresh, asleep in the deep sleep the clock gains through.
+    const refresh = asleep({ sleptAt: iso('2026-10-26T22:00') })
+    const refreshRuntime = { refreshFor: at('2026-10-29T03:00') }
+    const day = 86_400_000 / (1 + TIMINGS.clock.gain)
+    const moment = at('2026-10-29T03:00') - day
+    expect(observeAt(refresh, refreshRuntime, moment).unplannedWake).toBe(true)
+    // An alarm of an older plan, ringing or due: not the current sleep's.
+    const old = asleep({ wakes: [iso('2026-10-28T07:00')], setMs: [at('2026-10-28T03:00')] })
+    expect(observeAt(old, {}, at('2026-10-28T03:01')).unplannedWake).toBe(true)
+    // The panel is up without its app heard from: unplanned (the rules keep it from starting a healthy one).
+    expect(observeAt(state(), {}, at('2026-10-28T12:00')).unplannedWake).toBe(true)
+    // A plan check (an alarm of the current sleep near), the button, or going down: not.
+    expect(observeAt(asleep(), {}, at('2026-10-28T06:58')).unplannedWake).toBe(false)  // near the 07:00 alarm (a plan check)
+    expect(observeAt(asleep(), {}, at('2026-10-28T03:00')).unplannedWake).toBe(false)  // asleep, no non-plan wake due (the button's own rule)
+    expect(observeAt(asleep(), {}, at('2026-10-28T03:00'), 1000).unplannedWake).toBe(false)  // going down
+  })
+
+  it('the sleep-time re-check is due once its time comes', () => {
+    const runtime = { lookAgainAt: at('2026-10-28T03:00:01') }
+    expect(observeAt(asleep(), runtime, at('2026-10-28T03:00')).lookAgainDue).toBe(false)
+    expect(observeAt(asleep(), runtime, at('2026-10-28T03:00:02')).lookAgainDue).toBe(true)
+  })
+
   it('the launcher asks for an alarm rung or about to ring; Tizen’s own alarm starts the app after the last one', () => {
     expect(facts(asleep(), '2026-10-28T06:58')).toMatchObject({ launcherAlarm: at('2026-10-28T07:00'), selfStartCovers: false })
     expect(facts(asleep(), '2026-10-28T06:57').launcherAlarm).toBeNull()
@@ -127,10 +151,10 @@ describe('what the supervisor sees', () => {
     expect(facts(state(), '2026-10-28T12:00')).toMatchObject({ heardRecently: false, quietSinceStart: true }) // nothing heard since the server started at 00:00
     expect(facts(state(), '2026-10-28T12:00', { msUntilSurelyDown: 1000 }).goingDown).toBe(true)
     const runtime = { startTriedAt: at('2026-10-28T11:59'), installTriedAt: at('2026-10-28T11:50'), buttonLookedAt: null, reinstalledAt: at('2026-10-28T11:40') }
-    expect(facts(state(), '2026-10-28T12:00', { runtime }).due).toEqual({ start: false, install: true, buttonLook: true, reinstall: false })
+    expect(facts(state(), '2026-10-28T12:00', { runtime }).due).toEqual({ start: false, install: true, buttonLook: true, reinstall: false, attend: true })
   })
 })
 
-function observeAt(s: AppState, runtime: Partial<AppRuntime>, now: number) {
-  return observe({ state: s, runtime: { ...newRuntime(), ...runtime }, schedulerPending: false, msUntilSurelyDown: 0, startedAt: 0, clockGain: TIMINGS.clock.gain, now }, T)
+function observeAt(s: AppState, runtime: Partial<AppRuntime>, now: number, msUntilSurelyDown = 0) {
+  return observe({ state: s, runtime: { ...newRuntime(), ...runtime }, schedulerPending: false, msUntilSurelyDown, startedAt: 0, clockGain: TIMINGS.clock.gain, now }, T)
 }

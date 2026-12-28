@@ -58,6 +58,13 @@ export const TIMINGS = {
     rungAheadMs: 2 * MIN,
     /** Where a hold parks the panel's own screen refresh: 12 h out, so it never redraws after the change. */
     parkMs: 12 * HOUR,
+    /**
+     * How long past an alarm (or the refresh minute) the app stays: when the
+     * panel's clock was set back a minute comes round twice, and both
+     * occurrences have to pass before it can sleep (Frame c9d6101's
+     * REFRESH_PAST; the app holds until the duplicated minute + 90 s).
+     */
+    tailMs: 90 * SEC,
   },
   /**
    * Snapping the planned alarm onto Samsung's refresh minute when it is this
@@ -158,6 +165,14 @@ export const TIMINGS = {
     /** Around Samsung's daily screen refresh: up for it, left alone. */
     refreshBeforeMs: 2 * MIN,
     refreshAfterMs: 7 * MIN,
+    /**
+     * A wake that is no plan check (Samsung's refresh, an alarm of an older
+     * plan, the panel coming up without its app) gets the app started (Frame
+     * c9d6101's `_attend`): this many starts over MDC, this far apart, and
+     * then it stops and the ordinary supervision takes over.
+     */
+    attendTries: 4,
+    attendEveryMs: 45 * SEC,
     /** That many starts acknowledged without a question: installed afresh, at most every `reinstallEveryMs`. */
     frozenStarts: 2,
     reinstallEveryMs: 30 * MIN,

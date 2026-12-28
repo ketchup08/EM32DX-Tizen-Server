@@ -5,7 +5,7 @@ import { offlineRetryMs, offlineSleepMs } from "./decisions.js";
 import { isDue } from "./diagnostics/once.js";
 import { probe } from "./diagnostics/probe.js";
 import { note } from "./page.js";
-import { backupFor, spare } from "./panel/alarms.js";
+import { backupFor, cancelTizenAlarms, spare } from "./panel/alarms.js";
 import { ep } from "./panel/apis.js";
 import { charging, plugged, rebootPanel, refreshAt } from "./panel/power.js";
 import { cancelDraw, draw, forgetPicture, shown } from "./picture.js";
@@ -148,9 +148,16 @@ function beforeDraw(answer: NextAnswer) {
   if (!ep) return;
   if (answer.action === "stay" && answer.park_ms) {
     // Park the panel's own refresh out twelve hours (Frame 98e80a): the
-    // screen must not redraw itself after a change while we hold.
-    const parked = refreshAt(answer.park_ms);
-    report("parked", { until: new Date(answer.park_ms).toString(), refresh: parked });
+    // screen must not redraw itself after a change while we hold. And cancel
+    // Tizen's alarms (Frame c9d6101's launchAlarms([])): the stale one would
+    // wake the panel again while we hold; sleep() sets the right one before
+    // the panel goes down. Report both with the park.
+    const parked = refreshAt(answer.park_ms)
+    report("parked", {
+      until: new Date(answer.park_ms).toString(),
+      refresh: parked,
+      tizen: cancelTizenAlarms(),
+    });
   }
   if (answer.wake_ms) {
     clockRight();

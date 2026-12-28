@@ -292,4 +292,37 @@ describe('alarm-scheduling choreography, server and app together', () => {
     expect(recorded().some((a) => a.ms === now + 3 * HOUR && a.set_ms === now + 3 * HOUR && a.id)).toBe(true)
     save.mockRestore()
   })
+
+  it('(f) a park cancels the Tizen launch alarm from a Wi-Fi-off sleep and parks the refresh 12 h out (Frame c9d6101)', async () => {
+    const now = at('2026-12-21T20:00')
+    clock.set(now)
+    scheduler([imageEntry('0 20 * * *'), wakeEntry('10 20 * * *')])
+    startApp()
+    await answerArrives()
+    expect(answers[0]!.action).toBe('sleep')
+
+    // The panel still carries a Tizen launch alarm for the old 20:10, from an
+    // earlier Wi-Fi-off sleep (launchAlarm adds one). A park must clear it, or
+    // it would wake the panel again while the app holds.
+    page.device.launchAlarms.push(now + 10 * MIN)
+    expect(page.device.launchAlarms).toContain(now + 10 * MIN)
+
+    // A plan change while the app is up: the new wake is 23:00, the old 20:10
+    // is still due, so the server holds and parks.
+    scheduler([imageEntry('0 20 * * *'), wakeEntry('0 23 * * *')])
+    page.ask('poll')
+    await answerArrives()
+    const hold = last('stay')!
+    expect(hold.action).toBe('stay')
+    expect(hold.park_ms).toBeDefined()
+    expect(hold.refresh_ms).toBe(hold.park_ms)
+
+    // The park cancelled Tizen's alarms (launchAlarms([])) and parked the
+    // refresh out twelve hours, reporting both.
+    expect(page.device.launchAlarms).toEqual([])
+    expect(page.reported('parked').at(-1)).toMatchObject({
+      tizen: { ok: true },
+      until: new Date(hold.park_ms!).toString(),
+    })
+  })
 })
