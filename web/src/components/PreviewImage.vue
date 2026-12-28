@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { api, type PreviewTarget, previewUrl, type RenderOptions } from '../api'
 import { debounced, showRaw } from '../render-options'
+import { useStore } from '../store'
 
 /*
  * A picture as the server renders it with `options` (over the panel's): a
@@ -18,8 +19,11 @@ import { debounced, showRaw } from '../render-options'
 const props = defineProps<{ panelId: string | null; image: string | null; file?: File | null; options: RenderOptions; width: number; title?: string; localFiles?: boolean; portrait?: boolean }>()
 
 const target = computed<PreviewTarget>(() => (showRaw.value ? 'panel' : 'view'))
+/** The server's pipeline revision (settings): the URL carries it so a cached preview can't outlive a render. */
+const { settings } = useStore()
+const version = computed(() => settings.value?.pipelineVersion)
 // The file itself is not compared as text: a new file is a new picture at once.
-const asked = debounced(() => JSON.stringify([props.image, props.options, props.width, target.value, !!props.portrait]))
+const asked = debounced(() => JSON.stringify([props.image, props.options, props.width, target.value, !!props.portrait, version.value ?? '']))
 const file = computed(() => props.file ?? null)
 
 const src = ref<string | null>(null)
@@ -42,7 +46,7 @@ watch(
     const ask = ++count
     if (!file.value) {
       loading.value = !!image
-      return show(image ? previewUrl(props.panelId, image, options, width, to, portrait) : null)
+      return show(image ? previewUrl(props.panelId, image, options, width, to, portrait, version.value) : null)
     }
     if (props.localFiles) {
       loading.value = true

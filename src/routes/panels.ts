@@ -1,5 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi'
-import type { MiddlewareHandler } from 'hono'
+import type { Context as HonoContext, MiddlewareHandler } from 'hono'
 import type { Context } from '../lib/context.js'
 import { removePanelFiles } from '../lib/panel-app/paths.js'
 import { panelWithStatus } from '../lib/api-views.js'
@@ -21,7 +21,7 @@ import {
 } from '../lib/api-schemas.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
 import { json, oneUpload, readBody, withPictures } from './body.js'
-import { JPEG, PREVIEW_HEADERS, previewOptions, PreviewOptions, type PreviewRequest } from './preview.js'
+import { JPEG, NEW_PREVIEW_HEADERS, matchesIfNoneMatch, previewHeaders, previewOptions, PreviewOptions, type PreviewRequest } from './preview.js'
 
 const Id = z.object({ id: z.string().openapi({ param: { name: 'id', in: 'path' }, example: '3f9a1c0b2e' }) })
 const EntryId = Id.extend({ entryId: z.coerce.number().int().min(1).openapi({ param: { name: 'entryId', in: 'path' }, example: 12 }) })
@@ -250,6 +250,23 @@ export function panelsRoutes(ctx: Context) {
   /** A picture laid out as on the panel's screen (its size from its rotation), `width` pixels wide. */
   const previewOf = (panel: Panel, picture: string | Uint8Array, { options, w, target }: PreviewRequest) =>
     ctx.renders.preview(panel.id, ctx.screen.size(panel, ctx.states.get(panel.id)), picture, [panel.options, options], w, target)
+  /**
+   * A stored picture's preview, cacheable: a 304 before any work when the client
+   * already has exactly these bytes (its If-None-Match is our ETag), else the
+   * preview — 404 when the panel has no such picture. The ETag is built from the
+   * render, so it is known before rendering, and it carries the revision the URL
+   * asked for, so an old version never 304s to a newer render's bytes.
+   */
+  const storedPreview = async (c: HonoContext, panel: Panel, picture: string, request: PreviewRequest) => {
+    const size = ctx.screen.size(panel, ctx.states.get(panel.id))
+    const layers = [panel.options, request.options]
+    const etag = ctx.renders.previewEtag(panel.id, size, picture, layers, request.w, request.target, request.v)
+    const headers = previewHeaders(etag, request.v)
+    if (matchesIfNoneMatch(c.req.header('If-None-Match'), etag)) return c.body(null, 304, headers)
+    const preview = await ctx.renders.preview(panel.id, size, picture, layers, request.w, request.target)
+    if (!preview) return c.json({ error: 'No such picture', issues: [] }, 404)
+    return c.body(new Uint8Array(preview), 200, headers)
+  }
   /** The panel as it is now (after a change), with its status. */
   const fresh = (id: string) => withStatus(ctx.panels.get(id)!)
 
@@ -344,18 +361,16 @@ export function panelsRoutes(ctx: Context) {
     })
     .openapi(events, (c) => c.json(ctx.panelLog.latest(c.var.panel.id, c.req.valid('query').limit), 200))
     .openapi(previewStored, async (c) => {
-      const options = previewOptions(c.req.valid('query'))
-      if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
-      const preview = await previewOf(c.var.panel, c.req.valid('param').fileId, options)
-      if (!preview) return c.json({ error: 'No such picture', issues: [] }, 404)
-      return c.body(new Uint8Array(preview), 200, PREVIEW_HEADERS)
+      const request = previewOptions(c.req.valid('query'))
+      if ('issues' in request) return c.json({ error: 'Invalid input', issues: request.issues }, 422)
+      return storedPreview(c, c.var.panel, c.req.valid('param').fileId, request)
     })
     .openapi(previewNew, async (c) => {
       const { file, ...fields } = c.req.valid('form')
-      const options = previewOptions(fields)
-      if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
-      const preview = await previewOf(c.var.panel, new Uint8Array(await file.arrayBuffer()), options)
-      return c.body(new Uint8Array(preview!), 200, PREVIEW_HEADERS)
+      const request = previewOptions(fields)
+      if ('issues' in request) return c.json({ error: 'Invalid input', issues: request.issues }, 422)
+      const preview = await previewOf(c.var.panel, new Uint8Array(await file.arrayBuffer()), request)
+      return c.body(new Uint8Array(preview!), 200, NEW_PREVIEW_HEADERS)
     })
 
   // A picture of the panel's (or a default one) by its file name, as uploaded: for the web UI, not in the API docs.

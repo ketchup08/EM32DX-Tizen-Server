@@ -374,6 +374,63 @@ describe('/p/<id>/panel (the panel’s app)', () => {
   })
 })
 
+describe('/api/panels/{id}/preview caching', () => {
+  it('caches stored previews: a strong ETag, and a long cache only for the current version', async () => {
+    const panel = await addPanel()
+    const png = new File([Buffer.from(await sharp({ create: { width: 64, height: 36, channels: 3, background: '#3a6' } }).png().toBuffer())], 'a.png', { type: 'image/png' })
+    const form = new FormData()
+    form.append('scheduler', JSON.stringify({ standby: 'deep', entries: [{ type: 'image', cron: '0 7 * * *', upload: 0 }] }))
+    form.append('pictures', png)
+    const sent = (await (await app.request(`/api/panels/${panel.id}/scheduler`, { method: 'PUT', body: form })).json()) as { status: { schedulerImages: { fileId: string }[] } }
+    const fileId = sent.status.schedulerImages[0]!.fileId
+    const { pipelineVersion } = (await (await app.request('/api/settings')).json()) as { pipelineVersion: string }
+    const url = `/api/panels/${panel.id}/preview/${fileId}?w=200`
+    const current = `${url}&v=${pipelineVersion}`
+
+    const first = await app.request(current)
+    expect(first.status).toBe(200)
+    expect(first.headers.get('Content-Type')).toBe('image/jpeg')
+    expect(first.headers.get('Cache-Control')).toBe('private, max-age=31536000, immutable')
+    const etag = first.headers.get('ETag')
+    expect(etag).toMatch(/^".+"$/)
+    const firstBody = Buffer.from(await first.arrayBuffer())
+    expect((await sharp(firstBody).metadata()).width).toBe(200)
+
+    // The same URL with a matching If-None-Match is a 304 before any work, no body; and a plain repeat is the same bytes.
+    const revalidated = await app.request(current, { headers: { 'If-None-Match': etag! } })
+    expect(revalidated.status).toBe(304)
+    expect(await revalidated.text()).toBe('')
+    expect(revalidated.headers.get('ETag')).toBe(etag)
+    expect(Buffer.from(await (await app.request(current)).arrayBuffer())).toEqual(firstBody)
+
+    // Without the version, and with an old one, the server does not promise a year: it revalidates, and the old version is a different entry, so it cannot 304 to current bytes.
+    const noVersion = await app.request(url)
+    expect(noVersion.headers.get('Cache-Control')).toBe('private, no-cache')
+    expect(noVersion.headers.get('ETag')).not.toBe(etag)
+    expect(Buffer.from(await noVersion.arrayBuffer())).toEqual(firstBody)
+    const oldVersion = await app.request(`${url}&v=0`)
+    expect(oldVersion.headers.get('Cache-Control')).toBe('private, no-cache')
+    expect(oldVersion.headers.get('ETag')).not.toBe(etag)
+    expect(Buffer.from(await oldVersion.arrayBuffer())).toEqual(firstBody)
+
+    // A different width is a different entry.
+    const wider = await app.request(`/api/panels/${panel.id}/preview/${fileId}?w=320&v=${pipelineVersion}`)
+    expect(wider.headers.get('ETag')).not.toBe(etag)
+    expect((await sharp(Buffer.from(await wider.arrayBuffer())).metadata()).width).toBe(320)
+
+    // A picture the panel does not have is a 404, never a 304 on someone else's ETag.
+    expect((await app.request(`/api/panels/${panel.id}/preview/0123456789abcdef?w=200&v=${pipelineVersion}`, { headers: { 'If-None-Match': etag! } })).status).toBe(404)
+
+    // An upload preview has no URL to cache.
+    const postForm = new FormData()
+    postForm.append('file', png)
+    postForm.append('w', '64')
+    const posted = await app.request(`/api/panels/${panel.id}/preview`, { method: 'POST', body: postForm })
+    expect(posted.status).toBe(200)
+    expect(posted.headers.get('Cache-Control')).toBe('private, no-store')
+  })
+})
+
 describe('the API docs', () => {
   it('describe the previews, their options and their JPEG answer', async () => {
     const doc = (await (await app.request('/openapi.json')).json()) as { paths: Record<string, Record<string, any>> }

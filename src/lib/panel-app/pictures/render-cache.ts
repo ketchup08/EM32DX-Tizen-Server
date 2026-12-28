@@ -18,6 +18,13 @@ import { renderName, type RenderSpec, type RenderSpecs, type ScreenSize, valuesO
 
 /** The widest preview the web UI asks for. */
 const MAX_PREVIEW_WIDTH = 1280
+/** The narrowest preview the server makes: below it, the request is raised rather than refused (the route's own schema stops at 16). */
+const MIN_PREVIEW_WIDTH = 16
+
+/** The width a preview is made at: its request, inside the range the server allows. */
+function previewWidth(width: number): number {
+  return Math.max(MIN_PREVIEW_WIDTH, Math.min(MAX_PREVIEW_WIDTH, Math.round(width)))
+}
 
 export class RenderCache {
   constructor(
@@ -59,8 +66,30 @@ export class RenderCache {
       full = await render(picture, target, size, valuesOf({ fileId: '', size, layers }, target))
     }
     if (!full) return null
-    const w = Math.max(16, Math.min(MAX_PREVIEW_WIDTH, Math.round(width)))
+    const w = previewWidth(width)
     return sharp(full).resize({ width: w }).jpeg({ quality: 85 }).toBuffer()
+  }
+
+  /**
+   * The strong ETag of a preview: the render's name — which carries the pipeline
+   * revision, the target and the values that target reads, so a new pipeline or
+   * options is a new name — the width it is made at, and the version the URL
+   * asked for, so a stale version is a different entry and never 304s to the
+   * bytes of a newer render. Null when the panel (or the playlists, for null)
+   * has no such picture: nothing to cache.
+   */
+  previewEtag(
+    panelId: string | null,
+    size: ScreenSize,
+    picture: string,
+    layers: RenderOptions[],
+    width: number,
+    target: Target,
+    version: string | null,
+  ): string | null {
+    if (!this.pictures.has(panelId, picture)) return null
+    const spec: RenderSpec = { fileId: picture, size, layers }
+    return `"${renderName(spec, target)}-${previewWidth(width)}-${version ?? 'none'}"`
   }
 
   /** The files of a render, for both targets: the panel's copy and the view. */

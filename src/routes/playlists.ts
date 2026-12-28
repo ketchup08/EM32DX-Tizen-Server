@@ -1,3 +1,4 @@
+import type { Context as HonoContext } from 'hono'
 import { createRoute, z } from '@hono/zod-openapi'
 import type { Context } from '../lib/context.js'
 import { playlistEntryView, playlistView, playlistViews } from '../lib/api-views.js'
@@ -9,10 +10,10 @@ import {
   PlaylistSchema as Playlist,
 } from '../lib/api-schemas.js'
 import { ORIENTATIONS } from '../lib/panel-app/playlist/model.js'
-import { SCREEN } from '../lib/panel-app/pictures/render-specs.js'
+import { SCREEN, type ScreenSize } from '../lib/panel-app/pictures/render-specs.js'
 import { createRouter, ErrorSchema } from '../lib/router.js'
 import { json, oneUpload, readBody, withPictures } from './body.js'
-import { JPEG, PREVIEW_HEADERS, previewOptions, PreviewOptions, type PreviewRequest } from './preview.js'
+import { JPEG, NEW_PREVIEW_HEADERS, matchesIfNoneMatch, previewHeaders, previewOptions, PreviewOptions, type PreviewRequest } from './preview.js'
 
 /* The playlists, shared by all panels. Where a panel is in them is in its status, and moved below /api/panels/{id}/playlists. */
 
@@ -157,6 +158,16 @@ const previewNew = createRoute({
 export function playlistsRoutes(ctx: Context) {
   const previewOf = (picture: string | Uint8Array, orientation: keyof typeof SCREEN, { options, w, target }: PreviewRequest) =>
     ctx.renders.preview(null, SCREEN[orientation], picture, [options], w, target)
+  /** A playlist picture's preview, cacheable like a panel's: a 304 before any work when the client has these bytes, else the preview (404 when there is none). */
+  const storedPreview = async (c: HonoContext, picture: string, request: PreviewRequest, size: ScreenSize) => {
+    const layers = [request.options]
+    const etag = ctx.renders.previewEtag(null, size, picture, layers, request.w, request.target, request.v)
+    const headers = previewHeaders(etag, request.v)
+    if (matchesIfNoneMatch(c.req.header('If-None-Match'), etag)) return c.body(null, 304, headers)
+    const preview = await ctx.renders.preview(null, size, picture, layers, request.w, request.target)
+    if (!preview) return c.json({ error: 'No such picture', issues: [] }, 404)
+    return c.body(new Uint8Array(preview), 200, headers)
+  }
 
   const routes = createRouter()
 
@@ -200,18 +211,16 @@ export function playlistsRoutes(ctx: Context) {
     })
     .openapi(previewStored, async (c) => {
       const { orientation, ...fields } = c.req.valid('query')
-      const options = previewOptions(fields)
-      if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
-      const preview = await previewOf(c.req.valid('param').fileId, orientation, options)
-      if (!preview) return c.json({ error: 'No such picture', issues: [] }, 404)
-      return c.body(new Uint8Array(preview), 200, PREVIEW_HEADERS)
+      const request = previewOptions(fields)
+      if ('issues' in request) return c.json({ error: 'Invalid input', issues: request.issues }, 422)
+      return storedPreview(c, c.req.valid('param').fileId, request, SCREEN[orientation])
     })
     .openapi(previewNew, async (c) => {
       const { file, orientation, ...fields } = c.req.valid('form')
-      const options = previewOptions(fields)
-      if ('issues' in options) return c.json({ error: 'Invalid input', issues: options.issues }, 422)
-      const preview = await previewOf(new Uint8Array(await file.arrayBuffer()), orientation, options)
-      return c.body(new Uint8Array(preview!), 200, PREVIEW_HEADERS)
+      const request = previewOptions(fields)
+      if ('issues' in request) return c.json({ error: 'Invalid input', issues: request.issues }, 422)
+      const preview = await previewOf(new Uint8Array(await file.arrayBuffer()), orientation, request)
+      return c.body(new Uint8Array(preview!), 200, NEW_PREVIEW_HEADERS)
     })
 
   // A playlist's picture by its file id, as uploaded: for the web UI's crop by hand, not in the API docs.

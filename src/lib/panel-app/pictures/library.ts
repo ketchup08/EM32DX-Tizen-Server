@@ -78,6 +78,17 @@ export class PictureLibrary {
   }
 
   /**
+   * Whether the panel (or the playlists, for null) has a picture by its file id,
+   * without reading it: what a preview's ETag may be promised for. The same
+   * lookup `original` makes, only the bytes are left out.
+   */
+  has(owner: string | null, fileId: string): boolean {
+    if (Object.values(DEFAULTS).some((d) => d.info.fileId === fileId)) return true
+    const holder = owner ?? this.repo.holderOf(fileId)
+    return (holder !== null && this.repo.get(holder, fileId) !== null) || this.playlists.get(fileId) !== null
+  }
+
+  /**
    * A picture as uploaded, by its file id, with its type: the panel's, a
    * playlist's or a default one. For the playlists (null) also a panel's,
    * whichever has it: a playlist's url picture is stored with the panels that

@@ -29,7 +29,7 @@ export interface ScreenSize {
 export const SCREEN = { landscape: { width: 2560, height: 1440 }, portrait: { width: 1440, height: 2560 } }
 
 /** Bumped when a task draws differently with the same values: every name changes, so every panel draws its picture again. */
-const PIPELINE_REVISION = 2
+export const PIPELINE_REVISION = 2
 
 /** One render: a picture on a screen size, and the layers of values it is rendered with (the panel's, the entry's). */
 export interface RenderSpec {

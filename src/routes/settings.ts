@@ -1,3 +1,4 @@
+import { PIPELINE_REVISION } from '../lib/panel-app/pictures/render-specs.js'
 import { createRoute } from '@hono/zod-openapi'
 import { SettingsSchema } from '../lib/api-schemas.js'
 import type { Context } from '../lib/context.js'
@@ -12,5 +13,5 @@ const getSettings = createRoute({
 })
 
 export function settingsRoutes(ctx: Context) {
-  return createRouter().openapi(getSettings, (c) => c.json({ publicUrl: ctx.settings.publicUrl }, 200))
+  return createRouter().openapi(getSettings, (c) => c.json({ publicUrl: ctx.settings.publicUrl, pipelineVersion: String(PIPELINE_REVISION) }, 200))
 }

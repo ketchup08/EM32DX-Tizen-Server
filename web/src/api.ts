@@ -183,9 +183,16 @@ const picturesOf = (panelId: string | null) => (panelId === null ? '/api/playlis
  * A stored picture (or a default one) as the screen shows it with `options`
  * (over the panel's), `width` pixels wide. For no panel in particular (null):
  * a playlist's, on a screen of `portrait` (a panel's own is known).
+ * `version` is the server's pipeline version (settings): the URL carries it, so
+ * a cached preview can't outlive a render — a URL without it, or with an old
+ * one, the server answers without a long cache.
  */
-export function previewUrl(panelId: string | null, fileId: string, options: RenderOptions, width: number, target: PreviewTarget = 'view', portrait = false): string {
-  const query = { ...previewQuery(options, width, target), ...(panelId === null && portrait ? { orientation: 'portrait' } : {}) }
+export function previewUrl(panelId: string | null, fileId: string, options: RenderOptions, width: number, target: PreviewTarget = 'view', portrait = false, version?: string): string {
+  const query = {
+    ...previewQuery(options, width, target),
+    ...(version ? { v: version } : {}),
+    ...(panelId === null && portrait ? { orientation: 'portrait' } : {}),
+  }
   return `${picturesOf(panelId)}/preview/${fileId}?${new URLSearchParams(query)}`
 }
 

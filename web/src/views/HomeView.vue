@@ -94,7 +94,7 @@ function image(p: PanelWithStatus): string | undefined {
   const showing = p.status.showing
   if (showing.from === 'default') return undefined
   // About twice the size the card shows it at, for sharp high-DPI screens.
-  return previewUrl(p.panel.id, showing.image.fileId, layered(p.panel.options, showing.options), isPortrait(p) ? 360 : 640)
+  return previewUrl(p.panel.id, showing.image.fileId, layered(p.panel.options, showing.options), isPortrait(p) ? 360 : 640, 'view', false, settings.value?.pipelineVersion)
 }
 
 function nextWhat(p: PanelWithStatus): string {

@@ -291,6 +291,8 @@ export const SettingsSchema = z
       .string()
       .nullable()
       .openapi({ description: 'PUBLIC_URL: the address panels reach this server at (null when unset)', example: 'http://192.168.1.10:37291' }),
+    /** The pipeline revision the server renders with (the preview URLs carry it, so a cache can be versioned). */
+    pipelineVersion: z.string().openapi({ description: 'The pipeline revision previews are rendered with; preview URLs carry it in `v`', example: '2' }),
   })
   .openapi('Settings')
 

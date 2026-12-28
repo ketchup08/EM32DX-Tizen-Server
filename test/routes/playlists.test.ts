@@ -163,4 +163,47 @@ describe('/api/playlists', () => {
     expect((await app.request('/api/playlists/preview/0000000000000000')).status).toBe(404)
     expect((await app.request(`/api/playlists/originals/${entry.picture}`)).headers.get('Content-Type')).toBe('image/png')
   })
+
+  it('caches stored previews: a strong ETag, and a long cache only for the current version', async () => {
+    const { id } = await create('Kitchen')
+    const entry = await read<{ picture: string }>(multipart('POST', `/api/playlists/${id}/entries`, 'entry', { type: 'image' }, await png()))
+    const { pipelineVersion } = (await (await app.request('/api/settings')).json()) as { pipelineVersion: string }
+    const url = `/api/playlists/preview/${entry.picture}?w=200`
+    const current = `${url}&v=${pipelineVersion}`
+
+    const first = await app.request(current)
+    expect(first.status).toBe(200)
+    expect(first.headers.get('Content-Type')).toBe('image/jpeg')
+    expect(first.headers.get('Cache-Control')).toBe('private, max-age=31536000, immutable')
+    const etag = first.headers.get('ETag')
+    expect(etag).toMatch(/^".+"$/)
+    const firstBody = Buffer.from(await first.arrayBuffer())
+
+    // The same URL with a matching If-None-Match is a 304 before any work, no body.
+    const revalidated = await app.request(current, { headers: { 'If-None-Match': etag! } })
+    expect(revalidated.status).toBe(304)
+    expect(await revalidated.text()).toBe('')
+    expect(revalidated.headers.get('ETag')).toBe(etag)
+
+    // Without the version, and with an old one, the server does not promise a year: it revalidates, and the old version is a different entry, so it cannot 304 to current bytes.
+    for (const stale of [url, `${url}&v=0`]) {
+      const res = await app.request(stale)
+      expect(res.headers.get('Cache-Control')).toBe('private, no-cache')
+      expect(res.headers.get('ETag')).not.toBe(etag)
+      expect(Buffer.from(await res.arrayBuffer())).toEqual(firstBody)
+    }
+
+    // A different width is a different entry.
+    const wider = await app.request(`/api/playlists/preview/${entry.picture}?w=320&v=${pipelineVersion}`)
+    expect(wider.headers.get('ETag')).not.toBe(etag)
+    expect((await sharp(Buffer.from(await wider.arrayBuffer())).metadata()).width).toBe(320)
+
+    // An upload preview has no URL to cache.
+    const form = new FormData()
+    form.append('file', await png())
+    form.append('w', '64')
+    const posted = await app.request('/api/playlists/preview', { method: 'POST', body: form })
+    expect(posted.status).toBe(200)
+    expect(posted.headers.get('Cache-Control')).toBe('private, no-store')
+  })
 })
