@@ -25,6 +25,23 @@ export interface NextAnswer {
   wake_ms?: number
   /** `stay`: the other alarms set should the panel sleep by itself. */
   wakes_ms: number[]
+  /**
+   * The server's exact change after the next, should it know one (an economy
+   * mode's next wake; Tizen has none, so it never sends it): the app's own
+   * next-day spare for that change gives way to it.
+   */
+  backup_ms?: number | null
+  /**
+   * `stay`: where the panel's own screen refresh is parked — 12 h out (Frame
+   * 98e80a) — so it never redraws after the change. Null on any other answer.
+   */
+  park_ms?: number | null
+  /**
+   * Where Samsung's screen refresh is set: `sleep` the alarm it rides on (the
+   * last one, snapped to the refresh minute when within a minute of it),
+   * `stay` the parked refresh. Null when the answer does not move it.
+   */
+  refresh_ms?: number | null
   standby: 'ON' | 'OFF'
   /** app.js on the server: a different one is loaded at once. */
   code: string
@@ -52,18 +69,25 @@ export function toWire(next: Decision, picture: AnswerPicture, { code, pollS }: 
     redraw: picture.redraw,
     file_id: picture.fileId,
     image: picture.url,
+    park_ms: null,
+    refresh_ms: null,
   }
   switch (next.action) {
     case 'stay': {
       const [first, ...more] = next.alarms
-      return first === undefined ? answer : { ...answer, wake_ms: first, wakes_ms: more }
+      // A hold parks the panel's own refresh 12 h out with the stay (Frame
+      // 98e80a); a stay that is not a hold (the charger) moves nothing.
+      const park = next.parkMs ?? null
+      return first === undefined ? answer : { ...answer, wake_ms: first, wakes_ms: more, park_ms: park, refresh_ms: park }
     }
     case 'wait':
       return { ...answer, wait_s: next.waitS }
     case 'reboot':
       return answer
     case 'sleep':
-      return { ...answer, wait_s: 0, wake_at: toIso(next.wakeAt), wake_ms: next.alarm, standby: next.standby ? 'ON' : 'OFF' }
+      // The refresh rides on the last alarm, which is the one snapped onto
+      // Samsung's refresh minute when the two are within a minute (98e80a).
+      return { ...answer, wait_s: 0, wake_at: toIso(next.wakeAt), wake_ms: next.alarm, standby: next.standby ? 'ON' : 'OFF', refresh_ms: next.alarm }
     default:
       return next satisfies never
   }

@@ -30,6 +30,8 @@ function state(change: Partial<AppState> = {}): AppState {
     installedAt: iso('2026-10-27T12:00'),
     standby: true,
     wakes: [],
+    setMs: [],
+    refreshMs: null,
     scheduler: null,
     clockGain: null,
     clockSetAt: null,

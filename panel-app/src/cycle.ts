@@ -5,9 +5,9 @@ import { offlineRetryMs, offlineSleepMs } from "./decisions.js";
 import { isDue } from "./diagnostics/once.js";
 import { probe } from "./diagnostics/probe.js";
 import { note } from "./page.js";
-import { spare } from "./panel/alarms.js";
+import { backupFor, spare } from "./panel/alarms.js";
 import { ep } from "./panel/apis.js";
-import { charging, plugged, rebootPanel } from "./panel/power.js";
+import { charging, plugged, rebootPanel, refreshAt } from "./panel/power.js";
 import { cancelDraw, draw, forgetPicture, shown } from "./picture.js";
 import { askingSince, question } from "./question.js";
 import { displaying, displayStartedAt, stopDisplay } from "./refresh.js";
@@ -92,7 +92,8 @@ async function cycle(first: HelloReason, gapMs: number, signal: AbortSignal) {
       reason = "poll";
       continue;
     }
-    if (answer.action === "stay") onStay(answer);
+    if (answer.action === "stay" || answer.action === "sleep") beforeDraw(answer);
+    maybeProbe(answer);
     // Started over MDC by the server: the launcher's install screen drew
     // over the picture this page remembers (2026-11-04, white after an
     // update of the server).
@@ -102,7 +103,7 @@ async function cycle(first: HelloReason, gapMs: number, signal: AbortSignal) {
     if (answer.action === "sleep") {
       waits = 0;
       await delay(2000, signal);
-      reason = await sleep({ wakeMs: answer.wake_ms, standby: answer.standby, why: "plan", answeredAt: answeredAt }, signal);
+      reason = await sleep({ wakeMs: answer.wake_ms, standby: answer.standby, why: "plan", answeredAt: answeredAt, backupMs: backupFor(answer) }, signal);
       continue;
     }
     waits = answer.action === "wait" ? waits + 1 : 0;
@@ -129,16 +130,38 @@ function reloadFor(code: string): boolean {
   return true;
 }
 
-function onStay(answer: NextAnswer) {
-  // On the charger: spare alarms, so that unplugged (it sleeps at once,
-  // without the Wi-Fi) the frame wakes by itself.
-  if (ep && answer.wake_ms) {
-    clockRight();
-    const set = spare([answer.wake_ms].concat(answer.wakes_ms || []));
-    if (set.length) report("alarm", { spare: set });
+// The answer's alarms, before the draw. On the charger: spare alarms, so
+// that unplugged (it sleeps at once, without the Wi-Fi) the frame wakes by
+// itself (panel_app.py). On battery the plan's, while it stays up past an
+// old one still to ring. Up past an old alarm: Samsung's refresh out of
+// the way first. Its old minute comes round again once spare() sets the
+// clock right, and drew the screen once more (2026-12-26 21:08). sleep()
+// puts it back. To sleep once the picture is drawn, minutes from now: the
+// alarms at once. A wake drops the panel's alarms, and the panel can go
+// down before sleep() sets them: started again 6-7 min after it had gone
+// to sleep (tvctx-manager, 2026-12-20 21:09 and 2026-12-24 21:10), it
+// went down without a word, and on 2026-12-21 nothing rang at 21:00.
+// sleep() sets them again by the plan as it is then; two alarms seconds
+// apart are one wake. The spare for the change after the next goes with
+// them, before the draw.
+function beforeDraw(answer: NextAnswer) {
+  if (!ep) return;
+  if (answer.action === "stay" && answer.park_ms) {
+    // Park the panel's own refresh out twelve hours (Frame 98e80a): the
+    // screen must not redraw itself after a change while we hold.
+    const parked = refreshAt(answer.park_ms);
+    report("parked", { until: new Date(answer.park_ms).toString(), refresh: parked });
   }
-  // The probe only on the charger, by what the panel says itself.
-  if (charging() && isDue("probed")) setTimeout(probe, 5000);
+  if (answer.wake_ms) {
+    clockRight();
+    const { set, readback } = spare([answer.wake_ms].concat(answer.wakes_ms || [], backupFor(answer) || []));
+    if (set.length) report("alarm", { spare: set, readback: readback });
+  }
+}
+
+// The probe only on the charger, by what the panel says itself.
+function maybeProbe(answer: NextAnswer) {
+  if (answer.action === "stay" && charging() && isDue("probed")) setTimeout(probe, 5000);
 }
 
 // No server: sleep and try again later, a bit later each time. On the
