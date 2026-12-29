@@ -57,6 +57,15 @@ export const panelState = sqliteTable('panel_state', {
   /** Every alarm set for the current sleep. */
   wakes: text('wakes', { mode: 'json' }).$type<string[]>().notNull().default(sql`'[]'`),
   /**
+   * The alarms set on the panel and still to ring (ms, the server's clock):
+   * this plan's plus older plans' the app did not cancel. The next answer
+   * holds the app up past one that is due and the plan no longer has (Frame
+   * 434062), so it is kept with the state and pruned as its alarms ring.
+   */
+  setMs: text('set_ms', { mode: 'json' }).$type<number[]>().notNull().default(sql`'[]'`),
+  /** Where Samsung's screen refresh is set (ms), from the last sleep plan; null when there is none. */
+  refreshMs: integer('refresh_ms'),
+  /**
    * The scheduler the panel follows: a copy of its configured one, taken
    * whenever the app asks. A change made while the panel sleeps (out of reach
    * with the Wi-Fi off) only reaches it at its next wake.

@@ -121,10 +121,15 @@ export class AppConversation {
         downloading: this.p.urls.downloading(panel.id),
         reboot: { for: asked.rebootFor, tries: asked.rebootTries, at: asked.rebootAt === null ? null : Date.parse(asked.rebootAt) },
         clock: { gain: asked.clockGain, setAt: asked.clockSetAt === null ? null : Date.parse(asked.clockSetAt) },
+        // What the panel has set (and Samsung's refresh), from the committed state: the next answer holds past an alarm from an older plan.
+        setMs: asked.setMs,
+        refreshMs: asked.refreshMs,
+        lastWakeAt: asked.wakeAt === null ? null : Date.parse(asked.wakeAt),
+        woken: isFreshWake(hello.reason),
       },
       timings,
     )
-    this.commit(panel.id, withDecision({ ...asked, scheduler }, decision, now), ended, take)
+    this.commit(panel.id, withDecision({ ...asked, scheduler }, decision, now, timings, asked.wakeAt === null ? null : Date.parse(asked.wakeAt), isFreshWake(hello.reason)), ended, take)
     if (decision.action === 'reboot') log(panel.id, `app ${hello.build} reboots the panel to install ${decision.version}`)
     if (decision.action === 'sleep') events.emit({ type: 'panelModeChanged', panelId: panel.id, at: now, mode: decision.standby ? 'standby' : 'deep', onBattery })
     // What the web UI shows: wake → app → download → shown, or install/reboot/sleep.

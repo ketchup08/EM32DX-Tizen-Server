@@ -126,6 +126,18 @@ export class Supervisor {
 
   /** Frame's launcher_up: the first of LAUNCHER_RULES that holds. */
   private async launcherUp(panel: Panel, now: number): Promise<void> {
+    const runtime = this.app.states.runtime(panel.id)
+    const down = this.app.states.msUntilSurelyDown(panel.id, now)
+    // Frame's `_look_again`: the launcher asked while the panel goes down. It
+    // does at some goToSleep(), and so does a panel woken again at once; look
+    // again once it is down for sure, and start it if it is up and no alarm of
+    // its plan is due (2026-12-20 21:04:59, 100 s after its sleep).
+    if (down > 0 && this.app.states.get(panel.id).asleep) {
+      runtime.lookAgainAfter(now + down + 1000)
+      this.log(panel.id, `the launcher asked while the panel goes down: looking again in ${Math.ceil((down + 1000) / 1000)} s`)
+      return
+    }
+    runtime.lookAgainOver()
     const f = this.facts(panel, now)
     await this.act(panel, decide(LAUNCHER_RULES, f), f)
   }
@@ -176,6 +188,36 @@ export class Supervisor {
       runtime.buttonLooked(f.now)
       await this.startApp(panel, { quiet: true, why: 'woke by the button' })
     },
+    startForUnplannedWake: async (panel, f) => {
+      const runtime = this.app.states.runtime(panel.id)
+      runtime.attendTried(f.now)
+      await this.startApp(panel, {
+        quiet: true,
+        why: 'the panel woke with no alarm of its plan due',
+        // The attend is four tries 45 s apart; it does not reinstall here (the
+        // lost/install rules do that when the app stays down).
+        reinstall: false,
+      })
+    },
+    lookAgain: async (panel, f) => {
+      const runtime = this.app.states.runtime(panel.id)
+      runtime.lookAgainOver()
+      const state = this.app.states.get(panel.id)
+      // Frame's `_look_again`: the panel is up and went down for sure; a panel
+      // that slept with the Wi-Fi off and is up with no alarm of its plan due
+      // gets its app (2026-12-20 21:04:59: woken again as it was going down).
+      // Otherwise the launcher's rules decide (an alarm, the button, a refresh).
+      if (state.asleep && !state.standby && !f.nearAlarm) {
+        runtime.attendTried(f.now)
+        await this.startApp(panel, {
+          quiet: true,
+          why: 'the panel is up after its sleep with no alarm of its plan due',
+          reinstall: false,
+        })
+        return
+      }
+      await this.launcherUp(panel, f.now)
+    },
     startUp: async (panel, f) => {
       this.app.states.runtime(panel.id).startTried(f.now)
       await this.startApp(panel, { why: 'did not run although the panel is up' })
@@ -190,9 +232,9 @@ export class Supervisor {
    * it afresh instead. `quiet`: a panel that does not answer is no news.
    * Whether the panel answered.
    */
-  private async startApp(panel: Panel, { quiet = false, why = 'was silent' } = {}): Promise<boolean> {
+  private async startApp(panel: Panel, { quiet = false, why = 'was silent', reinstall = true } = {}): Promise<boolean> {
     const runtime = this.app.states.runtime(panel.id)
-    const frozen = runtime.unanswered >= this.timings.frozenStarts && isDue(runtime.reinstalledAt, this.timings.reinstallEveryMs, this.app.clock.now())
+    const frozen = reinstall && runtime.unanswered >= this.timings.frozenStarts && isDue(runtime.reinstalledAt, this.timings.reinstallEveryMs, this.app.clock.now())
     if (frozen && (await this.reinstall(panel))) return true
     const questionsAnswered = runtime.questionsAnswered
     const { device } = this.app

@@ -73,7 +73,7 @@ export type KnownReport = z.output<typeof KnownSchema>
 export type KnownEvent = KnownReport['event']
 export type ReportOf<E extends KnownEvent> = Extract<KnownReport, { event: E }>
 /** The events that are only logged. */
-export type LogEvent = 'alarm' | 'auto-sleep' | 'battery' | 'error' | 'launch' | 'probe' | 'standby' | 'visibility' | 'wifi'
+export type LogEvent = 'alarm' | 'auto-sleep' | 'battery' | 'error' | 'launch' | 'parked' | 'probe' | 'standby' | 'visibility' | 'wifi'
 const KNOWN_EVENTS: readonly string[] = KnownSchema.options.map((o) => o.shape.event.value)
 
 /** The "next" button was pressed, as the app tells it (keys.ts): it asks again right after this report. */

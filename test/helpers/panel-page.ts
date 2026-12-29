@@ -1,7 +1,7 @@
 import { type Context as VmContext, createContext, runInContext } from 'node:vm'
 import appJs from '../../panel-app/app.ts?script'
 import type { Decision } from '../../src/lib/panel-app/conversation/decide.js'
-import { toWire } from '../../src/lib/panel-app/protocol/answer.js'
+import { toWire, type NextAnswer } from '../../src/lib/panel-app/protocol/answer.js'
 import { type Hello, HelloSchema } from '../../src/lib/panel-app/protocol/hello.js'
 import { parseReport, type Report } from '../../src/lib/panel-app/protocol/report.js'
 import { FakeClock } from './fake-clock.js'
@@ -28,7 +28,7 @@ const TOLD = ['shown', 'displayed', 'sleep', 'reboot', 'error', 'key', 'clock']
 export type Answer = Decision & { picture: string; redraw?: boolean }
 
 export interface PanelPageOptions {
-  answer: (hello: Hello) => Answer
+  answer?: (hello: Hello) => Answer
   charger?: boolean
   /** What the panel reads as its battery level (80). */
   battery?: unknown
@@ -36,6 +36,16 @@ export interface PanelPageOptions {
   apis?: boolean
   /** How long a picture takes to download. */
   downloadMs?: number
+  /** The panel's clock, shared with the server in choreography.test.ts: it moves as the test says. */
+  clock?: FakeClock
+  /** The panel itself, to share between loads of the page (the app dies, the panel does not). */
+  device?: Device
+  /** The app's storage, to share or replace between loads of the page. */
+  storage?: Map<string, string>
+  /** The code the page runs, when it is the server's (the wire's answers say it). */
+  pageCode?: string
+  /** Answers /panel/next straight from the server's own conversation (choreography.test.ts), instead of `answer`. */
+  wire?: (hello: Hello) => NextAnswer
 }
 
 /** A time as webapis.timer and webapis.epaper take it. */
@@ -68,6 +78,10 @@ class Device {
   screenRefresh = { hour: 3, minute: 0 }
   /** The alarms set and still to come (ms, by the panel's clock). A wake drops them. */
   alarms: number[] = []
+  /** The alarms by the id their set gave (ms, by the panel's clock): what a read-back finds. A wake drops them. */
+  alarmById = new Map<number, number>()
+  /** The ids the panel does not remember, however often they are set (a lost set): the read-back says null. */
+  unknownAlarms = new Set<number>()
   /** How many were ever set. */
   alarmsSet = 0
   /** Tizen's alarms, which start the app (ms). */
@@ -89,12 +103,14 @@ interface Page {
   alive: boolean
   context: VmContext
   keyListeners: ((e: object) => void)[]
+  /** What the app sets FrameApp on (app.ts): its ask, for a question outside the cycle's rhythm. */
+  window?: { FrameApp?: { ask: (reason: Hello['reason']) => void } }
 }
 
 export class PanelPage {
-  readonly clock = new FakeClock(NOON)
-  readonly device = new Device()
-  readonly storage = new Map<string, string>()
+  readonly clock: FakeClock
+  readonly device: Device
+  readonly storage: Map<string, string>
   /** What happened, in order: questions, downloads, calls that matter, and the reports in TOLD. */
   readonly events: string[] = []
   /** Every question that was sent, as the server reads it. */
@@ -105,6 +121,8 @@ export class PanelPage {
   /** `unreachable`: requests fail at once; `silent`: they time out. */
   server: 'up' | 'unreachable' | 'silent' = 'up'
   answer: PanelPageOptions['answer']
+  /** Answers /panel/next from the server's own conversation, instead of `answer`. */
+  wire: PanelPageOptions['wire']
   downloadMs: number
   /** The code the server says it has, and the one a load of the page gets. */
   serverCode = 'code-1'
@@ -129,8 +147,13 @@ export class PanelPage {
   private held: (() => void)[] = []
 
   constructor(private readonly options: PanelPageOptions) {
+    this.clock = options.clock ?? new FakeClock(NOON)
+    this.device = options.device ?? new Device()
+    this.storage = options.storage ?? new Map()
     this.answer = options.answer
+    this.wire = options.wire
     this.downloadMs = options.downloadMs ?? 5_000
+    if (options.pageCode) this.pageCode = options.pageCode
     this.device.charger = options.charger ?? false
     if (options.battery !== undefined) this.device.battery = options.battery
     this.load()
@@ -185,10 +208,23 @@ export class PanelPage {
     runInContext(appJs, this.page.context)
   }
 
+  /** The app's own ask (window.FrameApp.ask): a question outside the cycle's rhythm. */
+  ask(reason: Hello['reason']): void {
+    const frame = this.page.window?.FrameApp
+    if (!frame) throw new Error('the page has no FrameApp')
+    frame.ask(reason)
+  }
+
+  /** The app is gone (a crash, the panel dropped it): its timers never run again. */
+  close(): void {
+    this.page.alive = false
+  }
+
   private up(byAlarm: boolean): void {
     this.asleep = false
     this.device.byAlarm = byAlarm
     this.device.alarms = []
+    this.device.alarmById = new Map()
   }
 
   /** Runs `fn` in `ms`, for `page`: not once it is gone, and at the wake when the panel sleeps by then. */
@@ -295,6 +331,7 @@ export class PanelPage {
       },
       ...(this.options.apis === false ? {} : { webapis: this.webapis(page), tizen: this.tizen() }),
     })
+    page.window = window as unknown as Page['window']
     runInContext(appJs, page.context)
   }
 
@@ -382,7 +419,12 @@ export class PanelPage {
         if (panel.server === 'silent') return end('ontimeout', this.timeout)
 
         if (asks) {
-          const { picture, redraw = false, ...decision } = panel.answer(panel.hellos.at(-1)!)
+          const hello = panel.hellos.at(-1)!
+          if (panel.wire) {
+            this.responseText = JSON.stringify(panel.wire(hello))
+            return end('onload', 100)
+          }
+          const { picture, redraw = false, ...decision } = panel.answer!(hello)
           const answer = toWire(decision, { fileId: picture, title: picture, url: `/images/${picture}.jpg`, redraw }, { code: panel.serverCode, pollS: 10 })
           this.responseText = JSON.stringify(answer)
           return end('onload', 100)
@@ -435,9 +477,14 @@ export class PanelPage {
         setScheduleWakeupTime: (time: PanelTime) => {
           const at = toMs(time)
           if (at <= clock.now() + device.clockOff) throw new Error('UnknownError')
+          const id = ++device.alarmsSet
           device.alarms.push(at)
-          device.alarmsSet++
-          return at
+          if (!device.unknownAlarms.has(id)) device.alarmById.set(id, at)
+          return id
+        },
+        getScheduleWakeupTime: (id: number) => {
+          const at = device.alarmById.get(id)
+          return at === undefined ? null : new Date(at)
         },
         isScheduledPlayBootReason: () => (device.byAlarm ? 1 : 0),
         goToSleep: () => {

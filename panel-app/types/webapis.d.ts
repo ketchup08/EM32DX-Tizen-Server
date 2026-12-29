@@ -23,6 +23,8 @@ interface EpaperApi {
   setScreenRefreshTime(time: { hour: number; minute: number }): void;
   /** Gives the alarm's id. */
   setScheduleWakeupTime(time: PanelTime): number;
+  /** When the alarm with the id rings, by the panel's clock; null when it does not know it (a dropped set). */
+  getScheduleWakeupTime(id: number): Date | null;
   isScheduledPlayBootReason(): number | string | boolean;
   goToSleep(): void;
 }
