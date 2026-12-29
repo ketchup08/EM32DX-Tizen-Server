@@ -26,12 +26,6 @@ export interface NextAnswer {
   /** `stay`: the other alarms set should the panel sleep by itself. */
   wakes_ms: number[]
   /**
-   * The server's exact change after the next, should it know one (an economy
-   * mode's next wake; Tizen has none, so it never sends it): the app's own
-   * next-day spare for that change gives way to it.
-   */
-  backup_ms?: number | null
-  /**
    * `stay`: where the panel's own screen refresh is parked — 12 h out (Frame
    * 98e80a) — so it never redraws after the change. Null on any other answer.
    */

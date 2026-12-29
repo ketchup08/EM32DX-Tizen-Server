@@ -21,8 +21,6 @@ export interface Sleep {
   standby: NextAnswer["standby"] | null;
   why: string;
   answeredAt: number | null;
-  /** The spare for the change after the next (alarms.ts backupFor): armed again here, usually "already set" (the pre-draw arming set it). */
-  backupMs?: number | null;
 }
 
 // Let the refresh finish, set the alarm, sleep: in this order. Gives the
@@ -57,7 +55,7 @@ export async function sleep(plan: Sleep, signal: AbortSignal): Promise<HelloReas
 // The alarm and all that goes with a sleep; gives the report about it.
 function prepare(plan: Sleep): ReportData<"sleep"> {
   const wakeMs = plan.wakeMs, standby = plan.standby;
-  const r: ReportData<"sleep"> & { alarm?: AlarmResult; backup?: AlarmResult } = { why: plan.why, wake: wakeMs ? new Date(wakeMs).toString() : null };
+  const r: ReportData<"sleep"> & { alarm?: AlarmResult } = { why: plan.why, wake: wakeMs ? new Date(wakeMs).toString() : null };
   if (!ep) return r;
   if (standby) {
     const set = setStandby(standby);
@@ -70,12 +68,9 @@ function prepare(plan: Sleep): ReportData<"sleep"> {
     // The server tells a wake for the refresh from one by the alarm.
     r.refreshFor = wakeMs;
   }
-  // One more for the change after: the frame comes back by itself the
-  // next day should this sleep's alarm be lost (2026-12-21). The
-  // server's backup_ms, when it sends one, is the exact change; else
-  // backupFor() gave the next day. The pre-draw arming set it already,
-  // so this is usually "already set".
-  if (plan.backupMs) r.backup = arm(plan.backupMs);
+  // One alarm per change (Frame 9356c43): the next-day spare is gone, so
+  // this sleep arms only its wake. A lost wake is recovered by the
+  // supervisor (startAfterAlarmMs / missedAfterMs), not by a spare.
   // An alarm boots the panel cold. Should the app not start then, it goes
   // back to sleep by itself, sooner than after its usual 20 minutes.
   if (standby === "OFF") r.autoSleep = shortAutoSleep();
