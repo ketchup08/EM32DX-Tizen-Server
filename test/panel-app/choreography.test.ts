@@ -269,11 +269,12 @@ describe('alarm-scheduling choreography, server and app together', () => {
     expect(answers[0]!.action).toBe('sleep')
     expect(answers[0]!.wake_ms).toBe(now + HOUR)
 
-    // An older plan's alarms (and its refresh) are in the committed state.
-    ctx.db.update(panelState).set({ setMs: [now - 2 * HOUR], refreshMs: now - 2 * HOUR }).run()
+    // An older plan's alarms (and its refresh) are in the committed state: one
+    // still to ring from that plan, one past it, and its refresh past.
+    ctx.db.update(panelState).set({ setMs: [now + 2 * HOUR, now - 2 * HOUR], refreshMs: now - 2 * HOUR }).run()
 
-    // A new plan: the answer replaces them with the current plan's, in one
-    // commit, not with the older copy.
+    // A new plan: the answer keeps the older alarm still to ring and adds the
+    // current plan's wake, in one commit, not with the older copy alone.
     scheduler([imageEntry('0 20 * * *'), wakeEntry('0 23 * * *')])
     const save = vi.spyOn(ctx.states, 'save')
     answers.length = 0
@@ -284,7 +285,7 @@ describe('alarm-scheduling choreography, server and app together', () => {
     expect(answer.action).toBe('sleep')
     expect(answer.wake_ms).toBe(now + 3 * HOUR)
     const saved = ctx.db.select().from(panelState).where(eq(panelState.panelId, panel.id)).get()!
-    expect(saved.setMs).toEqual([now + 3 * HOUR])
+    expect(saved.setMs).toEqual([now + 2 * HOUR, now + 3 * HOUR])  // the union, not the old copy alone
     expect(saved.refreshMs).toBe(now + 3 * HOUR)  // the refresh rode on the alarm, not the old one
     // The app's own read-back records (set_ms/id per alarm) are untouched by
     // the server's answer: it never writes the app's storage.
