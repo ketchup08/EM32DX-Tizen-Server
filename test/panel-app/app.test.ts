@@ -59,8 +59,9 @@ describe('on battery', () => {
     await panel.untilAsleep()
     expect(panel.events).toEqual(['ask start', 'download A', 'draw A', 'shown A', 'displayed A', 'ask poll', 'sleep', 'goToSleep'])
     expect(panel.picture).toBe('A')
-    // The plan's alarm, armed before the draw, and the spare for the change after the next.
-    expect(panel.device.alarms).toEqual([at(18), at(18) + DAY])
+    // The plan's alarm, armed before the draw: one alarm per change (Frame
+    // 9356c43), no spare for the change after the next.
+    expect(panel.device.alarms).toEqual([at(18)])
     expect(panel.device.screenRefresh).toEqual({ hour: 18, minute: 0 })
     expect(panel.device.standby).toBe('ON')
   })
@@ -83,7 +84,7 @@ describe('on battery', () => {
   it('goes into deep sleep with a short auto sleep and an alarm that starts the app, and undoes both at the next start', async () => {
     const panel = onBattery(() => sleepUntil('A', at(18), { deep: true }))
     await panel.untilAsleep()
-    expect(panel.device).toMatchObject({ standby: 'OFF', autoSleep: 5, alarms: [at(18), at(18) + DAY], launchAlarms: [at(18) + 30_000] })
+    expect(panel.device).toMatchObject({ standby: 'OFF', autoSleep: 5, alarms: [at(18)], launchAlarms: [at(18) + 30_000] })
     expect(panel.reports.find((r) => r.event === 'sleep')!.known).toMatchObject({ launch: { ok: true }, refreshFor: at(18) })
     await panel.boot('alarm')
     expect(panel.device).toMatchObject({ standby: 'ON', autoSleep: 20 })
@@ -93,7 +94,7 @@ describe('on battery', () => {
     const panel = onBattery(() => sleepUntil('A', at(18)))
     panel.device.clockOff = -2 * 365 * 24 * HOUR
     await panel.untilAsleep()
-    expect(panel.device).toMatchObject({ clockOff: 0, alarms: [at(18), at(18) + DAY] })
+    expect(panel.device).toMatchObject({ clockOff: 0, alarms: [at(18)] })
     expect(panel.reported('clock')).toMatchObject([{ ok: true, after_s: 0 }])
   })
 })
@@ -130,7 +131,7 @@ describe('waking up', () => {
     await panel.advance(HOUR)
     await panel.wake('button')
     await panel.untilAsleep()
-    expect(panel.device.alarms).toEqual([at(23), at(23) + DAY])
+    expect(panel.device.alarms).toEqual([at(23)])
   })
 
   it('asks when the panel stayed up although it was told to sleep', async () => {
@@ -242,10 +243,12 @@ describe('on the charger', () => {
     expect(panel.device.autoSleep).toBe(20)
   })
 
-  it('keeps spare alarms, each set once, with the spare for the change after the next', async () => {
+  it('keeps the on-stay unplug spares, each set once, with no next-day spare', async () => {
     const panel = onCharger(() => stay('A', [at(12, 30), at(13)]))
     await panel.advance(10 * MIN)
-    expect(panel.device.alarms).toEqual([at(12, 30), at(13), at(12, 30) + DAY])
+    // The answer's wakes_ms are the spares for an unplug; the next-day spare
+    // Frame 9356c43 removed is not set.
+    expect(panel.device.alarms).toEqual([at(12, 30), at(13)])
   })
 
   it('asks soon after the “next” button', async () => {
@@ -388,7 +391,7 @@ describe('one thing at a time', () => {
     expect(panel.device).toMatchObject({ standby: 'ON', autoSleep: 20 })
     await panel.untilAsleep()
     expect(panel.take()).toEqual(['key', 'ask poll', 'download B', 'draw B', 'shown B', 'displayed B', 'ask poll', 'sleep', 'goToSleep'])
-    expect(panel.device).toMatchObject({ standby: 'OFF', alarms: [at(18), at(18) + DAY] })
+    expect(panel.device).toMatchObject({ standby: 'OFF', alarms: [at(18)] })
   })
 
   it('asks once for several presses, and after a question already on its way', async () => {
@@ -475,7 +478,7 @@ describe('a run', () => {
     expect(again.take()).toEqual(['key'])
     // The plan's alarms were armed before the draw; the sleep itself was not
     // prepared.
-    expect(again.device).toMatchObject({ standby: 'ON', alarms: [at(18), at(18) + DAY] })
+    expect(again.device).toMatchObject({ standby: 'ON', alarms: [at(18)] })
   })
 
   it('on battery gives up waiting for a change that never comes', async () => {
@@ -522,7 +525,7 @@ describe('goes on', () => {
     const panel = onBattery(() => sleepUntil('A', at(18)))
     panel.pageBroken = true
     await panel.untilAsleep()
-    expect(panel.device.alarms).toEqual([at(18), at(18) + DAY])
+    expect(panel.device.alarms).toEqual([at(18)])
   })
 
   it('when a request never ends', async () => {
@@ -631,7 +634,7 @@ describe('without the panel’s APIs', () => {
     const panel = onBattery(() => sleepUntil('A', at(18), { deep: true }))
     for (const name of ['setNetworkStandby', 'setAutoSleepTime', 'setScreenRefreshTime', 'getCurrentTime']) panel.device.broken.add(name)
     await panel.untilAsleep()
-    expect(panel.device.alarms).toEqual([at(18), at(18) + DAY])
+    expect(panel.device.alarms).toEqual([at(18)])
   })
 })
 
@@ -639,27 +642,26 @@ describe('the alarms of the plan (the alarm-scheduling port)', () => {
   /** The alarms the app has recorded in its own storage (panel/alarms.ts). */
   const recorded = (panel: PanelPage) => JSON.parse(panel.storage.get('frame.alarms') ?? 'null') ?? []
 
-  it('arms a sleep plan before the draw, with a read-back per alarm and the next-day spare', async () => {
+  it('arms a sleep plan before the draw, with a read-back per alarm', async () => {
     const panel = onBattery(() => sleepUntil('A', at(18)))
     await panel.advance(110)  // the answer handled, the picture still downloading
-    // The wake and the spare for the change after the next were set before the
-    // picture was drawn (45ddec): the panel has them should it go down first.
-    expect(panel.device.alarms).toEqual([at(18), at(18) + DAY])
+    // The wake was set before the picture was drawn (45ddec): the panel has
+    // it should it go down first. One alarm per change (Frame 9356c43), no
+    // spare for the change after the next.
+    expect(panel.device.alarms).toEqual([at(18)])
     expect(panel.events).toEqual(['ask start', 'download A'])
     // The read-back is recorded per alarm in the app's tracking, and the
     // alarm report carries it.
     expect(recorded(panel)).toEqual([
       { ms: at(18), set_ms: at(18), id: 1, again: false },
-      { ms: at(18) + DAY, set_ms: at(18) + DAY, id: 2, again: false },
     ])
     expect(panel.reported('alarm')).toEqual([
       {
-        spare: ['18:00', '18:00'],
+        spare: ['18:00'],
         // `held` and `id` the report only knows from a re-set: a set the panel
         // kept says so by nothing, and the id lives in the app's tracking.
         readback: [
           { ms: at(18), set_ms: at(18), id: null, again: false, held: false },
-          { ms: at(18) + DAY, set_ms: at(18) + DAY, id: null, again: false, held: false },
         ],
       },
     ])
@@ -670,13 +672,12 @@ describe('the alarms of the plan (the alarm-scheduling port)', () => {
     panel.device.unknownAlarms.add(1)  // the first id the panel is given, it does not remember (a lost set)
     await panel.advance(110)
     // The alarm was set once more; the second one the panel keeps.
-    expect(panel.device.alarms).toEqual([at(18), at(18), at(18) + DAY])
+    expect(panel.device.alarms).toEqual([at(18), at(18)])
     expect(recorded(panel)[0]).toMatchObject({ ms: at(18), id: 2, again: true, set_ms: at(18) })
     // The read-back report says the second set held.
     expect(panel.reported('alarm')[0]).toMatchObject({
       readback: [
         expect.objectContaining({ ms: at(18), set_ms: at(18), again: true, held: true }),
-        expect.objectContaining({ ms: at(18) + DAY, again: false, held: false }),
       ],
     })
   })
@@ -688,8 +689,8 @@ describe('the alarms of the plan (the alarm-scheduling port)', () => {
     // The refresh was moved to the park, not left at 03:00, and the app says so.
     expect(panel.device.screenRefresh).toEqual({ hour: 0, minute: 0 })
     expect(panel.reported('parked')).toEqual([{ until: new Date(park).toString(), refresh: { ok: true, value: null }, tizen: { ok: true } }])  // the park also cancels Tizen's alarms (c9d6101)
-    // The plan’s alarms were set, including the spare, and it stayed up.
-    expect(panel.device.alarms).toEqual([at(13), at(13) + DAY])
+    // The plan's alarms were set, and it stayed up.
+    expect(panel.device.alarms).toEqual([at(13)])
     expect(panel.events).not.toContain('goToSleep')
   })
 
@@ -700,26 +701,23 @@ describe('the alarms of the plan (the alarm-scheduling port)', () => {
     await panel.advance(110)
     // The panel was told the time by its own clock (which knows no fractions
     // of a second), and the tracking records the page’s time, not the panel’s.
-    expect(panel.device.alarms).toHaveLength(2)
+    expect(panel.device.alarms).toHaveLength(1)
     expect(Math.abs(panel.device.alarms[0]! - (at(18) + 5 * MIN))).toBeLessThanOrEqual(1000)
-    expect(Math.abs(panel.device.alarms[1]! - (at(18) + DAY + 5 * MIN))).toBeLessThanOrEqual(1000)
-    const [wake, spare] = recorded(panel)
+    const [wake] = recorded(panel)
     expect(wake.ms).toBe(at(18))
     expect(Math.abs(wake.set_ms! - at(18))).toBeLessThanOrEqual(1000)
-    expect(spare.ms).toBe(at(18) + DAY)
   })
 
-  it('uses the server’s backup_ms for the change after the next when it sends one', async () => {
-    // The server’s exact change beats the app’s next-day fallback (which a
-    // Tizen server never sends: it has no economy mode).
+  it('arms no spare for the change after the next', async () => {
+    // Frame 9356c43 removed the next-day spare; the app does not arm one.
     const wire: PanelPageOptions['wire'] = () => ({
       action: 'sleep', file_id: 'A', image: '/images/A.jpg', title: 'A', wait_s: 0,
       wake_ms: at(18), wakes_ms: [], park_ms: null, refresh_ms: at(18),
-      standby: 'ON', code: 'code-1', redraw: false, backup_ms: at(18) + 2 * HOUR,
+      standby: 'ON', code: 'code-1', redraw: false,
     })
     const panel = new PanelPage({ wire })
     await panel.advance(110)
-    expect(panel.device.alarms).toEqual([at(18), at(18) + 2 * HOUR])
-    expect(panel.device.alarms).not.toContain(at(18) + DAY)
+    expect(panel.device.alarms).toEqual([at(18)])
+    expect(recorded(panel)).toEqual([{ ms: at(18), set_ms: at(18), id: 1, again: false }])
   })
 })

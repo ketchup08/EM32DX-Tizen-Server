@@ -5,6 +5,7 @@ import { at } from '../helpers/time.js'
 import { FakeClock } from '../helpers/fake-clock.js'
 import { PanelPage } from '../helpers/panel-page.js'
 import { panelState } from '../../src/lib/schema.js'
+import { TIMINGS } from '../../src/lib/panel-app/timings.js'
 import type { Context } from '../../src/lib/context.js'
 import type { Panel } from '../../src/lib/panels/registry.js'
 import type { Hello } from '../../src/lib/panel-app/protocol/hello.js'
@@ -24,8 +25,11 @@ import { CODE_VERSION } from '../../src/lib/panel-app/package/packages.js'
  *       own refresh is parked, and nothing redraws while it holds;
  *   (c) a planned alarm within a minute of Samsung's refresh minute is snapped
  *       onto it: one alarm, no stay, no second draw;
- *   (d) a lost wake alarm leaves the spare for the change after the next, and
- *       that spare brings the frame back the next day;
+ *   (d) one alarm per change: the sleep arms the wake alone, and when the
+ *       panel loses that alarm nothing is left to bring the frame back (no
+ *       spare); the supervisor's startAfterAlarmMs / missedAfterMs decide the
+ *       recovery (lifecycle/supervisor.test.ts, lifecycle/facts.test.ts), and
+ *       the panel coming back arms the live plan's one alarm, not a spare;
  *   (e) the sleep answer writes the current set_ms/refresh_ms in the one
  *       transaction and does not clobber them with an older copy.
  *
@@ -102,13 +106,13 @@ describe('alarm-scheduling choreography, server and app together', () => {
     startApp()
     await answerArrives()
     const wake = now + 3 * HOUR
-    const backup = wake + DAY
 
-    // The wake and the spare for the change after the next were set before
-    // the picture was drawn (45ddec): the panel has them before the draw.
+    // The wake alone was set before the picture was drawn (45ddec): the panel
+    // has it before the draw. One alarm per change (Frame 9356c43), no spare
+    // for the change after the next.
     expect(answers[0]!.action).toBe('sleep')
     expect(answers[0]!.wake_ms).toBe(wake)
-    expect(page.device.alarms).toEqual([wake, backup])
+    expect(page.device.alarms).toEqual([wake])
     expect(page.events).toEqual(['ask start', expect.stringMatching(/^download /)])  // no draw yet
     const firstSet = recorded().find((a) => a.ms === wake)!
     expect(firstSet.set_ms).toBe(wake)
@@ -150,14 +154,13 @@ describe('alarm-scheduling choreography, server and app together', () => {
     expect(hold.refresh_ms).toBe(askedAt + 12 * HOUR)
 
     // The panel's own refresh is parked out twelve hours with the stay (the
-    // app reports it), and the plan's alarms were set, spare included.
+    // app reports it), and the plan's alarms were set, without a spare.
     expect(page.device.screenRefresh).toEqual({
       hour: new Date(hold.park_ms!).getHours(),
       minute: new Date(hold.park_ms!).getMinutes(),
     })
     expect(page.reported('parked').at(-1)).toMatchObject({ until: new Date(hold.park_ms!).toString() })
     expect(page.device.alarms).toContain(now + 3 * HOUR)
-    expect(page.device.alarms).toContain(now + 3 * HOUR + DAY)
     expect(page.reports.some((r) => r.event === 'sleep')).toBe(false)
 
     // The app stayed up through the minute the old alarm is due (30 s past it
@@ -223,41 +226,60 @@ describe('alarm-scheduling choreography, server and app together', () => {
     expect(page.events).not.toContain('goToSleep')  // no hold put it to sleep
   })
 
-  it('(d) a lost wake alarm leaves the spare for the change after the next, and that spare brings the frame back the next day', async () => {
+  it('(d) one alarm per change: the sleep arms the wake alone, a lost wake leaves the frame down, and a boot re-arms the live plan', async () => {
     const now = at('2026-12-21T20:00')
     clock.set(now)
     // One nightly picture: the app sleeps at 23:00 on the alarm, and the
-    // next-day spare is the same time a day later.
+    // change after the next is the same time a day later. Frame 9356c43
+    // removed the next-day spare: one change, one alarm.
     const night = await picture(4, 4, '#00f')
     scheduler([fresh('0 23 * * *', 0)], [{ data: night, title: 'night' }])
     startApp()
     await answerArrives()
     const wake = now + 3 * HOUR
-    const backup = wake + DAY
     expect(answers[0]!.wake_ms).toBe(wake)
-    expect(page.device.alarms).toEqual([wake, backup])
+    // The wake alone is on the panel: no next-day spare beside it.
+    expect(page.device.alarms).toEqual([wake])
+    expect(recorded()).toEqual([{ ms: wake, set_ms: wake, id: 1, again: false }])
 
-    // The panel was supposed to ring at 23:00 but lost that alarm; the
-    // next-day spare for the change after the next is still set.
-    const wakeId = recorded().find((a) => a.ms === wake)!.id!
+    // The panel was supposed to ring at 23:00 but lost that alarm. The
+    // next-day spare is gone (Frame 9356c43): one change, one alarm, so
+    // nothing is left on the panel to ring beside the change, and the frame
+    // stays down until it comes back.
+    const wakeId = recorded()[0]!.id!
     page.device.alarmById.delete(wakeId)
+    page.device.alarms = page.device.alarms.filter((ms) => ms !== wake)
     expect(page.device.alarmById.has(wakeId)).toBe(false)
-    expect(page.device.alarmById.get(recorded().find((a) => a.ms === backup)!.id!)).toBe(backup)
+    expect(page.device.alarms).not.toContain(wake)
 
-    // The next day, just before the spare: the lost alarm did not wake the
-    // frame, so there has been no question since the first plan.
-    clock.set(backup - MIN)
-    expect(answers).toHaveLength(1)
+    // The supervisor's recovery for a lost wake — startAfterAlarmMs (1 min)
+    // after an alarm it did not ask for, and missedAfterMs (15 min) to mark
+    // it missed — is what would bring the frame back, and those rules are
+    // covered by lifecycle/supervisor.test.ts ("starts an app that did not
+    // ask KICK_AFTER after it") and lifecycle/facts.test.ts ("an alarm the
+    // app did not ask at is rung, then missed, noted once"). This page is not
+    // started by the supervisor (its MDC is not wired to the simulated page),
+    // so the assertions here are the app side: at both timings nothing woke
+    // it, the panel carries no spare beside the lost alarm, and the frame is
+    // still down. The timings, not a spare, decide the recovery.
+    clock.set(wake + TIMINGS.supervisor.startAfterAlarmMs)
+    expect(answers).toHaveLength(1)  // no question since the first plan: nothing woke it
+    expect(page.device.alarms).toEqual([])  // the lost alarm is gone, no spare beside it
+    clock.set(wake + TIMINGS.supervisor.missedAfterMs)
+    expect(answers).toHaveLength(1)  // still no question
     expect(downloads()).toHaveLength(1)
-    // The spare rings and the panel wakes; the app comes up and asks, and the
-    // night's schedule is live again (the next wake a day on).
-    clock.set(backup)
-    page.ask('wake')
+    expect(page.device.alarms).toEqual([])
+
+    // The panel comes back — a manual boot here; the supervisor's own recovery
+    // is the lifecycle test — and asks: the server answers the live plan, and
+    // the app arms its one alarm, the next night, with no spare beside it.
+    await page.boot('button')
     await answerArrives()
     const answer = answers[answers.length - 1]!
     expect(answer.action).toBe('sleep')
-    expect(answer.wake_ms).toBe(backup + DAY)
-    expect(page.device.alarms).toContain(backup + DAY)
+    expect(answer.wake_ms).toBe(wake + DAY)  // the next night, live again
+    expect(page.device.alarms).toEqual([wake + DAY])  // one alarm, no spare
+    expect(page.device.alarms).not.toContain(wake + 2 * DAY)
   })
 
   it('(e) the sleep answer does not clobber panel state: set_ms/refresh_ms survive the one commit', async () => {
