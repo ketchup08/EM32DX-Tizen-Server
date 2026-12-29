@@ -26,9 +26,10 @@ import { CODE_VERSION } from '../../src/lib/panel-app/package/packages.js'
  *   (c) a planned alarm within a minute of Samsung's refresh minute is snapped
  *       onto it: one alarm, no stay, no second draw;
  *   (d) one alarm per change: the sleep arms the wake alone, and when the
- *       panel loses that alarm the frame stays down (no spare); the
- *       supervisor's startAfterAlarmMs / missedAfterMs decide the recovery,
- *       and the panel coming back arms the live plan's one alarm, not a spare;
+ *       panel loses that alarm nothing is left to bring the frame back (no
+ *       spare); the supervisor's startAfterAlarmMs / missedAfterMs decide the
+ *       recovery (lifecycle/supervisor.test.ts, lifecycle/facts.test.ts), and
+ *       the panel coming back arms the live plan's one alarm, not a spare;
  *   (e) the sleep answer writes the current set_ms/refresh_ms in the one
  *       transaction and does not clobber them with an older copy.
  *
@@ -225,7 +226,7 @@ describe('alarm-scheduling choreography, server and app together', () => {
     expect(page.events).not.toContain('goToSleep')  // no hold put it to sleep
   })
 
-  it('(d) arms one alarm per change, and a lost wake is recovered by the supervisor, not by a spare', async () => {
+  it('(d) one alarm per change: the sleep arms the wake alone, a lost wake leaves the frame down, and a boot re-arms the live plan', async () => {
     const now = at('2026-12-21T20:00')
     clock.set(now)
     // One nightly picture: the app sleeps at 23:00 on the alarm, and the
@@ -241,30 +242,37 @@ describe('alarm-scheduling choreography, server and app together', () => {
     expect(page.device.alarms).toEqual([wake])
     expect(recorded()).toEqual([{ ms: wake, set_ms: wake, id: 1, again: false }])
 
-    // The panel was supposed to ring at 23:00 but lost that alarm; nothing
-    // was left to bring the frame back the next day.
+    // The panel was supposed to ring at 23:00 but lost that alarm. The
+    // next-day spare is gone (Frame 9356c43): one change, one alarm, so
+    // nothing is left on the panel to ring beside the change, and the frame
+    // stays down until it comes back.
     const wakeId = recorded()[0]!.id!
     page.device.alarmById.delete(wakeId)
     page.device.alarms = page.device.alarms.filter((ms) => ms !== wake)
     expect(page.device.alarmById.has(wakeId)).toBe(false)
     expect(page.device.alarms).not.toContain(wake)
 
-    // The alarm rang and did not wake the frame. The supervisor starts the
-    // app startAfterAlarmMs (1 min) after an alarm it did not ask for and
-    // marks the wake missed after missedAfterMs (15 min); with the panel down
-    // and its alarm gone it cannot start it, so the frame stays down. Those
-    // timings decide the recovery, not a spare.
+    // The supervisor's recovery for a lost wake — startAfterAlarmMs (1 min)
+    // after an alarm it did not ask for, and missedAfterMs (15 min) to mark
+    // it missed — is what would bring the frame back, and those rules are
+    // covered by lifecycle/supervisor.test.ts ("starts an app that did not
+    // ask KICK_AFTER after it") and lifecycle/facts.test.ts ("an alarm the
+    // app did not ask at is rung, then missed, noted once"). This page is not
+    // started by the supervisor (its MDC is not wired to the simulated page),
+    // so the assertions here are the app side: at both timings nothing woke
+    // it, the panel carries no spare beside the lost alarm, and the frame is
+    // still down. The timings, not a spare, decide the recovery.
     clock.set(wake + TIMINGS.supervisor.startAfterAlarmMs)
-    expect(answers).toHaveLength(1)  // the supervisor cannot start a panel that is down
-    expect(page.device.alarms).toEqual([])
+    expect(answers).toHaveLength(1)  // no question since the first plan: nothing woke it
+    expect(page.device.alarms).toEqual([])  // the lost alarm is gone, no spare beside it
     clock.set(wake + TIMINGS.supervisor.missedAfterMs)
-    expect(answers).toHaveLength(1)  // no question since the first plan
+    expect(answers).toHaveLength(1)  // still no question
     expect(downloads()).toHaveLength(1)
-    expect(page.device.alarms).toEqual([])  // the lost alarm is gone, nothing replaced it
+    expect(page.device.alarms).toEqual([])
 
-    // The panel comes back (the supervisor's WOL/button/next-alarm recovery)
-    // and asks: the server answers the live plan, and the app arms its one
-    // alarm — the next night, with no spare beside it.
+    // The panel comes back — a manual boot here; the supervisor's own recovery
+    // is the lifecycle test — and asks: the server answers the live plan, and
+    // the app arms its one alarm, the next night, with no spare beside it.
     await page.boot('button')
     await answerArrives()
     const answer = answers[answers.length - 1]!
