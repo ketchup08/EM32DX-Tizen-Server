@@ -71,14 +71,22 @@ export function decideNext(f: Facts, t: Timings): Decision {
   }
   // What the plan asks the panel to set: its wake, moved onto Samsung's refresh
   // minute when the two are within a minute (Frame 98e80a), so the refresh is
-  // not a second event and a usual day needs no stay and no second draw.
+  // not a second event and a usual day needs no stay and no second draw, and
+  // then to the moment already standing on the panel when it is within a minute
+  // (Frame _as_set): a plan reckoned anew a few seconds off (a clock gain, a
+  // plan re-read) must not arm a second alarm for the one change (1.145.652).
+  // The deep-sleep alarm is that wake moved onto the panel's clock, so it is
+  // derived from the snapped wake rather than snapped against the wake itself:
+  // this port stores the wake in set_ms (Frame stores the panel alarm there),
+  // and the alarm is early by the clock's lead, not the same moment.
   const planned = snapToRefresh(wake, f.refreshMs, f.lastWakeAt, t)
+  const wakeAt = asSet([planned], f.setMs, t.snap.sameMinuteMs)[0]!
   // One alarm: the app starts itself at it (its Tizen alarm), so every wake runs the app.
   const deep = f.scheduler.standby === 'deep'
   const sleep: Decision = {
     action: 'sleep',
-    wakeAt: planned,
-    alarm: deep ? alarmOnPanel(f.clock, planned, f.now, t) : planned,
+    wakeAt,
+    alarm: deep ? alarmOnPanel(f.clock, wakeAt, f.now, t) : wakeAt,
     standby: !deep,
   }
   // The panel may still carry alarms from an older plan (a plan change while
@@ -86,7 +94,7 @@ export function decideNext(f: Facts, t: Timings): Decision {
   // ride on. Hold up past them instead of sleeping through a stale alarm
   // (Frame 434062), parking the panel's own refresh 12 h out while it does
   // (98e80a). What has rung is dropped first: it is not an old alarm.
-  const plan = [planned, sleep.alarm]
+  const plan = [wakeAt, sleep.alarm]
   const early = earlyMs(f.scheduler.standby, t.sleep)
   // The hold reaches `hold.tailMs` past an alarm, so its lookback reaches too:
   // an alarm that rang 61-90 s ago still holds the panel up (both occurrences
@@ -182,12 +190,14 @@ export function withDecision(state: AppState, d: Decision, now: number, t: Timin
     case 'wait':
       return state
     case 'sleep':
-      // The sleep plan is what the panel sleeps on: its alarm, and the refresh
+      // The sleep plan is what the panel sleeps on: its wake, and the refresh
       // the app moves to it (the same minute, snapped). set_ms holds when the
       // alarms ring (the wake), not the panel-clock value the app arms for a
       // deep sleep, which is early by the clock's gain and would look like an
-      // old alarm still to come. Older alarms are dropped — the hold above
-      // covered any of them due within the window.
+      // old alarm still to come. The alarms still to ring from older plans are
+      // kept (Frame _note_set unions, _forget_rung drops only the rung and what
+      // is past), so the next answer can hold past them: a sleep must not erase
+      // the wait-out of the extras.
       return {
         ...state,
         asleep: true,
@@ -195,7 +205,15 @@ export function withDecision(state: AppState, d: Decision, now: number, t: Timin
         wakes: [toIso(d.wakeAt)],
         standby: d.standby,
         sleptAt: toIso(now),
-        setMs: [d.wakeAt],
+        setMs: tracked(
+          state.setMs ?? [],
+          [d.wakeAt],
+          now,
+          lastWakeAt,
+          state.scheduler ? earlyMs(state.scheduler.standby, t.sleep) : t.sleep.earlyMs,
+          woken,
+          t,
+        ),
         refreshMs: d.alarm,
       }
     default:
@@ -374,6 +392,25 @@ function snapToRefresh(alarm: number, refreshMs: number | null, lastWakeAt: numb
   const candidates = [at.getTime(), at.getTime() - day, at.getTime() + day]
   const nearest = candidates.reduce((best, c) => (Math.abs(c - alarm) < Math.abs(best - alarm) ? c : best))
   return Math.abs(nearest - alarm) <= t.snap.sameMinuteMs ? nearest : alarm
+}
+
+/**
+ * The plan at the moments already standing on the panel (Frame `_as_set`):
+ * every planned alarm is moved to the nearest standing `set_ms` entry when
+ * that is no more than `sameMinuteMs` (60 s, Frame SAME_MINUTE) away, and
+ * keeps its computed value otherwise. Reckoned anew at every question a plan
+ * can come out a few seconds off (a clock gain, a plan re-read); the app sets
+ * each moment once, so without this it would arm a second alarm for one
+ * change. The caller passes the wake moments this port stores in `set_ms`;
+ * a deep-sleep alarm is the wake moved onto the panel's clock and is derived
+ * from the snapped wake, not snapped again.
+ */
+export function asSet(plan: readonly number[], setMs: readonly number[], sameMinuteMs: number): number[] {
+  if (setMs.length === 0) return [...plan]
+  return plan.map((alarm) => {
+    const nearest = setMs.reduce((best, ms) => (Math.abs(ms - alarm) < Math.abs(best - alarm) ? ms : best), setMs[0]!)
+    return Math.abs(nearest - alarm) <= sameMinuteMs ? nearest : alarm
+  })
 }
 
 /**
