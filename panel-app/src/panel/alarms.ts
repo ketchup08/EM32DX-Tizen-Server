@@ -75,23 +75,6 @@ export function arm(ms: number): AlarmResult {
   return result;
 }
 
-// The spare alarm for the change after the next (Frame 434062): the
-// server's backup_ms when it sends one; else a day past the wake, so a
-// lost alarm still brings the frame back by itself (2026-12-21). On a
-// sleep the plan's alarms are wake + checks, so the backup follows the
-// last; on a stay the wakes are unplug spares, so it follows the wake.
-// Tizen has no economy mode, so the app keeps its own next-day spare.
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-export function backupFor(answer: NextAnswer): number | null {
-  if (answer.backup_ms) return answer.backup_ms;
-  if (!answer.wake_ms) return null;
-  const last = answer.action === "sleep" && answer.wakes_ms && answer.wakes_ms.length
-    ? answer.wakes_ms[answer.wakes_ms.length - 1]
-    : answer.wake_ms;
-  return last + DAY_MS;
-}
-
 /** An alarm the read-back could not confirm (Frame 434062), for the report. */
 export interface ReadBack {
   ms: number;

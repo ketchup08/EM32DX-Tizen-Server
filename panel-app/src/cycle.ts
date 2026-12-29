@@ -5,7 +5,7 @@ import { offlineRetryMs, offlineSleepMs } from "./decisions.js";
 import { isDue } from "./diagnostics/once.js";
 import { probe } from "./diagnostics/probe.js";
 import { note } from "./page.js";
-import { backupFor, cancelTizenAlarms, spare } from "./panel/alarms.js";
+import { cancelTizenAlarms, spare } from "./panel/alarms.js";
 import { ep } from "./panel/apis.js";
 import { charging, plugged, rebootPanel, refreshAt } from "./panel/power.js";
 import { cancelDraw, draw, forgetPicture, shown } from "./picture.js";
@@ -103,7 +103,7 @@ async function cycle(first: HelloReason, gapMs: number, signal: AbortSignal) {
     if (answer.action === "sleep") {
       waits = 0;
       await delay(2000, signal);
-      reason = await sleep({ wakeMs: answer.wake_ms, standby: answer.standby, why: "plan", answeredAt: answeredAt, backupMs: backupFor(answer) }, signal);
+      reason = await sleep({ wakeMs: answer.wake_ms, standby: answer.standby, why: "plan", answeredAt: answeredAt }, signal);
       continue;
     }
     waits = answer.action === "wait" ? waits + 1 : 0;
@@ -142,8 +142,10 @@ function reloadFor(code: string): boolean {
 // to sleep (tvctx-manager, 2026-12-20 21:09 and 2026-12-24 21:10), it
 // went down without a word, and on 2026-12-21 nothing rang at 21:00.
 // sleep() sets them again by the plan as it is then; two alarms seconds
-// apart are one wake. The spare for the change after the next goes with
-// them, before the draw.
+// apart are one wake. One alarm per change (Frame 9356c43): no spare for
+// the change after the next, so the next change is not rung twice; a lost
+// wake is recovered by the supervisor (startAfterAlarmMs / missedAfterMs),
+// not by a spare. The on-stay unplug spares (answer.wakes_ms) stay.
 function beforeDraw(answer: NextAnswer) {
   if (!ep) return;
   if (answer.action === "stay" && answer.park_ms) {
@@ -161,7 +163,7 @@ function beforeDraw(answer: NextAnswer) {
   }
   if (answer.wake_ms) {
     clockRight();
-    const { set, readback } = spare([answer.wake_ms].concat(answer.wakes_ms || [], backupFor(answer) || []));
+    const { set, readback } = spare([answer.wake_ms].concat(answer.wakes_ms || []));
     if (set.length) report("alarm", { spare: set, readback: readback });
   }
 }
